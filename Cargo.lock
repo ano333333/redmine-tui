@@ -3871,9 +3871,9 @@ dependencies = [
 
 [[package]]
 name = "testty"
-version = "0.19.5"
+version = "0.19.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "20b136f4938d9e8b5d6d3c0e69ab00d5043993a2f278d592370e04bd5267d5b1"
+checksum = "bffe935b61db201948b810acde210c3f16d93d08f977f969de2ff6efbf901875"
 dependencies = [
  "base64 0.23.1",
  "clap",
