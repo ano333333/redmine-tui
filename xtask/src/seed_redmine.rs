@@ -214,6 +214,23 @@ struct ActivityRecord {
 }
 
 #[derive(Debug)]
+struct CustomFieldRecord {
+    id: u32,
+    name: String,
+    field_format: String,
+    multiple: bool,
+    possible_values: Vec<String>,
+    enumerations: Vec<NamedRecord>,
+    tracker_ids: Vec<u32>,
+}
+
+#[derive(Debug)]
+struct CustomValueRecord {
+    custom_field_id: u32,
+    values: Vec<String>,
+}
+
+#[derive(Debug)]
 struct IssueRecord {
     id: u32,
     subject: String,
@@ -233,6 +250,7 @@ struct IssueRecord {
     category_id: Option<u32>,
     description: String,
     parent_id: Option<u32>,
+    custom_values: Vec<CustomValueRecord>,
 }
 
 #[derive(Debug)]
@@ -289,6 +307,7 @@ struct SeedData {
     versions: Vec<ProjectScopedRecord>,
     categories: Vec<ProjectScopedRecord>,
     activities: Vec<ActivityRecord>,
+    custom_fields: Vec<CustomFieldRecord>,
     issues: Vec<IssueRecord>,
     journals: BTreeMap<u32, JournalRecord>,
     attachments: Vec<AttachmentRecord>,
@@ -311,6 +330,7 @@ impl SeedData {
                 "categories",
             )?,
             activities: load_activities(datas_dir.join("time_entity_activities.yml"))?,
+            custom_fields: load_custom_fields(datas_dir.join("custom_fields.yml"))?,
             issues: load_issues(&datas_dir.join("issues"))?,
             journals: load_journals(&datas_dir.join("journals"))?,
             attachments: load_attachments(
@@ -335,7 +355,9 @@ impl SeedData {
         self.push_workflows_sql(&mut sql);
         self.push_versions_sql(&mut sql);
         self.push_categories_sql(&mut sql);
+        self.push_custom_fields_sql(&mut sql);
         self.push_issues_sql(&mut sql);
+        self.push_custom_values_sql(&mut sql);
         self.push_journals_sql(&mut sql);
         self.push_attachments_sql(&mut sql);
         sql.push_str("COMMIT;\n");
@@ -627,6 +649,70 @@ impl SeedData {
         sql.push_str(";\n\n");
     }
 
+    fn push_custom_fields_sql(&self, sql: &mut String) {
+        if self.custom_fields.is_empty() {
+            return;
+        }
+        sql.push_str("INSERT INTO custom_fields (id, type, name, field_format, possible_values, `regexp`, is_required, is_for_all, is_filter, position, searchable, editable, visible, multiple) VALUES\n");
+        push_values(
+            sql,
+            self.custom_fields.iter().enumerate().map(|(index, field)| {
+                let possible_values = if field.possible_values.is_empty() {
+                    "NULL".to_string()
+                } else {
+                    sql_string(&yaml_string_list(&field.possible_values))
+                };
+                format!(
+                    "({}, 'IssueCustomField', {}, {}, {}, '', 0, 1, 1, {}, 0, 1, 1, {})",
+                    field.id,
+                    sql_string(&field.name),
+                    sql_string(&field.field_format),
+                    possible_values,
+                    index + 1,
+                    bool_int(field.multiple)
+                )
+            }),
+        );
+        sql.push_str(";\n\n");
+
+        sql.push_str("INSERT INTO custom_fields_trackers (custom_field_id, tracker_id) VALUES\n");
+        push_values(
+            sql,
+            self.custom_fields.iter().flat_map(|field| {
+                field
+                    .tracker_ids
+                    .iter()
+                    .map(move |tracker_id| format!("({}, {tracker_id})", field.id))
+            }),
+        );
+        sql.push_str(";\n\n");
+
+        let enumeration_values = self
+            .custom_fields
+            .iter()
+            .flat_map(|field| {
+                field
+                    .enumerations
+                    .iter()
+                    .enumerate()
+                    .map(move |(index, enumeration)| {
+                        format!(
+                            "({}, {}, {}, 1, {})",
+                            enumeration.id,
+                            field.id,
+                            sql_string(&enumeration.name),
+                            index + 1
+                        )
+                    })
+            })
+            .collect::<Vec<_>>();
+        if !enumeration_values.is_empty() {
+            sql.push_str("INSERT INTO custom_field_enumerations (id, custom_field_id, name, active, position) VALUES\n");
+            push_values(sql, enumeration_values);
+            sql.push_str(";\n\n");
+        }
+    }
+
     fn push_issues_sql(&self, sql: &mut String) {
         let closed_status_ids = self
             .statuses
@@ -675,6 +761,31 @@ impl SeedData {
             sql.push('\n');
         }
         sql.push('\n');
+    }
+
+    fn push_custom_values_sql(&self, sql: &mut String) {
+        let values = self
+            .issues
+            .iter()
+            .flat_map(|issue| {
+                issue.custom_values.iter().flat_map(move |custom_value| {
+                    custom_value.values.iter().map(move |value| {
+                        format!(
+                            "('Issue', {}, {}, {})",
+                            issue.id,
+                            custom_value.custom_field_id,
+                            sql_string(value)
+                        )
+                    })
+                })
+            })
+            .collect::<Vec<_>>();
+        if values.is_empty() {
+            return;
+        }
+        sql.push_str("INSERT INTO custom_values (customized_type, customized_id, custom_field_id, value) VALUES\n");
+        push_values(sql, values);
+        sql.push_str(";\n\n");
     }
 
     fn push_journals_sql(&self, sql: &mut String) {
@@ -900,6 +1011,72 @@ fn load_issues(dir: &Path) -> Result<Vec<IssueRecord>, String> {
                 category_id: as_integer_option(&yaml, "category_id")?,
                 description: as_string(&yaml, "description")?,
                 parent_id: as_integer_option(&yaml, "parent_id")?,
+                custom_values: load_custom_values(&yaml)
+                    .map_err(|err| format!("{}: {err}", path.display()))?,
+            })
+        })
+        .collect()
+}
+
+fn load_custom_fields(path: PathBuf) -> Result<Vec<CustomFieldRecord>, String> {
+    let yaml = read_yaml(&path)?;
+    yaml["custom_fields"]
+        .as_vec()
+        .ok_or_else(|| format!("{} has no custom_fields array", path.display()))?
+        .iter()
+        .map(|field| {
+            Ok(CustomFieldRecord {
+                id: as_integer(field, "id")?,
+                name: as_string(field, "name")?,
+                field_format: as_string(field, "field_format")?,
+                multiple: field["multiple"].as_bool().unwrap_or(false),
+                possible_values: as_string_list(field, "possible_values")?,
+                enumerations: field["enumerations"]
+                    .as_vec()
+                    .map(|enumerations| {
+                        enumerations
+                            .iter()
+                            .map(|enumeration| {
+                                Ok(NamedRecord {
+                                    id: as_integer(enumeration, "id")?,
+                                    name: as_string(enumeration, "name")?,
+                                })
+                            })
+                            .collect::<Result<Vec<_>, String>>()
+                    })
+                    .transpose()?
+                    .unwrap_or_default(),
+                tracker_ids: field["tracker_ids"]
+                    .as_vec()
+                    .ok_or_else(|| "missing array field: tracker_ids".to_string())?
+                    .iter()
+                    .map(|tracker_id| {
+                        tracker_id
+                            .as_i64()
+                            .and_then(|id| u32::try_from(id).ok())
+                            .ok_or_else(|| "tracker_ids must be u32 integers".to_string())
+                    })
+                    .collect::<Result<Vec<_>, String>>()?,
+            })
+        })
+        .collect()
+}
+
+fn load_custom_values(yaml: &Yaml) -> Result<Vec<CustomValueRecord>, String> {
+    let Some(entries) = yaml["custom_fields"].as_vec() else {
+        return Ok(Vec::new());
+    };
+    entries
+        .iter()
+        .map(|entry| {
+            let values = if entry["value"].as_vec().is_some() {
+                as_string_list(entry, "value")?
+            } else {
+                vec![as_string_option(entry, "value")?.unwrap_or_default()]
+            };
+            Ok(CustomValueRecord {
+                custom_field_id: as_integer(entry, "id")?,
+                values,
             })
         })
         .collect()
@@ -1019,6 +1196,20 @@ fn as_string_option(yaml: &Yaml, key: &str) -> Result<Option<String>, String> {
     }
 }
 
+fn as_string_list(yaml: &Yaml, key: &str) -> Result<Vec<String>, String> {
+    let Some(items) = yaml[key].as_vec() else {
+        return Ok(Vec::new());
+    };
+    items
+        .iter()
+        .map(|item| match item {
+            Yaml::String(s) => Ok(s.clone()),
+            Yaml::Integer(i) => Ok(i.to_string()),
+            _ => Err(format!("unsupported YAML value type in list field: {key}")),
+        })
+        .collect()
+}
+
 fn as_bool(yaml: &Yaml, key: &str) -> Result<bool, String> {
     yaml[key]
         .as_bool()
@@ -1119,6 +1310,15 @@ fn sql_string(value: &str) -> String {
     }
     quoted.push('\'');
     quoted
+}
+
+/// 各要素を引用符で囲む。囲まないと、Redmineは`1`のような値を文字列でなく整数として読む。
+fn yaml_string_list(values: &[String]) -> String {
+    let mut yaml = String::from("---\n");
+    for value in values {
+        yaml.push_str(&format!("- '{}'\n", value.replace('\'', "''")));
+    }
+    yaml
 }
 
 fn sql_string_option(value: Option<&str>) -> String {
@@ -1269,6 +1469,39 @@ mod tests {
         assert!(sql.contains(
             "(1, 3, 'Issue', 'sample.png', '260205000000_sample.png', 1471702, 'image/png', '4da0fb3a9cbea6d0a5a41fa4f4f063a9c769e0326cc6ab5dbf80b9a8a3543ed7', 0, 1001, '2026-02-05 00:00:00', 'サンプル画像', '2026/02')"
         ));
+    }
+
+    #[test]
+    fn seed_sql_includes_custom_fields_from_datas() {
+        let sql = load_seed_data_sql(
+            &repo_path("datas"),
+            &repo_path("docker/redmine/fresh_test_data.sql"),
+        )
+        .expect("seed SQL should be generated from repository fixtures");
+
+        assert!(sql.contains(
+            "(1, 'IssueCustomField', 'Reviewers', 'user', NULL, '', 0, 1, 1, 1, 0, 1, 1, 1)"
+        ));
+        assert!(sql.contains(
+            "(3, 'IssueCustomField', 'Severity', 'list', '---\\n- \\'Low\\'\\n- \\'Medium\\'\\n- \\'High\\'\\n', '', 0, 1, 1, 3, 0, 1, 1, 0)"
+        ));
+        assert!(sql.contains("(10, 1)"));
+        assert!(!sql.contains("(10, 2)"));
+        assert!(sql.contains("(2, 7, 'Backend', 1, 2)"));
+    }
+
+    #[test]
+    fn seed_sql_includes_issue_custom_values_from_datas() {
+        let sql = load_seed_data_sql(
+            &repo_path("datas"),
+            &repo_path("docker/redmine/fresh_test_data.sql"),
+        )
+        .expect("seed SQL should be generated from repository fixtures");
+
+        assert!(sql.contains("('Issue', 1, 1, '1001')"));
+        assert!(sql.contains("('Issue', 1, 1, '1002')"));
+        assert!(sql.contains("('Issue', 1, 9, 'first line\\nsecond line')"));
+        assert!(sql.contains("('Issue', 3, 3, 'Low')"));
     }
 
     #[test]

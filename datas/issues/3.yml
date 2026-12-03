@@ -50,3 +50,8 @@ description: |-
   > citation
 
   ![](sample.png)
+custom_fields:
+  - id: 3
+    value: Low
+  - id: 6
+    value: "0"

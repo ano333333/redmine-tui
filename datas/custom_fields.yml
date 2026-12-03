@@ -1,0 +1,50 @@
+custom_fields:
+  - id: 1
+    name: Reviewers
+    field_format: user
+    multiple: true
+    tracker_ids: [1, 2, 3]
+  - id: 2
+    name: Release
+    field_format: version
+    tracker_ids: [1, 2, 3]
+  - id: 3
+    name: Severity
+    field_format: list
+    possible_values: [Low, Medium, High]
+    tracker_ids: [1, 2, 3]
+  - id: 4
+    name: Labels
+    field_format: list
+    multiple: true
+    possible_values: [ui, api, docs]
+    tracker_ids: [1, 2, 3]
+  - id: 5
+    name: Deadline
+    field_format: date
+    tracker_ids: [1, 2, 3]
+  - id: 6
+    name: Approved
+    field_format: bool
+    tracker_ids: [1, 2, 3]
+  - id: 7
+    name: Component
+    field_format: enumeration
+    enumerations:
+      - id: 1
+        name: Frontend
+      - id: 2
+        name: Backend
+    tracker_ids: [1, 2, 3]
+  - id: 8
+    name: Story points
+    field_format: int
+    tracker_ids: [1, 2, 3]
+  - id: 9
+    name: Memo
+    field_format: text
+    tracker_ids: [1, 2, 3]
+  - id: 10
+    name: Build
+    field_format: string
+    tracker_ids: [1]
