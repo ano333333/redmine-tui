@@ -56,7 +56,9 @@ pub fn state_marker(state: &RemoteJournalState) -> String {
     match state {
         RemoteJournalState::Synced => String::new(),
         RemoteJournalState::Edited { .. } => tr!("journal-state-edited"),
-        RemoteJournalState::Uploading { .. } => tr!("journal-state-uploading"),
+        RemoteJournalState::Uploading { .. } | RemoteJournalState::Conflicted { .. } => {
+            tr!("journal-state-uploading")
+        }
     }
 }
 
@@ -65,7 +67,9 @@ pub fn display_notes<'a>(journal_notes: &'a str, state: &'a RemoteJournalState) 
     match state {
         RemoteJournalState::Synced => journal_notes,
         RemoteJournalState::Edited { diff, .. } => &diff.after,
-        RemoteJournalState::Uploading { diff, .. } => &diff.after,
+        RemoteJournalState::Uploading { diff } | RemoteJournalState::Conflicted { diff, .. } => {
+            &diff.after
+        }
     }
 }
 

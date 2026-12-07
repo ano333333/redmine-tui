@@ -27,7 +27,11 @@ pub enum RemoteJournalState {
     },
     Uploading {
         diff: JournalNotesDiff,
-        conflict: Option<RemoteJournalUploadConflict>,
+    },
+    /// 保存前の取得で検出した競合の解決を待っている。
+    Conflicted {
+        diff: JournalNotesDiff,
+        conflict: RemoteJournalUploadConflict,
     },
 }
 

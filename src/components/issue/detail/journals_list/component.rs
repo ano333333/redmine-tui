@@ -499,7 +499,8 @@ mod tests {
     use crate::entities::Journal;
     use crate::entities::LocalJournal;
     use crate::stores::{
-        Action, JournalAction, LocalJournalEntry, LocalJournalState, RemoteJournalView, Store,
+        Action, JournalAction, JournalFetchedAction, LocalJournalEntry, LocalJournalState,
+        RemoteJournalView, Store,
     };
     use crate::test_support::local_datetime;
     use crate::test_support::render_snapshot;
@@ -940,8 +941,8 @@ mod tests {
     }
 
     fn complete_local_upload(store: &mut Store, journals: Vec<Journal>) {
-        store.consume_action(Action::Journal(
-            JournalAction::CompleteLocalUploadWithFetched {
+        store.consume_action(Action::JournalFetched(
+            JournalFetchedAction::CompleteLocalUploadWithFetched {
                 issue: issue_with_journals(journals),
                 children: vec![],
             },

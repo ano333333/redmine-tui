@@ -4,7 +4,7 @@ use std::num::NonZeroUsize;
 
 use super::image_store::{ImageAction, ImageKey, ImageState, ImageStore};
 use super::issue_attachments::{AttachmentAction, AttachmentImageAction, AttachmentUpload};
-use super::issue_journals::JournalAction;
+use super::issue_journals::{JournalAction, JournalFetchedAction};
 use super::issue_store::{IssueAction, IssueFetchState, IssueState, IssueStore};
 use super::journal_state::{
     DeletedJournalEntry, LocalJournalEntry, RemoteJournalUploadConflict, RemoteJournalView,
@@ -94,6 +94,9 @@ impl Store {
             } => self.issue_store.complete_fetch(id, issue, children),
             Action::ProjectIssues(action) => self.project_issues_store.consume_action(action),
             Action::Journal(action) => self.issue_store.consume_journal_action(action),
+            Action::JournalFetched(action) => {
+                self.issue_store.consume_journal_fetched_action(action)
+            }
             Action::Attachment(action) => self.issue_store.consume_attachment_action(action),
             Action::Settings(action) => self.settings_store.consume_action(action),
             Action::Image(action) => self.image_store.consume_action(action),
@@ -496,6 +499,7 @@ pub enum Action {
         time_entity_activities: Vec<TimeEntityActivity>,
     },
     Journal(JournalAction),
+    JournalFetched(JournalFetchedAction),
     Attachment(AttachmentAction),
     Settings(SettingsAction),
     Image(ImageAction),
@@ -517,6 +521,12 @@ impl From<ProjectIssuesAction> for Action {
 impl From<JournalAction> for Action {
     fn from(action: JournalAction) -> Self {
         Self::Journal(action)
+    }
+}
+
+impl From<JournalFetchedAction> for Action {
+    fn from(action: JournalFetchedAction) -> Self {
+        Self::JournalFetched(action)
     }
 }
 

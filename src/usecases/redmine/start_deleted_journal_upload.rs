@@ -4,7 +4,9 @@ use std::sync::Arc;
 
 use super::attachment_image_requests;
 use crate::clients::redmine::RedmineClient;
-use crate::stores::{DeletedJournalState, Dispatcher, IssueState, JournalAction};
+use crate::stores::{
+    DeletedJournalState, Dispatcher, IssueState, JournalAction, JournalFetchedAction,
+};
 use crate::usecases::{UsecaseEvent, UsecaseFailure, UsecaseOutput, UsecaseTask};
 use crate::vos::{EntityIdValue, IssueId, JournalId};
 
@@ -96,7 +98,7 @@ where
             return UsecaseOutput {
                 requests: attachment_image_requests(&fetched.aggregate),
                 actions: vec![
-                    JournalAction::CompleteDeletedUploadWithFetched {
+                    JournalFetchedAction::CompleteDeletedUploadWithFetched {
                         original_id,
                         issue: fetched.aggregate,
                         children: fetched.children,
@@ -257,7 +259,7 @@ mod tests {
         issue.journals = vec![remote_journal(10, "remote")];
         let mut saved = issue.clone();
         saved.journals = vec![];
-        crate::test_support::dispatch_loaded_issue(&mut dispatcher, issue);
+        crate::test_support::dispatch_loaded_issue(&mut dispatcher, issue.clone());
         for action in [
             Action::from(JournalAction::EditRemoteNotes {
                 issue_id: ISSUE_ID,
@@ -269,16 +271,16 @@ mod tests {
                 body: "edited".to_string(),
             }
             .into(),
-            IssueAction::StartUpload { id: ISSUE_ID }.into(),
-            IssueAction::UploadSucceeded {
-                issue: saved,
-                children: vec![],
-            }
-            .into(),
         ] {
             dispatcher.dispatch(action);
             dispatcher.consume_action();
         }
+        crate::test_support::dispatch_issue_upload_until_confirming(&mut dispatcher, issue);
+        dispatcher.dispatch(IssueAction::UploadSucceeded {
+            issue: saved,
+            children: vec![],
+        });
+        dispatcher.consume_action();
         Rc::new(RefCell::new(dispatcher))
     }
 

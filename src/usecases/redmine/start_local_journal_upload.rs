@@ -4,7 +4,9 @@ use std::sync::Arc;
 
 use super::attachment_image_requests;
 use crate::clients::redmine::RedmineClient;
-use crate::stores::{Dispatcher, IssueState, JournalAction, LocalJournalState};
+use crate::stores::{
+    Dispatcher, IssueState, JournalAction, JournalFetchedAction, LocalJournalState,
+};
 use crate::usecases::{UsecaseEvent, UsecaseFailure, UsecaseOutput, UsecaseTask};
 use crate::vos::{EntityIdValue, IssueId};
 
@@ -118,7 +120,7 @@ where
     UsecaseOutput {
         requests: attachment_image_requests(&fetched.aggregate),
         actions: vec![
-            JournalAction::CompleteLocalUploadWithFetched {
+            JournalFetchedAction::CompleteLocalUploadWithFetched {
                 issue: fetched.aggregate,
                 children: fetched.children,
             }
@@ -405,8 +407,10 @@ mod tests {
 
         assert_eq!(*client.get_requests.lock().unwrap(), vec![ISSUE_ID]);
         assert_eq!(actions.len(), 1);
-        let Action::Journal(JournalAction::CompleteLocalUploadWithFetched { issue, .. }) =
-            &actions[0]
+        let Action::JournalFetched(JournalFetchedAction::CompleteLocalUploadWithFetched {
+            issue,
+            ..
+        }) = &actions[0]
         else {
             panic!("expected complete local upload action");
         };

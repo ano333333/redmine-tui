@@ -3,7 +3,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use crate::clients::redmine::RedmineClient;
-use crate::stores::{Dispatcher, RemoteJournalState};
+use crate::stores::{Dispatcher, JournalAction, RemoteJournalState};
 use crate::usecases::UsecaseTask;
 use crate::vos::{IssueId, JournalId};
 
@@ -11,9 +11,12 @@ use super::start_remote_journal_upload::upload_remote_journal_action;
 
 /// 競合解決後のRemote Journal uploadを継続する。
 ///
+/// 競合情報を破棄してUploadingへ戻すActionを同期的にdispatchし、解決したnotesで保存前の取得から
+/// やり直すtaskを返す。
+///
 /// # Panics
 ///
-/// 対象Remote Journalが `Uploading { conflict: Some(_) }` でない場合にpanicする。
+/// 対象Remote JournalがConflictedでない場合にpanicする。
 pub fn continue_remote_journal_upload<C>(
     dispatcher: Rc<RefCell<Dispatcher>>,
     client: Arc<C>,
@@ -29,15 +32,18 @@ where
         let store = dispatcher.store();
         let entry = store.get_remote_journal(issue_id, journal_id);
         match &entry.state {
-            RemoteJournalState::Uploading {
-                conflict: Some(conflict),
-                ..
-            } => conflict.server_notes.clone(),
+            RemoteJournalState::Conflicted { conflict, .. } => conflict.server_notes.clone(),
             _ => panic!(
                 "cannot continue remote journal upload unless remote journal {journal_id} is in conflict"
             ),
         }
     };
+    dispatcher
+        .borrow_mut()
+        .dispatch(JournalAction::ResumeRemoteUpload {
+            issue_id,
+            journal_id,
+        });
 
     // 前回の競合検出時点からのサーバー更新も検出するため、その時点の値を比較の基準にする。
     Some(Box::pin(async move {
@@ -60,11 +66,11 @@ mod tests {
 
     use crate::stores::{
         Action, DeletedJournalEntry, DeletedJournalState, Dispatcher, JournalAction,
-        RemoteJournalState, RemoteJournalUploadConflict,
+        JournalFetchedAction, RemoteJournalState, RemoteJournalUploadConflict,
     };
     use crate::test_support::complete_usecase;
     use crate::test_support::sample_issue_aggregate;
-    use crate::vos::{IssueId, IssueStatusId, JournalId};
+    use crate::vos::{IssueId, IssueStatusId, JournalId, JournalNotesDiff};
 
     use super::super::start_remote_journal_upload::tests::{
         StubClient, fetched, journal_with_notes, offline,
@@ -110,11 +116,13 @@ mod tests {
     /// サーバーのnotesが`CONFLICT_SERVER`に変わっていたため、保存が競合した状態。
     fn conflict_dispatcher() -> Rc<RefCell<Dispatcher>> {
         let mut dispatcher = uploading_dispatcher();
-        dispatcher.dispatch(Action::Journal(JournalAction::DetectRemoteUploadConflict {
-            journal_id: JOURNAL_ID,
-            issue: fetched(vec![journal_with_notes(CONFLICT_SERVER)], "fetched").aggregate,
-            children: vec![],
-        }));
+        dispatcher.dispatch(Action::JournalFetched(
+            JournalFetchedAction::DetectRemoteUploadConflict {
+                journal_id: JOURNAL_ID,
+                issue: fetched(vec![journal_with_notes(CONFLICT_SERVER)], "fetched").aggregate,
+                children: vec![],
+            },
+        ));
         dispatcher.consume_action();
         Rc::new(RefCell::new(dispatcher))
     }
@@ -163,6 +171,31 @@ mod tests {
             .get_remote_journal(ISSUE_ID, JOURNAL_ID)
             .state
             .clone()
+    }
+
+    #[test]
+    fn start_returns_the_journal_to_uploading_before_the_future_is_polled() {
+        let dispatcher = conflict_dispatcher();
+
+        let future = continue_remote_journal_upload(
+            dispatcher.clone(),
+            Arc::new(StubClient::new(vec![], Ok(()))),
+            ISSUE_ID,
+            JOURNAL_ID,
+            RESOLVED.to_string(),
+        );
+        dispatcher.borrow_mut().consume_action();
+
+        assert_eq!(
+            state(&dispatcher),
+            RemoteJournalState::Uploading {
+                diff: JournalNotesDiff {
+                    before: "remote notes".to_string(),
+                    after: "edited notes".to_string(),
+                },
+            }
+        );
+        drop(future);
     }
 
     #[test]
@@ -240,14 +273,14 @@ mod tests {
 
         assert!(client.put_notes.lock().unwrap().is_empty());
         dispatch_all(&dispatcher, actions);
-        let RemoteJournalState::Uploading { conflict, .. } = state(&dispatcher) else {
-            panic!("expected uploading state");
+        let RemoteJournalState::Conflicted { conflict, .. } = state(&dispatcher) else {
+            panic!("expected conflicted state");
         };
         assert_eq!(
             conflict,
-            Some(RemoteJournalUploadConflict {
+            RemoteJournalUploadConflict {
                 server_notes: "newer notes".to_string(),
-            })
+            }
         );
     }
 

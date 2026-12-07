@@ -12,7 +12,7 @@ pub use image_store::{ImageAction, ImageKey, ImageState};
 pub use issue_attachments::{
     AttachmentAction, AttachmentImageAction, AttachmentUpload, AttachmentUploadStage,
 };
-pub use issue_journals::JournalAction;
+pub use issue_journals::{JournalAction, JournalFetchedAction};
 pub use issue_store::{IssueAction, IssueFetchState, IssueState};
 pub use journal_state::{
     DeletedJournalEntry, DeletedJournalState, JournalUploadFailure, LocalJournalEntry,

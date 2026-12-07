@@ -567,7 +567,9 @@ mod tests {
     use crate::clients::redmine::demo::DemoRedmineClient;
     use crate::clients::redmine::{IssueUpdate, NewIssue};
     use crate::clients::redmine::{RedmineClient, RedmineClientError};
-    use crate::stores::{Action, Dispatcher, IssueAction, IssueState, JournalAction};
+    use crate::stores::{
+        Action, Dispatcher, IssueAction, IssueState, JournalAction, JournalFetchedAction,
+    };
     use crate::test_support::{complete_usecase, run_usecases, usecase_clients};
     use crate::usecases::redmine::{start_local_journal_upload, start_remote_journal_upload};
     use crate::usecases::{UsecaseClients, UsecaseRequest};
@@ -1009,8 +1011,8 @@ mod tests {
         )));
         assert!(matches!(
             actions.as_slice(),
-            [Action::Journal(
-                JournalAction::CompleteLocalUploadWithFetched { .. }
+            [Action::JournalFetched(
+                JournalFetchedAction::CompleteLocalUploadWithFetched { .. }
             )]
         ));
         let fetched = runtime.block_on(client.get_issue(IssueId::new(3))).unwrap();
@@ -1041,7 +1043,9 @@ mod tests {
         )));
         assert!(matches!(
             actions.as_slice(),
-            [Action::Journal(JournalAction::CompleteRemoteUpload { .. })]
+            [Action::JournalFetched(
+                JournalFetchedAction::CompleteRemoteUpload { .. }
+            )]
         ));
         let fetched = runtime.block_on(client.get_issue(IssueId::new(3))).unwrap();
         assert_eq!(fetched.aggregate.journals[1].notes, "uploaded remote");
@@ -1067,8 +1071,8 @@ mod tests {
         )));
         assert!(matches!(
             actions.as_slice(),
-            [Action::Journal(
-                JournalAction::DetectRemoteUploadConflict { .. }
+            [Action::JournalFetched(
+                JournalFetchedAction::DetectRemoteUploadConflict { .. }
             )]
         ));
     }

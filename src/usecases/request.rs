@@ -205,7 +205,8 @@ mod tests {
     use crate::entities::{IssueAggregate, Journal};
     use crate::stores::{
         Action, DeletedJournalState, Dispatcher, IssueAction, IssueFetchState, IssueState,
-        JournalAction, LocalJournalState, ProjectIssuesPageState, RemoteJournalState,
+        JournalAction, JournalFetchedAction, LocalJournalState, ProjectIssuesPageState,
+        RemoteJournalState,
     };
     use crate::test_support::{
         RedmineClientStub, complete_usecase, local_datetime, sample_issue_aggregate,
@@ -501,24 +502,27 @@ mod tests {
 
     #[test]
     fn retry_issue_upload_confirmation_returns_the_issue_to_uploading() {
-        let dispatcher = uploading_dispatcher();
-        for action in [
-            Action::from(IssueAction::UploadPutSucceeded {
-                id: ISSUE_ID,
-                diffs: vec![IssuePropertyDiff::Description(IssueDescriptionDiff {
-                    before: "body".to_string(),
-                    after: "local description".to_string(),
-                })],
-            }),
-            IssueAction::UploadConfirmFailed {
+        let dispatcher = dispatcher_with(
+            issue(),
+            vec![
+                IssueAction::UpdateDescription {
+                    id: ISSUE_ID,
+                    body: "local description".to_string(),
+                }
+                .into(),
+            ],
+        );
+        crate::test_support::dispatch_issue_upload_until_confirming(
+            &mut dispatcher.borrow_mut(),
+            issue(),
+        );
+        dispatcher
+            .borrow_mut()
+            .dispatch(IssueAction::UploadConfirmFailed {
                 id: ISSUE_ID,
                 message: "offline".to_string(),
-            }
-            .into(),
-        ] {
-            dispatcher.borrow_mut().dispatch(action);
-            dispatcher.borrow_mut().consume_action();
-        }
+            });
+        dispatcher.borrow_mut().consume_action();
 
         assert!(start(
             UsecaseRequest::RetryIssueUploadConfirmation { id: ISSUE_ID },
@@ -594,7 +598,7 @@ mod tests {
                     journal_id: JOURNAL_ID,
                 }
                 .into(),
-                JournalAction::DetectRemoteUploadConflict {
+                JournalFetchedAction::DetectRemoteUploadConflict {
                     journal_id: JOURNAL_ID,
                     issue: issue_with_journal_notes("server notes"),
                     children: vec![],
@@ -696,14 +700,19 @@ mod tests {
                     body: "edited".to_string(),
                 }
                 .into(),
-                IssueAction::StartUpload { id: ISSUE_ID }.into(),
-                IssueAction::UploadSucceeded {
-                    issue: saved,
-                    children: vec![],
-                }
-                .into(),
             ],
         );
+        crate::test_support::dispatch_issue_upload_until_confirming(
+            &mut dispatcher.borrow_mut(),
+            issue_with_journal_notes("remote notes"),
+        );
+        dispatcher
+            .borrow_mut()
+            .dispatch(IssueAction::UploadSucceeded {
+                issue: saved,
+                children: vec![],
+            });
+        dispatcher.borrow_mut().consume_action();
 
         assert!(start(
             UsecaseRequest::StartDeletedJournalUpload {

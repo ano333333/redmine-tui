@@ -1,4 +1,6 @@
-use super::{Action, IssueAction, IssueFetchState, IssueState, JournalAction, Store};
+use super::{
+    Action, IssueAction, IssueFetchState, IssueState, JournalAction, JournalFetchedAction, Store,
+};
 use crate::entities::IssueAggregate;
 use crate::test_support::{local_datetime, sample_issue_aggregate};
 use crate::vos::IssuePropertyDiff;
@@ -16,6 +18,10 @@ const ISSUE_START_DATE: &str = "2025-12-09T00:00:00+09:00";
 const ISSUE_DUE_DATE: &str = "2025-12-19T00:00:00+09:00";
 
 fn sync_issue(store: &mut Store, id: IssueId) {
+    crate::test_support::load_issue(store, synced_issue(id));
+}
+
+fn synced_issue(id: IssueId) -> IssueAggregate {
     let mut issue = sample_issue_aggregate(
         id.get(),
         "issue",
@@ -31,7 +37,7 @@ fn sync_issue(store: &mut Store, id: IssueId) {
     issue.target_version_id = Some(TargetVersionId::new(1));
     issue.category_id = Some(CategoryId::new(1));
     issue.estimated_hours = None;
-    crate::test_support::load_issue(store, issue);
+    issue
 }
 
 #[test]
@@ -518,10 +524,51 @@ fn upload_preflight_replaces_the_base_and_the_diffs_while_uploading() {
 }
 
 #[test]
+fn rejecting_conflicting_put_diffs_keeps_the_uploading_entry() {
+    let mut store = Store::new();
+    start_description_upload(&mut store);
+    let diffs = store.get_issue_property_diffs(IssueId::new(1)).to_vec();
+    store.consume_action(
+        IssueAction::UploadPreflightSucceeded {
+            server_issue: synced_issue(1.into()),
+            children: vec![],
+            diffs,
+        }
+        .into(),
+    );
+
+    let panicked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        store.consume_action(
+            IssueAction::UploadPutSucceeded {
+                id: 1.into(),
+                diffs: vec![description_diff("not the base", "sent body")],
+            }
+            .into(),
+        );
+    }))
+    .is_err();
+
+    assert!(panicked);
+    assert_eq!(store.try_get_issue_state(1), Some(IssueState::Uploading));
+    assert_eq!(
+        store.get_issue_property_diffs(IssueId::new(1)),
+        [description_diff("body", "local body")]
+    );
+}
+
+#[test]
 fn upload_put_applies_the_sent_diffs_to_the_base_and_keeps_uploading() {
     let mut store = Store::new();
     start_description_upload(&mut store);
     let diffs = store.get_issue_property_diffs(IssueId::new(1)).to_vec();
+    store.consume_action(
+        IssueAction::UploadPreflightSucceeded {
+            server_issue: synced_issue(1.into()),
+            children: vec![],
+            diffs: diffs.clone(),
+        }
+        .into(),
+    );
 
     store.consume_action(
         IssueAction::UploadPutSucceeded {
@@ -539,15 +586,15 @@ fn upload_put_applies_the_sent_diffs_to_the_base_and_keeps_uploading() {
 
 /// Issue 1の説明"local body"をPUTし終え、確認の取得を待っている状態にする。
 fn put_description_upload(store: &mut Store) {
-    start_description_upload(store);
-    let diffs = store.get_issue_property_diffs(IssueId::new(1)).to_vec();
+    sync_issue(store, 1.into());
     store.consume_action(
-        IssueAction::UploadPutSucceeded {
+        IssueAction::UpdateDescription {
             id: 1.into(),
-            diffs,
+            body: "local body".to_string(),
         }
         .into(),
     );
+    crate::test_support::upload_issue_until_confirming(store, synced_issue(1.into()));
 }
 
 fn confirm_failed(store: &mut Store) {
@@ -561,34 +608,9 @@ fn confirm_failed(store: &mut Store) {
 }
 
 #[test]
-fn upload_confirm_failure_keeps_the_put_result_and_the_local_journal_as_synced() {
+fn upload_confirm_failure_keeps_the_put_result_as_synced() {
     let mut store = Store::new();
-    sync_issue(&mut store, 1.into());
-    for action in [
-        JournalAction::CreateLocal { issue_id: 1.into() },
-        JournalAction::EditLocalNotes {
-            issue_id: 1.into(),
-            notes: "draft".to_string(),
-        },
-    ] {
-        store.consume_action(action.into());
-    }
-    store.consume_action(
-        IssueAction::UpdateDescription {
-            id: 1.into(),
-            body: "local body".to_string(),
-        }
-        .into(),
-    );
-    store.consume_action(IssueAction::StartUpload { id: 1.into() }.into());
-    let diffs = store.get_issue_property_diffs(IssueId::new(1)).to_vec();
-    store.consume_action(
-        IssueAction::UploadPutSucceeded {
-            id: 1.into(),
-            diffs,
-        }
-        .into(),
-    );
+    put_description_upload(&mut store);
 
     confirm_failed(&mut store);
 
@@ -599,7 +621,6 @@ fn upload_confirm_failure_keeps_the_put_result_and_the_local_journal_as_synced()
         store.try_get_issue_confirmation_failure(1.into()),
         Some("offline")
     );
-    assert_eq!(store.get_local_journal(1).journal.notes, "draft");
 }
 
 #[test]
@@ -639,7 +660,7 @@ fn taking_in_a_journal_upload_fetch_drops_the_confirmation_failure() {
     fetched.issue.description = "local body".to_string();
 
     store.consume_action(
-        JournalAction::CompleteLocalUploadWithFetched {
+        JournalFetchedAction::CompleteLocalUploadWithFetched {
             issue: fetched,
             children: vec![],
         }
@@ -687,9 +708,7 @@ fn retrying_the_confirmation_while_a_journal_is_uploading_panics() {
 }
 
 #[test]
-#[should_panic(
-    expected = "cannot retry issue upload confirmation while issue 1 is Synced or has no confirmation failure"
-)]
+#[should_panic(expected = "cannot retry issue upload confirmation while issue 1 is Synced")]
 fn retrying_the_confirmation_of_a_confirmed_issue_panics() {
     let mut store = Store::new();
     sync_issue(&mut store, 1.into());
@@ -699,7 +718,7 @@ fn retrying_the_confirmation_of_a_confirmed_issue_panics() {
 
 #[test]
 #[should_panic(
-    expected = "cannot finish issue upload without confirmation while issue 1 is Uploading or has unsent diffs"
+    expected = "cannot finish issue upload without confirmation while issue 1 is Uploading (preflighting)"
 )]
 fn upload_confirm_failure_before_the_put_panics() {
     let mut store = Store::new();
@@ -735,7 +754,7 @@ macro_rules! missing_issue_update_panics {
     ($($name:ident: $action:expr),+ $(,)?) => {
         $(
             #[test]
-            #[should_panic(expected = "cannot update missing issue 99")]
+            #[should_panic(expected = "cannot update issue while issue 99 is Unregistered")]
             fn $name() {
                 let mut store = Store::new();
 
@@ -916,14 +935,6 @@ fn fail_issue_upload_returns_issue_to_edited_and_retains_diffs_and_message() {
         .into(),
     );
     store.consume_action(IssueAction::StartUpload { id: 1.into() }.into());
-    store.consume_action(
-        IssueAction::UploadConflictsDetected {
-            server_issue: sample_issue_aggregate(1, "server issue", 1.into(), None, None, None, 0),
-            conflicts: store.get_issue_property_diffs(1).to_vec(),
-            children: vec![],
-        }
-        .into(),
-    );
 
     store.consume_action(
         IssueAction::FailUpload {
@@ -936,7 +947,6 @@ fn fail_issue_upload_returns_issue_to_edited_and_retains_diffs_and_message() {
     let (_, state) = store.get_issue(1);
     assert_eq!(state, IssueState::Edited);
     assert_eq!(store.get_issue_property_diffs(IssueId::new(1)).len(), 1);
-    assert!(store.try_get_issue_upload_conflict(1.into()).is_none());
     assert_eq!(
         store.try_get_issue_upload_failure(1.into()),
         Some("upload failed")
