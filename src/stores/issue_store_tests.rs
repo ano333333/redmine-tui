@@ -16,6 +16,10 @@ const ISSUE_START_DATE: &str = "2025-12-09T00:00:00+09:00";
 const ISSUE_DUE_DATE: &str = "2025-12-19T00:00:00+09:00";
 
 fn sync_issue(store: &mut Store, id: IssueId) {
+    crate::test_support::load_issue(store, synced_issue(id));
+}
+
+fn synced_issue(id: IssueId) -> IssueAggregate {
     let mut issue = sample_issue_aggregate(
         id.get(),
         "issue",
@@ -31,7 +35,7 @@ fn sync_issue(store: &mut Store, id: IssueId) {
     issue.target_version_id = Some(TargetVersionId::new(1));
     issue.category_id = Some(CategoryId::new(1));
     issue.estimated_hours = None;
-    crate::test_support::load_issue(store, issue);
+    issue
 }
 
 #[test]
@@ -522,6 +526,14 @@ fn upload_put_applies_the_sent_diffs_to_the_base_and_keeps_uploading() {
     let mut store = Store::new();
     start_description_upload(&mut store);
     let diffs = store.get_issue_property_diffs(IssueId::new(1)).to_vec();
+    store.consume_action(
+        IssueAction::UploadPreflightSucceeded {
+            server_issue: synced_issue(1.into()),
+            children: vec![],
+            diffs: diffs.clone(),
+        }
+        .into(),
+    );
 
     store.consume_action(
         IssueAction::UploadPutSucceeded {
@@ -539,15 +551,15 @@ fn upload_put_applies_the_sent_diffs_to_the_base_and_keeps_uploading() {
 
 /// Issue 1の説明"local body"をPUTし終え、確認の取得を待っている状態にする。
 fn put_description_upload(store: &mut Store) {
-    start_description_upload(store);
-    let diffs = store.get_issue_property_diffs(IssueId::new(1)).to_vec();
+    sync_issue(store, 1.into());
     store.consume_action(
-        IssueAction::UploadPutSucceeded {
+        IssueAction::UpdateDescription {
             id: 1.into(),
-            diffs,
+            body: "local body".to_string(),
         }
         .into(),
     );
+    crate::test_support::upload_issue_until_confirming(store, synced_issue(1.into()));
 }
 
 fn confirm_failed(store: &mut Store) {
@@ -580,15 +592,7 @@ fn upload_confirm_failure_keeps_the_put_result_and_the_local_journal_as_synced()
         }
         .into(),
     );
-    store.consume_action(IssueAction::StartUpload { id: 1.into() }.into());
-    let diffs = store.get_issue_property_diffs(IssueId::new(1)).to_vec();
-    store.consume_action(
-        IssueAction::UploadPutSucceeded {
-            id: 1.into(),
-            diffs,
-        }
-        .into(),
-    );
+    crate::test_support::upload_issue_until_confirming(&mut store, synced_issue(1.into()));
 
     confirm_failed(&mut store);
 

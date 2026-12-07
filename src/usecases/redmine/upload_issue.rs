@@ -621,20 +621,23 @@ mod tests {
 
     #[tokio::test]
     async fn a_confirmation_retry_fetches_again_without_putting() {
-        let dispatcher = uploading_dispatcher();
-        for action in [
-            IssueAction::UploadPutSucceeded {
-                id: ISSUE_ID,
-                diffs: description_diff_from("server"),
-            },
-            IssueAction::UploadConfirmFailed {
-                id: ISSUE_ID,
-                message: "offline".to_string(),
-            },
-        ] {
-            dispatcher.borrow_mut().dispatch(action);
-            dispatcher.borrow_mut().consume_action();
-        }
+        let mut dispatcher = Dispatcher::new();
+        crate::test_support::dispatch_loaded_issue(&mut dispatcher, issue("server"));
+        dispatcher.dispatch(IssueAction::UpdateDescription {
+            id: ISSUE_ID,
+            body: "local".to_string(),
+        });
+        dispatcher.consume_action();
+        crate::test_support::dispatch_issue_upload_until_confirming(
+            &mut dispatcher,
+            issue("server"),
+        );
+        dispatcher.dispatch(IssueAction::UploadConfirmFailed {
+            id: ISSUE_ID,
+            message: "offline".to_string(),
+        });
+        dispatcher.consume_action();
+        let dispatcher = Rc::new(RefCell::new(dispatcher));
         let client = Arc::new(StubClient::new(
             vec![Ok(fetched("confirmed", "after put"))],
             Ok(()),
@@ -654,13 +657,6 @@ mod tests {
                 if issue.issue.description == "confirmed"
         ));
         assert!(client.updates.lock().unwrap().is_empty());
-    }
-
-    fn description_diff_from(before: &str) -> Vec<IssuePropertyDiff> {
-        vec![IssuePropertyDiff::Description(IssueDescriptionDiff {
-            before: before.to_string(),
-            after: "local".to_string(),
-        })]
     }
 
     async fn complete(task: Option<UsecaseTask>) -> UsecaseOutput {

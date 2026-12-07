@@ -270,22 +270,16 @@ mod tests {
             None
         );
 
-        for action in [
-            Action::from(IssueAction::UpdateDescription {
-                id: 3.into(),
-                body: "local".to_string(),
-            }),
-            IssueAction::StartUpload { id: 3.into() }.into(),
-        ] {
-            consume(&d, action);
-        }
-        let diffs = d.borrow().store().get_issue_property_diffs(3).to_vec();
         consume(
             &d,
-            IssueAction::UploadPutSucceeded {
+            IssueAction::UpdateDescription {
                 id: 3.into(),
-                diffs,
+                body: "local".to_string(),
             },
+        );
+        crate::test_support::dispatch_issue_upload_until_confirming(
+            &mut d.borrow_mut(),
+            crate::test_support::sample_parent_issue(),
         );
         consume(
             &d,
@@ -309,26 +303,22 @@ mod tests {
             crate::test_support::sample_parent_issue(),
         );
         let mut component = component(&d, 3);
-        for action in [
-            Action::from(IssueAction::UpdateDescription {
+        consume(
+            &d,
+            IssueAction::UpdateDescription {
                 id: 3.into(),
                 body: "local".to_string(),
-            }),
-            IssueAction::StartUpload { id: 3.into() }.into(),
-        ] {
-            consume(&d, action);
-        }
-        let diffs = d.borrow().store().get_issue_property_diffs(3).to_vec();
+            },
+        );
+        crate::test_support::dispatch_issue_upload_until_confirming(
+            &mut d.borrow_mut(),
+            crate::test_support::sample_parent_issue(),
+        );
         for action in [
-            Action::from(IssueAction::UploadPutSucceeded {
-                id: 3.into(),
-                diffs,
-            }),
-            IssueAction::UploadConfirmFailed {
+            Action::from(IssueAction::UploadConfirmFailed {
                 id: 3.into(),
                 message: "offline".to_string(),
-            }
-            .into(),
+            }),
             JournalAction::CreateLocal { issue_id: 3.into() }.into(),
             JournalAction::EditLocalNotes {
                 issue_id: 3.into(),
@@ -354,26 +344,22 @@ mod tests {
             crate::test_support::sample_parent_issue(),
         );
         let mut component = component(&d, 3);
-        for action in [
-            Action::from(IssueAction::UpdateDescription {
+        consume(
+            &d,
+            IssueAction::UpdateDescription {
                 id: 3.into(),
                 body: "local".to_string(),
-            }),
-            IssueAction::StartUpload { id: 3.into() }.into(),
-        ] {
-            consume(&d, action);
-        }
-        let diffs = d.borrow().store().get_issue_property_diffs(3).to_vec();
+            },
+        );
+        crate::test_support::dispatch_issue_upload_until_confirming(
+            &mut d.borrow_mut(),
+            crate::test_support::sample_parent_issue(),
+        );
         for action in [
-            Action::from(IssueAction::UploadPutSucceeded {
-                id: 3.into(),
-                diffs,
-            }),
-            IssueAction::UploadConfirmFailed {
+            Action::from(IssueAction::UploadConfirmFailed {
                 id: 3.into(),
                 message: "offline".to_string(),
-            }
-            .into(),
+            }),
             AttachmentAction::StartUpload {
                 issue_id: 3.into(),
                 filename: "a.png".to_string(),

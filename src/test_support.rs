@@ -802,6 +802,43 @@ pub fn dispatch_loaded_issue(dispatcher: &mut Dispatcher, issue: IssueAggregate)
     }
 }
 
+/// 編集済みのIssueのuploadを開始し、保存前の取得とPUTを成功させて、確認の取得を待つ状態にする。
+///
+/// `preflight`は保存前の取得で返すIssueで、Storeのdiffの`before`と同じ値を持たせる。
+pub fn upload_issue_until_confirming(store: &mut Store, preflight: IssueAggregate) {
+    let id = preflight.issue.id;
+    store.consume_action(crate::stores::IssueAction::StartUpload { id }.into());
+    let diffs = store.get_issue_property_diffs(id).to_vec();
+    store.consume_action(
+        crate::stores::IssueAction::UploadPreflightSucceeded {
+            server_issue: preflight,
+            children: vec![],
+            diffs: diffs.clone(),
+        }
+        .into(),
+    );
+    store.consume_action(crate::stores::IssueAction::UploadPutSucceeded { id, diffs }.into());
+}
+
+/// `upload_issue_until_confirming`と同じ遷移をDispatcherで順に適用する。
+pub fn dispatch_issue_upload_until_confirming(
+    dispatcher: &mut Dispatcher,
+    preflight: IssueAggregate,
+) {
+    let id = preflight.issue.id;
+    dispatcher.dispatch(crate::stores::IssueAction::StartUpload { id });
+    dispatcher.consume_action();
+    let diffs = dispatcher.store().get_issue_property_diffs(id).to_vec();
+    dispatcher.dispatch(crate::stores::IssueAction::UploadPreflightSucceeded {
+        server_issue: preflight,
+        children: vec![],
+        diffs: diffs.clone(),
+    });
+    dispatcher.consume_action();
+    dispatcher.dispatch(crate::stores::IssueAction::UploadPutSucceeded { id, diffs });
+    dispatcher.consume_action();
+}
+
 pub fn sample_parent_issue_journals() -> Vec<Journal> {
     let journal = |id: u32, updated_on, details, notes: &str| Journal {
         id: JournalId::new(id),

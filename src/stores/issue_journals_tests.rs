@@ -104,11 +104,9 @@ fn take_in_fetched_journals(store: &mut Store, journals: Vec<Journal>) {
         }
         .into(),
     );
-    store.consume_action(
-        IssueAction::StartUpload {
-            id: ISSUE_ID.into(),
-        }
-        .into(),
+    crate::test_support::upload_issue_until_confirming(
+        store,
+        issue_with_journals(ISSUE_ID, journals.clone()),
     );
     store.consume_action(
         IssueAction::UploadSucceeded {
@@ -277,11 +275,9 @@ fn issue_transitions_keep_journal_edits_and_the_local_draft() {
         }
         .into(),
     );
-    store.consume_action(
-        IssueAction::StartUpload {
-            id: ISSUE_ID.into(),
-        }
-        .into(),
+    crate::test_support::upload_issue_until_confirming(
+        &mut store,
+        issue_with_journals(ISSUE_ID, vec![journal(10)]),
     );
     store.consume_action(
         IssueAction::UploadSucceeded {
@@ -1683,7 +1679,18 @@ fn upload_conflicts_take_in_fetched_journals_and_children_but_keep_the_issue_bas
 
 #[test]
 fn upload_succeeded_replaces_the_issue_base_and_children_and_keeps_journal_edits() {
-    let mut store = uploading_issue_store();
+    let mut store = edited_store(&[10, 11], 10);
+    store.consume_action(
+        IssueAction::UpdateDescription {
+            id: ISSUE_ID.into(),
+            body: "local body".to_string(),
+        }
+        .into(),
+    );
+    crate::test_support::upload_issue_until_confirming(
+        &mut store,
+        issue_with_journals(ISSUE_ID, vec![journal(10), journal(11)]),
+    );
     let mut confirmed = issue_with_journals(ISSUE_ID, vec![journal(10), journal(11), journal(12)]);
     confirmed.issue.description = "local body".to_string();
 
