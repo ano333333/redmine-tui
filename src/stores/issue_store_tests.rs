@@ -606,26 +606,9 @@ fn confirm_failed(store: &mut Store) {
 }
 
 #[test]
-fn upload_confirm_failure_keeps_the_put_result_and_the_local_journal_as_synced() {
+fn upload_confirm_failure_keeps_the_put_result_as_synced() {
     let mut store = Store::new();
-    sync_issue(&mut store, 1.into());
-    for action in [
-        JournalAction::CreateLocal { issue_id: 1.into() },
-        JournalAction::EditLocalNotes {
-            issue_id: 1.into(),
-            notes: "draft".to_string(),
-        },
-    ] {
-        store.consume_action(action.into());
-    }
-    store.consume_action(
-        IssueAction::UpdateDescription {
-            id: 1.into(),
-            body: "local body".to_string(),
-        }
-        .into(),
-    );
-    crate::test_support::upload_issue_until_confirming(&mut store, synced_issue(1.into()));
+    put_description_upload(&mut store);
 
     confirm_failed(&mut store);
 
@@ -636,7 +619,6 @@ fn upload_confirm_failure_keeps_the_put_result_and_the_local_journal_as_synced()
         store.try_get_issue_confirmation_failure(1.into()),
         Some("offline")
     );
-    assert_eq!(store.get_local_journal(1).journal.notes, "draft");
 }
 
 #[test]

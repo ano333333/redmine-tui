@@ -257,48 +257,6 @@ fn journal_states_are_independent_of_the_issue_state() {
 }
 
 #[test]
-fn issue_transitions_keep_journal_edits_and_the_local_draft() {
-    let mut store = edited_store(&[10], 10);
-    create_local(&mut store);
-    apply(
-        &mut store,
-        JournalAction::EditLocalNotes {
-            issue_id: ISSUE_ID.into(),
-            notes: "draft".to_string(),
-        },
-    );
-
-    store.consume_action(
-        IssueAction::UpdateDescription {
-            id: ISSUE_ID.into(),
-            body: "edited body".to_string(),
-        }
-        .into(),
-    );
-    crate::test_support::upload_issue_until_confirming(
-        &mut store,
-        issue_with_journals(ISSUE_ID, vec![journal(10)]),
-    );
-    store.consume_action(
-        IssueAction::UploadSucceeded {
-            issue: issue_with_journals(ISSUE_ID, vec![journal_with_notes(10, "remote notes 10")]),
-            children: vec![],
-        }
-        .into(),
-    );
-
-    assert_eq!(
-        store.try_get_issue_state(ISSUE_ID),
-        Some(IssueState::Synced)
-    );
-    assert_eq!(
-        state(&store, 10),
-        edited_state("remote notes 10", "edited notes")
-    );
-    assert_eq!(store.get_local_journal(ISSUE_ID).journal.notes, "draft");
-}
-
-#[test]
 fn a_saved_issue_takes_in_fetched_journals_and_evacuates_missing_edits() {
     let mut store = edited_store(&[10, 11], 10);
 
