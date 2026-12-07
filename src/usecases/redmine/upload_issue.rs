@@ -339,20 +339,42 @@ mod tests {
             .collect()
     }
 
-    /// 説明を"server"から"local"へ編集して保存を始めた状態。
-    fn uploading_dispatcher() -> Rc<RefCell<Dispatcher>> {
+    /// 説明を"server"から"local"へ編集した状態。
+    fn edited_dispatcher() -> Dispatcher {
         let mut dispatcher = Dispatcher::new();
         crate::test_support::dispatch_loaded_issue(&mut dispatcher, issue("server"));
+        dispatcher.dispatch(IssueAction::UpdateDescription {
+            id: ISSUE_ID,
+            body: "local".to_string(),
+        });
+        dispatcher.consume_action();
+        dispatcher
+    }
+
+    /// 編集した説明の保存前の取得を終え、PUTを待っている状態。
+    fn putting_dispatcher() -> Rc<RefCell<Dispatcher>> {
+        let mut dispatcher = edited_dispatcher();
         for action in [
-            IssueAction::UpdateDescription {
-                id: ISSUE_ID,
-                body: "local".to_string(),
-            },
             IssueAction::StartUpload { id: ISSUE_ID },
+            IssueAction::UploadPreflightSucceeded {
+                server_issue: issue("server"),
+                children: vec![],
+                diffs: description_diff(),
+            },
         ] {
             dispatcher.dispatch(action);
             dispatcher.consume_action();
         }
+        Rc::new(RefCell::new(dispatcher))
+    }
+
+    /// 編集した説明をPUTし終え、確認の取得を待っている状態。
+    fn confirming_dispatcher() -> Rc<RefCell<Dispatcher>> {
+        let mut dispatcher = edited_dispatcher();
+        crate::test_support::dispatch_issue_upload_until_confirming(
+            &mut dispatcher,
+            issue("server"),
+        );
         Rc::new(RefCell::new(dispatcher))
     }
 
@@ -452,7 +474,7 @@ mod tests {
         ));
 
         let output = complete(confirm_issue_upload(
-            uploading_dispatcher(),
+            confirming_dispatcher(),
             client,
             ISSUE_ID,
         ))
@@ -515,7 +537,7 @@ mod tests {
         let client = Arc::new(StubClient::new(vec![], Ok(())));
 
         let output = complete(put_issue_upload(
-            uploading_dispatcher(),
+            putting_dispatcher(),
             client.clone(),
             ISSUE_ID,
             description_diff(),
@@ -545,7 +567,7 @@ mod tests {
         let client = Arc::new(StubClient::new(vec![], Err(offline())));
 
         let output = complete(put_issue_upload(
-            uploading_dispatcher(),
+            putting_dispatcher(),
             client,
             ISSUE_ID,
             description_diff(),
@@ -574,7 +596,7 @@ mod tests {
         ));
 
         let output = complete(confirm_issue_upload(
-            uploading_dispatcher(),
+            confirming_dispatcher(),
             client.clone(),
             ISSUE_ID,
         ))
@@ -595,7 +617,7 @@ mod tests {
         let client = Arc::new(StubClient::new(vec![Err(offline())], Ok(())));
 
         let output = complete(confirm_issue_upload(
-            uploading_dispatcher(),
+            confirming_dispatcher(),
             client.clone(),
             ISSUE_ID,
         ))
