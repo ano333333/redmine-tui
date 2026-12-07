@@ -1098,10 +1098,7 @@ impl IssueStore {
     ) -> Option<(&JournalNotesDiff, &RemoteJournalUploadConflict)> {
         let loaded = self.try_get_loaded(issue_id.into())?;
         match loaded.journal_states.remote_state(journal_id.into())? {
-            RemoteJournalState::Uploading {
-                diff,
-                conflict: Some(conflict),
-            } => Some((diff, conflict)),
+            RemoteJournalState::Conflicted { diff, conflict } => Some((diff, conflict)),
             _ => None,
         }
     }

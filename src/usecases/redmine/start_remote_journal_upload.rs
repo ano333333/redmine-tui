@@ -392,12 +392,11 @@ pub(super) mod tests {
 
         let dispatcher = dispatcher.borrow();
         let entry = dispatcher.store().get_remote_journal(ISSUE_ID, JOURNAL_ID);
-        let RemoteJournalState::Uploading { diff, conflict } = &entry.state else {
+        let RemoteJournalState::Uploading { diff } = &entry.state else {
             panic!("expected uploading state");
         };
         assert_eq!(diff.before, "remote notes");
         assert_eq!(diff.after, "edited notes");
-        assert!(conflict.is_none());
         drop(future);
     }
 

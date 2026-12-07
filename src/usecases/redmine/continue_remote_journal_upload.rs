@@ -13,7 +13,7 @@ use super::start_remote_journal_upload::upload_remote_journal_action;
 ///
 /// # Panics
 ///
-/// 対象Remote Journalが `Uploading { conflict: Some(_) }` でない場合にpanicする。
+/// 対象Remote JournalがConflictedでない場合にpanicする。
 pub fn continue_remote_journal_upload<C>(
     dispatcher: Rc<RefCell<Dispatcher>>,
     client: Arc<C>,
@@ -29,10 +29,7 @@ where
         let store = dispatcher.store();
         let entry = store.get_remote_journal(issue_id, journal_id);
         match &entry.state {
-            RemoteJournalState::Uploading {
-                conflict: Some(conflict),
-                ..
-            } => conflict.server_notes.clone(),
+            RemoteJournalState::Conflicted { conflict, .. } => conflict.server_notes.clone(),
             _ => panic!(
                 "cannot continue remote journal upload unless remote journal {journal_id} is in conflict"
             ),
@@ -242,14 +239,14 @@ mod tests {
 
         assert!(client.put_notes.lock().unwrap().is_empty());
         dispatch_all(&dispatcher, actions);
-        let RemoteJournalState::Uploading { conflict, .. } = state(&dispatcher) else {
-            panic!("expected uploading state");
+        let RemoteJournalState::Conflicted { conflict, .. } = state(&dispatcher) else {
+            panic!("expected conflicted state");
         };
         assert_eq!(
             conflict,
-            Some(RemoteJournalUploadConflict {
+            RemoteJournalUploadConflict {
                 server_notes: "newer notes".to_string(),
-            })
+            }
         );
     }
 

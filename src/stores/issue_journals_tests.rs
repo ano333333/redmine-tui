@@ -182,7 +182,6 @@ fn uploading_state(before: &str, after: &str) -> RemoteJournalState {
             before: before.to_string(),
             after: after.to_string(),
         },
-        conflict: None,
     }
 }
 
@@ -1090,14 +1089,14 @@ fn detect_remote_upload_conflict_retains_the_conflict_and_keeps_the_diff() {
 
     assert_eq!(
         state(&store, 10),
-        RemoteJournalState::Uploading {
+        RemoteJournalState::Conflicted {
             diff: JournalNotesDiff {
                 before: "remote notes 10".to_string(),
                 after: "edited notes".to_string(),
             },
-            conflict: Some(RemoteJournalUploadConflict {
+            conflict: RemoteJournalUploadConflict {
                 server_notes: "newer server notes".to_string(),
-            }),
+            },
         }
     );
 }
@@ -1121,10 +1120,8 @@ fn cancel_remote_upload_conflict_returns_to_edited_with_the_diff_and_drops_the_c
 }
 
 #[test]
-#[should_panic(
-    expected = "cannot cancel remote journal 10 upload conflict while it is uploading without a conflict"
-)]
-fn cancel_remote_upload_conflict_panics_when_uploading_without_a_conflict() {
+#[should_panic(expected = "cannot cancel remote journal 10 upload conflict while it is uploading")]
+fn cancel_remote_upload_conflict_panics_while_it_is_uploading() {
     let mut store = uploading_store(&[10], 10);
 
     apply(
@@ -1243,14 +1240,14 @@ fn detect_remote_upload_conflict_keeps_the_target_body_and_takes_in_the_rest() {
     assert_eq!(conflicted.journal.notes, "remote notes 10");
     assert_eq!(
         *conflicted.state,
-        RemoteJournalState::Uploading {
+        RemoteJournalState::Conflicted {
             diff: JournalNotesDiff {
                 before: "remote notes 10".to_string(),
                 after: "edited notes".to_string(),
             },
-            conflict: Some(RemoteJournalUploadConflict {
+            conflict: RemoteJournalUploadConflict {
                 server_notes: "server notes".to_string(),
-            }),
+            },
         }
     );
     assert_eq!(

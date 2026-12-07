@@ -103,7 +103,7 @@ fn can_start_editing(
             journal_id,
         } => !matches!(
             store.get_remote_journal(*issue_id, *journal_id).state,
-            RemoteJournalState::Uploading { .. }
+            RemoteJournalState::Uploading { .. } | RemoteJournalState::Conflicted { .. }
         ),
         PendingEditorContext::LocalJournal { issue_id } => matches!(
             store.try_get_local_journal(*issue_id),

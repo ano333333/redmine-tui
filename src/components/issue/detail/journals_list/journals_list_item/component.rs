@@ -202,7 +202,9 @@ impl JournalsListItemComponent {
     fn save_key_is_no_op(&self) -> bool {
         matches!(
             self.state,
-            RemoteJournalState::Synced | RemoteJournalState::Uploading { .. }
+            RemoteJournalState::Synced
+                | RemoteJournalState::Uploading { .. }
+                | RemoteJournalState::Conflicted { .. }
         )
     }
 
