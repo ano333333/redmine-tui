@@ -104,9 +104,15 @@ fn take_in_fetched_journals(store: &mut Store, journals: Vec<Journal>) {
         }
         .into(),
     );
+    // 保存前の取得は今の一覧を返し、取得結果の取り込みを確認の取得だけで起こす。
+    let current = store
+        .get_remote_journals(ISSUE_ID)
+        .iter()
+        .map(|entry| entry.journal.clone())
+        .collect();
     crate::test_support::upload_issue_until_confirming(
         store,
-        issue_with_journals(ISSUE_ID, journals.clone()),
+        issue_with_journals(ISSUE_ID, current),
     );
     store.consume_action(
         IssueAction::UploadSucceeded {
@@ -1687,6 +1693,7 @@ fn upload_succeeded_replaces_the_issue_base_and_children_and_keeps_journal_edits
         issue_with_journals(ISSUE_ID, vec![journal(10), journal(11)]),
     );
     let mut confirmed = issue_with_journals(ISSUE_ID, vec![journal(10), journal(11), journal(12)]);
+    confirmed.issue.subject = "confirmed subject".to_string();
     confirmed.issue.description = "local body".to_string();
 
     store.consume_action(
@@ -1699,6 +1706,7 @@ fn upload_succeeded_replaces_the_issue_base_and_children_and_keeps_journal_edits
 
     let (issue, issue_state) = store.get_issue(ISSUE_ID);
     assert_eq!(issue_state, IssueState::Synced);
+    assert_eq!(issue.subject(), "confirmed subject");
     assert_eq!(issue.description(), "local body");
     assert_eq!(journal_ids(&store), vec![10, 11, 12]);
     assert_eq!(
