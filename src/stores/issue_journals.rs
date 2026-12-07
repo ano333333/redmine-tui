@@ -50,17 +50,6 @@ pub enum JournalAction {
         issue_id: IssueId,
         journal_id: JournalId,
     },
-    /// 保存の完了後、取得したIssueを取り込み、対象をSyncedへ遷移する。
-    ///
-    /// 対象の本体も取得値にし、取得結果に対象がなければ一覧から外す。Issue本体・他のJournal・
-    /// 子一覧も取得値にし、Issue属性と他のJournalの編集差分は残す。
-    /// Issueが取得済みでSyncedかEditedでない場合、対象が未登録の場合、またはUploading以外の
-    /// 状態の場合はpanicする。
-    CompleteRemoteUpload {
-        journal_id: JournalId,
-        issue: IssueAggregate,
-        children: Vec<IssueChild>,
-    },
     /// upload失敗後も編集差分を維持し、再試行可能なEditedへ戻す。
     ///
     /// 対象が未登録の場合、またはUploading以外の状態の場合はpanicする。
@@ -69,45 +58,12 @@ pub enum JournalAction {
         journal_id: JournalId,
         message: String,
     },
-    /// 保存前の取得で競合を検出した結果として、取得したIssueを取り込み、対象の編集差分を
-    /// 維持したまま取得したnotesを競合情報として保持する。
-    ///
-    /// 対象の本体は取得値で上書きしない。すでに競合情報がある場合は、より新しく取得した
-    /// サーバー値で置き換える。Issueが取得済みでSyncedかEditedでない場合、対象が未登録の場合、
-    /// Uploading以外の状態の場合、または取得結果に対象がない場合はpanicする。
-    DetectRemoteUploadConflict {
-        journal_id: JournalId,
-        issue: IssueAggregate,
-        children: Vec<IssueChild>,
-    },
     /// 競合情報を破棄し、編集差分を維持した再試行可能なEditedへ戻す。
     ///
     /// 対象が未登録の場合、Uploading以外の状態の場合、または競合情報がない場合はpanicする。
     CancelRemoteUploadConflict {
         issue_id: IssueId,
         journal_id: JournalId,
-    },
-    /// 保存前の取得で対象が消えていた結果として、取得したIssueを取り込み、`notes`を退避する。
-    ///
-    /// 消えたIDへは保存できないため、退避データからの手動の投稿を待つ。Issueが取得済みで
-    /// SyncedかEditedでない場合、対象が未登録の場合、Uploading以外の状態の場合、または
-    /// 取得結果に対象がある場合はpanicする。
-    EvacuateMissingRemoteUpload {
-        journal_id: JournalId,
-        notes: String,
-        issue: IssueAggregate,
-        children: Vec<IssueChild>,
-    },
-    /// Local Journalのupload成功後、取得したIssueの取り込みとLocal Journalの削除を一度に行う。
-    ///
-    /// 作成されたJournalはRemote側にしか現れないため、取得結果を取り込みつつ、同じAction内で
-    /// Local Journalを削除して二重表示を避ける。Issue本体・Journal・子一覧はRemote Journalの
-    /// 保存完了と同じく、Issue属性とJournalの編集差分を残して取得値にする。
-    /// Issueが取得済みでSyncedかEditedでない場合、対象が未登録の場合、またはUploading以外の
-    /// 状態の場合はpanicする。
-    CompleteLocalUploadWithFetched {
-        issue: IssueAggregate,
-        children: Vec<IssueChild>,
     },
     /// 退避したJournalのnotesを置き換え、以前のupload失敗情報を破棄する。
     ///
@@ -133,16 +89,6 @@ pub enum JournalAction {
         original_id: JournalId,
         message: String,
     },
-    /// 投稿の成功後、取得したIssueの取り込みと対象の退避データの削除を一度に行う。
-    ///
-    /// Issue本体・Journal・子一覧はRemote Journalの保存完了と同じく取得値にする。
-    /// Issueが取得済みでSyncedかEditedでない場合、対象が未登録の場合、またはUploading以外の
-    /// 状態の場合はpanicする。
-    CompleteDeletedUploadWithFetched {
-        original_id: JournalId,
-        issue: IssueAggregate,
-        children: Vec<IssueChild>,
-    },
     /// 投稿のPUT成功後、確認の取得に失敗した場合に対象の退避データを削除する。
     ///
     /// 対象が未登録の場合、またはUploading以外の状態の場合はpanicする。
@@ -165,6 +111,78 @@ pub enum JournalAction {
     CompleteLocalUploadWithoutFetch { issue_id: IssueId },
 }
 
+/// 取得したIssueを伴うJournalのAction。IssueStoreが、取得したIssueの取り込みと一緒に適用する。
+pub enum JournalFetchedAction {
+    /// 保存の完了後、取得したIssueを取り込み、対象をSyncedへ遷移する。
+    ///
+    /// 対象の本体も取得値にし、取得結果に対象がなければ一覧から外す。Issue本体・他のJournal・
+    /// 子一覧も取得値にし、Issue属性と他のJournalの編集差分は残す。
+    /// Issueが取得済みでSyncedかEditedでない場合、対象が未登録の場合、またはUploading以外の
+    /// 状態の場合はpanicする。
+    CompleteRemoteUpload {
+        journal_id: JournalId,
+        issue: IssueAggregate,
+        children: Vec<IssueChild>,
+    },
+    /// 保存前の取得で競合を検出した結果として、取得したIssueを取り込み、対象の編集差分を
+    /// 維持したまま取得したnotesを競合情報として保持する。
+    ///
+    /// 対象の本体は取得値で上書きしない。すでに競合情報がある場合は、より新しく取得した
+    /// サーバー値で置き換える。Issueが取得済みでSyncedかEditedでない場合、対象が未登録の場合、
+    /// Uploading以外の状態の場合、または取得結果に対象がない場合はpanicする。
+    DetectRemoteUploadConflict {
+        journal_id: JournalId,
+        issue: IssueAggregate,
+        children: Vec<IssueChild>,
+    },
+    /// 保存前の取得で対象が消えていた結果として、取得したIssueを取り込み、`notes`を退避する。
+    ///
+    /// 消えたIDへは保存できないため、退避データからの手動の投稿を待つ。Issueが取得済みで
+    /// SyncedかEditedでない場合、対象が未登録の場合、Uploading以外の状態の場合、または
+    /// 取得結果に対象がある場合はpanicする。
+    EvacuateMissingRemoteUpload {
+        journal_id: JournalId,
+        notes: String,
+        issue: IssueAggregate,
+        children: Vec<IssueChild>,
+    },
+    /// Local Journalのupload成功後、取得したIssueの取り込みとLocal Journalの削除を一度に行う。
+    ///
+    /// 作成されたJournalはRemote側にしか現れないため、取得結果を取り込みつつ、同じAction内で
+    /// Local Journalを削除して二重表示を避ける。Issue本体・Journal・子一覧はRemote Journalの
+    /// 保存完了と同じく、Issue属性とJournalの編集差分を残して取得値にする。
+    /// Issueが取得済みでSyncedかEditedでない場合、対象が未登録の場合、またはUploading以外の
+    /// 状態の場合はpanicする。
+    CompleteLocalUploadWithFetched {
+        issue: IssueAggregate,
+        children: Vec<IssueChild>,
+    },
+    /// 投稿の成功後、取得したIssueの取り込みと対象の退避データの削除を一度に行う。
+    ///
+    /// Issue本体・Journal・子一覧はRemote Journalの保存完了と同じく取得値にする。
+    /// Issueが取得済みでSyncedかEditedでない場合、対象が未登録の場合、またはUploading以外の
+    /// 状態の場合はpanicする。
+    CompleteDeletedUploadWithFetched {
+        original_id: JournalId,
+        issue: IssueAggregate,
+        children: Vec<IssueChild>,
+    },
+}
+
+impl JournalFetchedAction {
+    pub(super) fn issue_id(&self) -> IssueId {
+        match self {
+            JournalFetchedAction::CompleteRemoteUpload { issue, .. }
+            | JournalFetchedAction::DetectRemoteUploadConflict { issue, .. }
+            | JournalFetchedAction::EvacuateMissingRemoteUpload { issue, .. }
+            | JournalFetchedAction::CompleteLocalUploadWithFetched { issue, .. }
+            | JournalFetchedAction::CompleteDeletedUploadWithFetched { issue, .. } => {
+                issue.issue.id
+            }
+        }
+    }
+}
+
 impl JournalAction {
     pub(super) fn issue_id(&self) -> IssueId {
         match self {
@@ -182,11 +200,6 @@ impl JournalAction {
             | JournalAction::FailDeletedUpload { issue_id, .. }
             | JournalAction::CompleteDeletedUploadWithoutFetch { issue_id, .. }
             | JournalAction::DiscardDeleted { issue_id, .. } => *issue_id,
-            JournalAction::CompleteRemoteUpload { issue, .. }
-            | JournalAction::DetectRemoteUploadConflict { issue, .. }
-            | JournalAction::EvacuateMissingRemoteUpload { issue, .. }
-            | JournalAction::CompleteLocalUploadWithFetched { issue, .. }
-            | JournalAction::CompleteDeletedUploadWithFetched { issue, .. } => issue.issue.id,
         }
     }
 }
@@ -576,13 +589,6 @@ impl IssueJournalStates {
                         );
                     }
                 }
-            }
-            JournalAction::CompleteRemoteUpload { .. }
-            | JournalAction::DetectRemoteUploadConflict { .. }
-            | JournalAction::EvacuateMissingRemoteUpload { .. }
-            | JournalAction::CompleteLocalUploadWithFetched { .. }
-            | JournalAction::CompleteDeletedUploadWithFetched { .. } => {
-                unreachable!("IssueStore applies journal upload results with the fetched issue")
             }
             JournalAction::EditDeletedNotes {
                 issue_id,

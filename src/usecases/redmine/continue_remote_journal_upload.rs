@@ -60,7 +60,7 @@ mod tests {
 
     use crate::stores::{
         Action, DeletedJournalEntry, DeletedJournalState, Dispatcher, JournalAction,
-        RemoteJournalState, RemoteJournalUploadConflict,
+        JournalFetchedAction, RemoteJournalState, RemoteJournalUploadConflict,
     };
     use crate::test_support::complete_usecase;
     use crate::test_support::sample_issue_aggregate;
@@ -110,11 +110,13 @@ mod tests {
     /// サーバーのnotesが`CONFLICT_SERVER`に変わっていたため、保存が競合した状態。
     fn conflict_dispatcher() -> Rc<RefCell<Dispatcher>> {
         let mut dispatcher = uploading_dispatcher();
-        dispatcher.dispatch(Action::Journal(JournalAction::DetectRemoteUploadConflict {
-            journal_id: JOURNAL_ID,
-            issue: fetched(vec![journal_with_notes(CONFLICT_SERVER)], "fetched").aggregate,
-            children: vec![],
-        }));
+        dispatcher.dispatch(Action::JournalFetched(
+            JournalFetchedAction::DetectRemoteUploadConflict {
+                journal_id: JOURNAL_ID,
+                issue: fetched(vec![journal_with_notes(CONFLICT_SERVER)], "fetched").aggregate,
+                children: vec![],
+            },
+        ));
         dispatcher.consume_action();
         Rc::new(RefCell::new(dispatcher))
     }

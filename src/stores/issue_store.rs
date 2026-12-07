@@ -7,7 +7,7 @@ use std::collections::{HashMap, HashSet};
 
 use super::image_store::ImageKey;
 use super::issue_attachments::{AttachmentAction, AttachmentUpload, AttachmentUploadStage};
-use super::issue_journals::{IssueJournalStates, JournalAction};
+use super::issue_journals::{IssueJournalStates, JournalAction, JournalFetchedAction};
 use super::journal_state::{
     DeletedJournalEntry, LocalJournalEntry, RemoteJournalState, RemoteJournalUploadConflict,
     RemoteJournalView,
@@ -671,19 +671,17 @@ impl IssueStore {
             .unwrap_or(&[])
     }
 
-    pub(super) fn consume_journal_action(&mut self, action: JournalAction) {
+    pub(super) fn consume_journal_fetched_action(&mut self, action: JournalFetchedAction) {
         let issue_id = action.issue_id();
-        let action = match action {
-            JournalAction::CompleteRemoteUpload {
+        match action {
+            JournalFetchedAction::CompleteRemoteUpload {
                 journal_id,
                 issue,
                 children,
-            } => {
-                return self.take_in_upload_fetch(issue, children, |journal_states| {
-                    journal_states.complete_remote_upload(issue_id, journal_id)
-                });
-            }
-            JournalAction::DetectRemoteUploadConflict {
+            } => self.take_in_upload_fetch(issue, children, |journal_states| {
+                journal_states.complete_remote_upload(issue_id, journal_id)
+            }),
+            JournalFetchedAction::DetectRemoteUploadConflict {
                 journal_id,
                 issue,
                 children,
@@ -697,11 +695,11 @@ impl IssueStore {
                     })
                     .notes
                     .clone();
-                return self.take_in_upload_fetch(issue, children, |journal_states| {
+                self.take_in_upload_fetch(issue, children, |journal_states| {
                     journal_states.detect_remote_upload_conflict(issue_id, journal_id, server_notes)
-                });
+                })
             }
-            JournalAction::EvacuateMissingRemoteUpload {
+            JournalFetchedAction::EvacuateMissingRemoteUpload {
                 journal_id,
                 notes,
                 issue,
@@ -714,26 +712,26 @@ impl IssueStore {
                 {
                     panic!("fetched issue {issue_id} still contains journal {journal_id}");
                 }
-                return self.take_in_upload_fetch(issue, children, |journal_states| {
+                self.take_in_upload_fetch(issue, children, |journal_states| {
                     journal_states.return_missing_remote_upload(issue_id, journal_id, notes)
-                });
+                })
             }
-            JournalAction::CompleteLocalUploadWithFetched { issue, children } => {
-                return self.take_in_upload_fetch(issue, children, |journal_states| {
+            JournalFetchedAction::CompleteLocalUploadWithFetched { issue, children } => self
+                .take_in_upload_fetch(issue, children, |journal_states| {
                     journal_states.complete_local_upload(issue_id)
-                });
-            }
-            JournalAction::CompleteDeletedUploadWithFetched {
+                }),
+            JournalFetchedAction::CompleteDeletedUploadWithFetched {
                 original_id,
                 issue,
                 children,
-            } => {
-                return self.take_in_upload_fetch(issue, children, |journal_states| {
-                    journal_states.complete_deleted_upload(issue_id, original_id)
-                });
-            }
-            action => action,
-        };
+            } => self.take_in_upload_fetch(issue, children, |journal_states| {
+                journal_states.complete_deleted_upload(issue_id, original_id)
+            }),
+        }
+    }
+
+    pub(super) fn consume_journal_action(&mut self, action: JournalAction) {
+        let issue_id = action.issue_id();
         if matches!(
             action,
             JournalAction::StartLocalUpload { .. }

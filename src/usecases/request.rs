@@ -205,7 +205,8 @@ mod tests {
     use crate::entities::{IssueAggregate, Journal};
     use crate::stores::{
         Action, DeletedJournalState, Dispatcher, IssueAction, IssueFetchState, IssueState,
-        JournalAction, LocalJournalState, ProjectIssuesPageState, RemoteJournalState,
+        JournalAction, JournalFetchedAction, LocalJournalState, ProjectIssuesPageState,
+        RemoteJournalState,
     };
     use crate::test_support::{
         RedmineClientStub, complete_usecase, local_datetime, sample_issue_aggregate,
@@ -597,7 +598,7 @@ mod tests {
                     journal_id: JOURNAL_ID,
                 }
                 .into(),
-                JournalAction::DetectRemoteUploadConflict {
+                JournalFetchedAction::DetectRemoteUploadConflict {
                     journal_id: JOURNAL_ID,
                     issue: issue_with_journal_notes("server notes"),
                     children: vec![],

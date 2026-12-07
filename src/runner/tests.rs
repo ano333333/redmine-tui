@@ -30,7 +30,7 @@ use crate::entities::{
     Category, IssueAggregate, IssueStatus, Journal, Priority, Project, TargetVersion,
     TimeEntityActivity, Tracker, User,
 };
-use crate::stores::{IssueAction, JournalAction};
+use crate::stores::{IssueAction, JournalAction, JournalFetchedAction};
 use crate::test_support::{RedmineClientStub, sample_issue_aggregate, usecase_clients};
 use crate::vos::{self, IssueId, IssueStatusId, JournalId};
 
@@ -569,12 +569,13 @@ fn move_worker_action_dispatches_a_completed_remote_upload() {
     }));
     dispatcher.consume_action();
     let dispatcher = Rc::new(RefCell::new(dispatcher));
-    let spawner =
-        CompletionSpawner::new(vec![Action::Journal(JournalAction::CompleteRemoteUpload {
+    let spawner = CompletionSpawner::new(vec![Action::JournalFetched(
+        JournalFetchedAction::CompleteRemoteUpload {
             journal_id: JournalId::new(1),
             issue: saved_journal_issue(3),
             children: vec![],
-        })]);
+        },
+    )]);
 
     let panic_message = move_worker_action(
         &spawner,
@@ -647,7 +648,7 @@ fn remote_journal_upload_request_routes_the_upload_completion_to_worker_channel(
     let completion = recv_actions(&spawner, 1).remove(0);
     assert!(matches!(
         completion,
-        Action::Journal(JournalAction::CompleteRemoteUpload { ref issue, journal_id, .. })
+        Action::JournalFetched(JournalFetchedAction::CompleteRemoteUpload { ref issue, journal_id, .. })
             if issue.issue.id == IssueId::new(3) && journal_id == JournalId::new(1)
     ));
     assert_eq!(
@@ -731,7 +732,9 @@ fn local_journal_upload_request_routes_the_upload_completion_to_worker_channel()
 
     assert_eq!(dispatcher.borrow().consume_actinos_len(), 1);
     let completion = recv_actions(&spawner, 1).remove(0);
-    let Action::Journal(JournalAction::CompleteLocalUploadWithFetched { issue, .. }) = completion
+    let Action::JournalFetched(JournalFetchedAction::CompleteLocalUploadWithFetched {
+        issue, ..
+    }) = completion
     else {
         panic!("expected complete local upload action");
     };

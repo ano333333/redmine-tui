@@ -1,4 +1,6 @@
-use super::{Action, IssueAction, IssueFetchState, IssueState, JournalAction, Store};
+use super::{
+    Action, IssueAction, IssueFetchState, IssueState, JournalAction, JournalFetchedAction, Store,
+};
 use crate::entities::IssueAggregate;
 use crate::test_support::{local_datetime, sample_issue_aggregate};
 use crate::vos::IssuePropertyDiff;
@@ -658,7 +660,7 @@ fn taking_in_a_journal_upload_fetch_drops_the_confirmation_failure() {
     fetched.issue.description = "local body".to_string();
 
     store.consume_action(
-        JournalAction::CompleteLocalUploadWithFetched {
+        JournalFetchedAction::CompleteLocalUploadWithFetched {
             issue: fetched,
             children: vec![],
         }

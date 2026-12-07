@@ -4,7 +4,9 @@ use std::sync::Arc;
 
 use super::attachment_image_requests;
 use crate::clients::redmine::RedmineClient;
-use crate::stores::{DeletedJournalState, Dispatcher, IssueState, JournalAction};
+use crate::stores::{
+    DeletedJournalState, Dispatcher, IssueState, JournalAction, JournalFetchedAction,
+};
 use crate::usecases::{UsecaseEvent, UsecaseFailure, UsecaseOutput, UsecaseTask};
 use crate::vos::{EntityIdValue, IssueId, JournalId};
 
@@ -96,7 +98,7 @@ where
             return UsecaseOutput {
                 requests: attachment_image_requests(&fetched.aggregate),
                 actions: vec![
-                    JournalAction::CompleteDeletedUploadWithFetched {
+                    JournalFetchedAction::CompleteDeletedUploadWithFetched {
                         original_id,
                         issue: fetched.aggregate,
                         children: fetched.children,

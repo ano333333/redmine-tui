@@ -1328,7 +1328,7 @@ mod tests {
 
     use crate::entities::{Issue, ProjectIssuesPage};
     use crate::platform::input::{InputEvent, KeyCode, KeyEvent, KeyModifiers};
-    use crate::stores::{JournalAction, ProjectIssuesAction};
+    use crate::stores::{JournalAction, JournalFetchedAction, ProjectIssuesAction};
     use crate::vos::ProjectId;
 
     const AREA: Rect = Rect {
@@ -2437,11 +2437,13 @@ mod tests {
             let mut server_issue = crate::test_support::sample_parent_issue();
             server_issue.journals = crate::test_support::sample_parent_issue_journals();
             server_issue.journals[0].notes = "server notes".to_string();
-            dispatcher_ref.dispatch(Action::Journal(JournalAction::DetectRemoteUploadConflict {
-                journal_id: JournalId::new(1),
-                issue: server_issue,
-                children: crate::test_support::sample_parent_issue_children(),
-            }));
+            dispatcher_ref.dispatch(Action::JournalFetched(
+                JournalFetchedAction::DetectRemoteUploadConflict {
+                    journal_id: JournalId::new(1),
+                    issue: server_issue,
+                    children: crate::test_support::sample_parent_issue_children(),
+                },
+            ));
             dispatcher_ref.consume_action();
         }
         app.update(dispatcher.clone(), dispatcher.borrow().store(), AREA);

@@ -4,7 +4,9 @@ use std::sync::Arc;
 
 use super::attachment_image_requests;
 use crate::clients::redmine::RedmineClient;
-use crate::stores::{Dispatcher, IssueState, JournalAction, RemoteJournalState};
+use crate::stores::{
+    Dispatcher, IssueState, JournalAction, JournalFetchedAction, RemoteJournalState,
+};
 use crate::usecases::{UsecaseEvent, UsecaseFailure, UsecaseOutput, UsecaseTask};
 use crate::vos::{EntityIdValue, IssueId, JournalId};
 
@@ -138,7 +140,7 @@ where
     else {
         return UsecaseOutput {
             actions: vec![
-                JournalAction::EvacuateMissingRemoteUpload {
+                JournalFetchedAction::EvacuateMissingRemoteUpload {
                     journal_id,
                     notes: after.to_string(),
                     issue: preflight.aggregate,
@@ -155,7 +157,7 @@ where
         RemoteJournalUploadResolution::AlreadyApplied => {
             return UsecaseOutput {
                 actions: vec![
-                    JournalAction::CompleteRemoteUpload {
+                    JournalFetchedAction::CompleteRemoteUpload {
                         journal_id,
                         issue: preflight.aggregate,
                         children: preflight.children,
@@ -169,7 +171,7 @@ where
         RemoteJournalUploadResolution::Conflict => {
             return UsecaseOutput {
                 actions: vec![
-                    JournalAction::DetectRemoteUploadConflict {
+                    JournalFetchedAction::DetectRemoteUploadConflict {
                         journal_id,
                         issue: preflight.aggregate,
                         children: preflight.children,
@@ -191,7 +193,7 @@ where
             return UsecaseOutput {
                 requests: attachment_image_requests(&confirmed.aggregate),
                 actions: vec![
-                    JournalAction::CompleteRemoteUpload {
+                    JournalFetchedAction::CompleteRemoteUpload {
                         journal_id,
                         issue: confirmed.aggregate,
                         children: confirmed.children,
@@ -214,7 +216,7 @@ where
         .notes = after.to_string();
     UsecaseOutput {
         actions: vec![
-            JournalAction::CompleteRemoteUpload {
+            JournalFetchedAction::CompleteRemoteUpload {
                 journal_id,
                 issue: preflight.aggregate,
                 children: preflight.children,
@@ -575,7 +577,7 @@ pub(super) mod tests {
         .actions;
 
         let [
-            Action::Journal(JournalAction::EvacuateMissingRemoteUpload {
+            Action::JournalFetched(JournalFetchedAction::EvacuateMissingRemoteUpload {
                 journal_id,
                 notes,
                 issue,
@@ -612,8 +614,10 @@ pub(super) mod tests {
         .actions;
 
         let [
-            Action::Journal(JournalAction::CompleteRemoteUpload {
-                issue, children, ..
+            Action::JournalFetched(JournalFetchedAction::CompleteRemoteUpload {
+                issue,
+                children,
+                ..
             }),
         ] = actions.as_slice()
         else {
@@ -645,7 +649,7 @@ pub(super) mod tests {
         .actions;
 
         let [
-            Action::Journal(JournalAction::DetectRemoteUploadConflict {
+            Action::JournalFetched(JournalFetchedAction::DetectRemoteUploadConflict {
                 journal_id,
                 issue,
                 children,
@@ -744,8 +748,10 @@ pub(super) mod tests {
         .actions;
 
         let [
-            Action::Journal(JournalAction::CompleteRemoteUpload {
-                issue, children, ..
+            Action::JournalFetched(JournalFetchedAction::CompleteRemoteUpload {
+                issue,
+                children,
+                ..
             }),
         ] = actions.as_slice()
         else {
@@ -799,8 +805,10 @@ pub(super) mod tests {
         .await;
 
         let [
-            Action::Journal(JournalAction::CompleteRemoteUpload {
-                issue, children, ..
+            Action::JournalFetched(JournalFetchedAction::CompleteRemoteUpload {
+                issue,
+                children,
+                ..
             }),
         ] = output.actions.as_slice()
         else {

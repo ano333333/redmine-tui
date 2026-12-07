@@ -1,4 +1,4 @@
-use super::{Action, IssueAction, IssueState, JournalAction, Store};
+use super::{Action, IssueAction, IssueState, JournalAction, JournalFetchedAction, Store};
 use crate::entities::{IssueAggregate, IssueChild, Journal};
 use crate::stores::journal_state::{
     DeletedJournalEntry, DeletedJournalState, JournalUploadFailure, LocalJournalState,
@@ -47,8 +47,8 @@ fn store_with(journal_ids: &[u32]) -> Store {
     store
 }
 
-fn apply(store: &mut Store, action: JournalAction) {
-    store.consume_action(Action::Journal(action));
+fn apply(store: &mut Store, action: impl Into<Action>) {
+    store.consume_action(action.into());
 }
 
 fn edit_remote(store: &mut Store, journal_id: u32, notes: &str) {
@@ -87,7 +87,7 @@ fn detect_conflict(store: &mut Store, journal_id: u32, server_notes: &str) {
         .collect();
     apply(
         store,
-        JournalAction::DetectRemoteUploadConflict {
+        JournalFetchedAction::DetectRemoteUploadConflict {
             journal_id: journal_id.into(),
             issue: issue_with_journals(ISSUE_ID, journals),
             children: vec![],
@@ -517,7 +517,7 @@ fn complete_deleted_upload_with_fetched_removes_only_the_target_and_takes_in_the
 
     apply(
         &mut store,
-        JournalAction::CompleteDeletedUploadWithFetched {
+        JournalFetchedAction::CompleteDeletedUploadWithFetched {
             original_id: 10.into(),
             issue: issue_with_journals(
                 ISSUE_ID,
@@ -1180,7 +1180,7 @@ fn complete_remote_upload_syncs_the_target_with_the_fetched_issue_and_keeps_othe
 
     apply(
         &mut store,
-        JournalAction::CompleteRemoteUpload {
+        JournalFetchedAction::CompleteRemoteUpload {
             journal_id: 10.into(),
             issue: server_issue(vec![
                 saved,
@@ -1212,7 +1212,7 @@ fn complete_remote_upload_removes_the_target_missing_from_the_fetched_issue() {
 
     apply(
         &mut store,
-        JournalAction::CompleteRemoteUpload {
+        JournalFetchedAction::CompleteRemoteUpload {
             journal_id: 10.into(),
             issue: issue_with_journals(ISSUE_ID, vec![journal(11)]),
             children: vec![],
@@ -1229,7 +1229,7 @@ fn detect_remote_upload_conflict_keeps_the_target_body_and_takes_in_the_rest() {
 
     apply(
         &mut store,
-        JournalAction::DetectRemoteUploadConflict {
+        JournalFetchedAction::DetectRemoteUploadConflict {
             journal_id: 10.into(),
             issue: server_issue(vec![
                 journal_with_notes(10, "server notes"),
@@ -1270,7 +1270,7 @@ fn evacuate_missing_remote_upload_moves_the_notes_to_deleted_and_takes_in_the_re
 
     apply(
         &mut store,
-        JournalAction::EvacuateMissingRemoteUpload {
+        JournalFetchedAction::EvacuateMissingRemoteUpload {
             journal_id: 10.into(),
             notes: "resolved notes".to_string(),
             issue: server_issue(vec![journal(11)]),
@@ -1298,7 +1298,7 @@ fn remote_upload_results_panic_while_the_issue_is_uploading() {
 
     apply(
         &mut store,
-        JournalAction::CompleteRemoteUpload {
+        JournalFetchedAction::CompleteRemoteUpload {
             journal_id: 10.into(),
             issue: issue_with_journals(ISSUE_ID, vec![journal(10)]),
             children: vec![],
@@ -1314,7 +1314,7 @@ fn complete_local_upload_with_fetched_merges_the_remote_collection_and_clears_th
 
     apply(
         &mut store,
-        JournalAction::CompleteLocalUploadWithFetched {
+        JournalFetchedAction::CompleteLocalUploadWithFetched {
             issue: issue_with_journals(ISSUE_ID, vec![journal(10), journal(11)]),
             children: vec![],
         },
@@ -1333,7 +1333,7 @@ fn complete_local_upload_with_fetched_keeps_the_diff_of_edited_remote_entries() 
 
     apply(
         &mut store,
-        JournalAction::CompleteLocalUploadWithFetched {
+        JournalFetchedAction::CompleteLocalUploadWithFetched {
             issue: issue_with_journals(
                 ISSUE_ID,
                 vec![journal_with_notes(10, "server notes"), journal(11)],
@@ -1356,7 +1356,7 @@ fn complete_local_upload_with_fetched_panics_when_the_local_entry_is_missing() {
 
     apply(
         &mut store,
-        JournalAction::CompleteLocalUploadWithFetched {
+        JournalFetchedAction::CompleteLocalUploadWithFetched {
             issue: issue_with_journals(ISSUE_ID, vec![]),
             children: vec![],
         },
@@ -1373,7 +1373,7 @@ fn complete_local_upload_with_fetched_panics_when_the_local_entry_is_local_only(
 
     apply(
         &mut store,
-        JournalAction::CompleteLocalUploadWithFetched {
+        JournalFetchedAction::CompleteLocalUploadWithFetched {
             issue: issue_with_journals(ISSUE_ID, vec![]),
             children: vec![],
         },
@@ -1484,28 +1484,28 @@ remote_action_panics! {
         } => "remote journal 11 is not registered for issue 1";
     detect_remote_upload_conflict_panics_when_the_journal_is_synced:
         store_with(&[10]),
-        JournalAction::DetectRemoteUploadConflict {
+        JournalFetchedAction::DetectRemoteUploadConflict {
             journal_id: 10.into(),
             issue: issue_with_journals(ISSUE_ID, vec![journal(10)]),
             children: vec![],
         } => "cannot detect remote journal 10 upload conflict while it is synced";
     detect_remote_upload_conflict_panics_when_the_journal_is_edited:
         edited_store(&[10], 10),
-        JournalAction::DetectRemoteUploadConflict {
+        JournalFetchedAction::DetectRemoteUploadConflict {
             journal_id: 10.into(),
             issue: issue_with_journals(ISSUE_ID, vec![journal(10)]),
             children: vec![],
         } => "cannot detect remote journal 10 upload conflict while it is edited";
     detect_remote_upload_conflict_panics_when_the_journal_is_not_registered:
         store_with(&[10]),
-        JournalAction::DetectRemoteUploadConflict {
+        JournalFetchedAction::DetectRemoteUploadConflict {
             journal_id: 11.into(),
             issue: issue_with_journals(ISSUE_ID, vec![journal(10), journal(11)]),
             children: vec![],
         } => "remote journal 11 is not registered for issue 1";
     detect_remote_upload_conflict_panics_when_the_fetched_issue_lacks_the_journal:
         uploading_store(&[10], 10),
-        JournalAction::DetectRemoteUploadConflict {
+        JournalFetchedAction::DetectRemoteUploadConflict {
             journal_id: 10.into(),
             issue: issue_with_journals(ISSUE_ID, vec![]),
             children: vec![],
@@ -1530,28 +1530,28 @@ remote_action_panics! {
         } => "remote journal 11 is not registered for issue 1";
     complete_remote_upload_panics_when_the_journal_is_synced:
         store_with(&[10]),
-        JournalAction::CompleteRemoteUpload {
+        JournalFetchedAction::CompleteRemoteUpload {
             journal_id: 10.into(),
             issue: issue_with_journals(ISSUE_ID, vec![journal(10)]),
             children: vec![],
         } => "cannot complete remote journal 10 upload while it is synced";
     complete_remote_upload_panics_when_the_journal_is_edited:
         edited_store(&[10], 10),
-        JournalAction::CompleteRemoteUpload {
+        JournalFetchedAction::CompleteRemoteUpload {
             journal_id: 10.into(),
             issue: issue_with_journals(ISSUE_ID, vec![journal(10)]),
             children: vec![],
         } => "cannot complete remote journal 10 upload while it is edited";
     complete_remote_upload_panics_when_the_journal_is_not_registered:
         store_with(&[10]),
-        JournalAction::CompleteRemoteUpload {
+        JournalFetchedAction::CompleteRemoteUpload {
             journal_id: 11.into(),
             issue: issue_with_journals(ISSUE_ID, vec![journal(10)]),
             children: vec![],
         } => "remote journal 11 is not registered for issue 1";
     evacuate_missing_remote_upload_panics_when_the_journal_is_synced:
         store_with(&[10]),
-        JournalAction::EvacuateMissingRemoteUpload {
+        JournalFetchedAction::EvacuateMissingRemoteUpload {
             journal_id: 10.into(),
             notes: "notes".to_string(),
             issue: issue_with_journals(ISSUE_ID, vec![]),
@@ -1559,7 +1559,7 @@ remote_action_panics! {
         } => "cannot evacuate remote journal 10 upload while it is synced";
     evacuate_missing_remote_upload_panics_when_the_journal_is_edited:
         edited_store(&[10], 10),
-        JournalAction::EvacuateMissingRemoteUpload {
+        JournalFetchedAction::EvacuateMissingRemoteUpload {
             journal_id: 10.into(),
             notes: "notes".to_string(),
             issue: issue_with_journals(ISSUE_ID, vec![]),
@@ -1567,7 +1567,7 @@ remote_action_panics! {
         } => "cannot evacuate remote journal 10 upload while it is edited";
     evacuate_missing_remote_upload_panics_when_the_fetched_issue_has_the_journal:
         uploading_store(&[10], 10),
-        JournalAction::EvacuateMissingRemoteUpload {
+        JournalFetchedAction::EvacuateMissingRemoteUpload {
             journal_id: 10.into(),
             notes: "notes".to_string(),
             issue: issue_with_journals(ISSUE_ID, vec![journal(10)]),
@@ -1714,7 +1714,7 @@ fn complete_local_upload_with_fetched_takes_in_the_issue_and_children_and_keeps_
 
     apply(
         &mut store,
-        JournalAction::CompleteLocalUploadWithFetched {
+        JournalFetchedAction::CompleteLocalUploadWithFetched {
             issue: server_issue(vec![journal(10), journal(11)]),
             children: vec![child(2, "fetched child")],
         },
@@ -1731,7 +1731,7 @@ fn complete_deleted_upload_with_fetched_takes_in_the_issue_and_children_and_keep
 
     apply(
         &mut store,
-        JournalAction::CompleteDeletedUploadWithFetched {
+        JournalFetchedAction::CompleteDeletedUploadWithFetched {
             original_id: 10.into(),
             issue: server_issue(vec![journal(11), journal(12)]),
             children: vec![child(2, "fetched child")],
