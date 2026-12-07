@@ -687,9 +687,7 @@ fn retrying_the_confirmation_while_a_journal_is_uploading_panics() {
 }
 
 #[test]
-#[should_panic(
-    expected = "cannot retry issue upload confirmation while issue 1 is Synced or has no confirmation failure"
-)]
+#[should_panic(expected = "cannot retry issue upload confirmation while issue 1 is Synced")]
 fn retrying_the_confirmation_of_a_confirmed_issue_panics() {
     let mut store = Store::new();
     sync_issue(&mut store, 1.into());
@@ -699,7 +697,7 @@ fn retrying_the_confirmation_of_a_confirmed_issue_panics() {
 
 #[test]
 #[should_panic(
-    expected = "cannot finish issue upload without confirmation while issue 1 is Uploading or has unsent diffs"
+    expected = "cannot finish issue upload without confirmation while issue 1 is Uploading"
 )]
 fn upload_confirm_failure_before_the_put_panics() {
     let mut store = Store::new();
@@ -735,7 +733,7 @@ macro_rules! missing_issue_update_panics {
     ($($name:ident: $action:expr),+ $(,)?) => {
         $(
             #[test]
-            #[should_panic(expected = "cannot update missing issue 99")]
+            #[should_panic(expected = "cannot update issue while issue 99 is Unregistered")]
             fn $name() {
                 let mut store = Store::new();
 

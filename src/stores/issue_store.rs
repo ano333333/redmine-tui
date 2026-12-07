@@ -40,28 +40,85 @@ pub enum IssueFetchState {
 #[derive(Debug)]
 enum IssueEntry {
     Fetching,
-    FetchFailed {
-        message: String,
-    },
-    Synced {
-        issue: IssueAggregate,
-        journal_states: IssueJournalStates,
-        /// PUT後の確認の取得に失敗した理由。PUTで確定した基準値は、サーバーで付いた更新日時や
-        /// Journalを含まない。
-        confirmation_failure: Option<String>,
-    },
-    Edited {
-        issue: IssueAggregate,
-        diffs: Vec<IssuePropertyDiff>,
-        failure: Option<String>,
-        journal_states: IssueJournalStates,
-    },
-    Uploading {
-        issue: IssueAggregate,
-        diffs: Vec<IssuePropertyDiff>,
-        conflict: Option<IssueUploadConflict>,
-        journal_states: IssueJournalStates,
-    },
+    FetchFailed { message: String },
+    Synced(IssueEntrySynced),
+    Edited(IssueEntryEdited),
+    Uploading(IssueEntryUploading),
+}
+
+/// Issue本体とJournalの状態。Synced・Edited・Uploadingの間の遷移では、作り直さずにそのまま移す。
+#[derive(Debug)]
+struct LoadedIssue {
+    issue: IssueAggregate,
+    journal_states: IssueJournalStates,
+}
+
+#[derive(Debug)]
+struct IssueEntrySynced {
+    loaded: LoadedIssue,
+    /// PUT後の確認の取得に失敗した理由。PUTで確定した基準値は、サーバーで付いた更新日時や
+    /// Journalを含まない。
+    confirmation_failure: Option<String>,
+}
+
+#[derive(Debug)]
+struct IssueEntryEdited {
+    loaded: LoadedIssue,
+    diffs: Vec<IssuePropertyDiff>,
+    failure: Option<String>,
+}
+
+#[derive(Debug)]
+struct IssueEntryUploading {
+    loaded: LoadedIssue,
+    diffs: Vec<IssuePropertyDiff>,
+    conflict: Option<IssueUploadConflict>,
+}
+
+impl IssueEntry {
+    fn loaded(&self) -> Option<&LoadedIssue> {
+        match self {
+            IssueEntry::Synced(IssueEntrySynced { loaded, .. })
+            | IssueEntry::Edited(IssueEntryEdited { loaded, .. })
+            | IssueEntry::Uploading(IssueEntryUploading { loaded, .. }) => Some(loaded),
+            IssueEntry::Fetching | IssueEntry::FetchFailed { .. } => None,
+        }
+    }
+
+    fn loaded_mut(&mut self) -> Option<&mut LoadedIssue> {
+        match self {
+            IssueEntry::Synced(IssueEntrySynced { loaded, .. })
+            | IssueEntry::Edited(IssueEntryEdited { loaded, .. })
+            | IssueEntry::Uploading(IssueEntryUploading { loaded, .. }) => Some(loaded),
+            IssueEntry::Fetching | IssueEntry::FetchFailed { .. } => None,
+        }
+    }
+
+    fn state_name(&self) -> &'static str {
+        match self {
+            IssueEntry::Fetching => "Fetching",
+            IssueEntry::FetchFailed { .. } => "FetchFailed",
+            IssueEntry::Synced(_) => "Synced",
+            IssueEntry::Edited(_) => "Edited",
+            IssueEntry::Uploading(_) => "Uploading",
+        }
+    }
+}
+
+impl LoadedIssue {
+    /// 取得したIssueを基準値にし、Journalは`take_in_fetched_journals`と同じく取り込む。
+    fn take_in_fetched(&mut self, mut fetched: IssueAggregate) {
+        let journals = std::mem::take(&mut fetched.journals);
+        let previous = std::mem::replace(&mut self.issue, fetched);
+        self.issue.journals = previous.journals;
+        self.take_in_fetched_journals(journals);
+    }
+
+    /// 取得したJournalを、編集・下書き・退避データを引き継ぎながら取り込む。
+    fn take_in_fetched_journals(&mut self, fetched: Vec<Journal>) {
+        let current = std::mem::take(&mut self.issue.journals);
+        self.issue.journals = self.journal_states.merge_fetched(current, fetched);
+    }
 }
 
 #[derive(Debug)]
@@ -246,103 +303,55 @@ impl IssueStore {
                 self.entries.insert(id, IssueEntry::FetchFailed { message });
             }
             IssueAction::StartUpload { id } => {
-                let entry = self.entries.get(&id);
-                match entry {
-                    Some(IssueEntry::Edited { journal_states, .. }) => assert!(
-                        !journal_states.has_uploading(),
-                        "cannot start issue upload while a journal of issue {id} is uploading"
-                    ),
-                    _ => panic!(
-                        "cannot start issue upload while issue {id} is {}",
-                        Self::entry_state_name(entry)
-                    ),
-                }
+                assert!(
+                    !self.has_uploading_journal(id),
+                    "cannot start issue upload while a journal of issue {id} is uploading"
+                );
                 assert!(
                     !self.attachment_uploads.contains_key(&id),
                     "cannot start issue upload while an attachment of issue {id} is uploading"
                 );
-                match self.entries.remove(&id).unwrap() {
-                    IssueEntry::Edited {
-                        issue,
-                        diffs,
-                        journal_states,
-                        ..
-                    } => {
-                        self.entries.insert(
-                            id,
-                            IssueEntry::Uploading {
-                                issue,
-                                diffs,
-                                conflict: None,
-                                journal_states,
-                            },
-                        );
+                self.transition(id, "start issue upload", |entry| match entry {
+                    IssueEntry::Edited(IssueEntryEdited { loaded, diffs, .. }) => {
+                        Ok(IssueEntry::Uploading(IssueEntryUploading {
+                            loaded,
+                            diffs,
+                            conflict: None,
+                        }))
                     }
-                    _ => unreachable!("state check guarantees Edited"),
-                }
+                    entry => Err(Box::new(entry)),
+                });
             }
             IssueAction::CancelUpload { id } => {
-                let entry = self.entries.get(&id);
-                if !matches!(entry, Some(IssueEntry::Uploading { .. })) {
-                    panic!(
-                        "cannot cancel issue upload while issue {id} is {}",
-                        Self::entry_state_name(entry)
-                    );
-                }
-                match self.entries.remove(&id).unwrap() {
-                    IssueEntry::Uploading {
-                        issue,
-                        diffs,
-                        journal_states,
-                        ..
-                    } => {
-                        self.entries.insert(
-                            id,
-                            IssueEntry::Edited {
-                                issue,
-                                diffs,
-                                failure: None,
-                                journal_states,
-                            },
-                        );
+                self.transition(id, "cancel issue upload", |entry| match entry {
+                    IssueEntry::Uploading(IssueEntryUploading { loaded, diffs, .. }) => {
+                        Ok(IssueEntry::Edited(IssueEntryEdited {
+                            loaded,
+                            diffs,
+                            failure: None,
+                        }))
                     }
-                    _ => unreachable!("state check guarantees Uploading"),
-                }
+                    entry => Err(Box::new(entry)),
+                });
             }
             IssueAction::ClearUploadConflicts { id } => match self.entries.get_mut(&id) {
-                Some(IssueEntry::Uploading { conflict, .. }) => *conflict = None,
+                Some(IssueEntry::Uploading(uploading)) => uploading.conflict = None,
                 entry => panic!(
                     "cannot clear issue upload conflicts while issue {id} is {}",
                     Self::entry_state_name(entry.as_deref())
                 ),
             },
             IssueAction::FailUpload { id, message } => {
-                let entry = self.entries.get(&id);
-                if !matches!(entry, Some(IssueEntry::Uploading { .. })) {
-                    panic!(
-                        "cannot fail issue upload while issue {id} is {}",
-                        Self::entry_state_name(entry)
-                    );
-                }
-                match self.entries.remove(&id).unwrap() {
-                    IssueEntry::Uploading {
-                        issue,
-                        diffs,
-                        journal_states,
-                        ..
-                    } => {
-                        self.entries.insert(
-                            id,
-                            IssueEntry::Edited {
-                                issue,
-                                diffs,
-                                failure: Some(message),
-                                journal_states,
-                            },
-                        );
+                self.transition(id, "fail issue upload", |entry| match entry {
+                    IssueEntry::Uploading(IssueEntryUploading { loaded, diffs, .. }) => {
+                        Ok(IssueEntry::Edited(IssueEntryEdited {
+                            loaded,
+                            diffs,
+                            failure: Some(message),
+                        }))
                     }
-                    _ => unreachable!("state check guarantees Uploading"),
-                }
+                    entry => Err(Box::new(entry)),
+                });
             }
             IssueAction::UploadConflictsDetected {
                 server_issue,
@@ -350,28 +359,19 @@ impl IssueStore {
                 children,
             } => {
                 let id = server_issue.issue.id;
-                if !matches!(self.entries.get(&id), Some(IssueEntry::Uploading { .. })) {
-                    panic!(
-                        "cannot retain issue upload conflicts while issue {id} is {}",
-                        Self::entry_state_name(self.entries.get(&id))
-                    );
-                }
                 self.assert_fetched_journals_are_valid(id, &server_issue.journals);
-                let Some(IssueEntry::Uploading {
-                    issue,
-                    conflict,
-                    journal_states,
-                    ..
-                }) = self.entries.get_mut(&id)
-                else {
-                    unreachable!("state check guarantees Uploading");
-                };
-                let current = std::mem::take(&mut issue.journals);
-                issue.journals =
-                    journal_states.merge_fetched(current, server_issue.journals.clone());
-                *conflict = Some(IssueUploadConflict {
-                    server_issue,
-                    conflicts,
+                self.transition(id, "retain issue upload conflicts", |entry| match entry {
+                    IssueEntry::Uploading(mut uploading) => {
+                        uploading
+                            .loaded
+                            .take_in_fetched_journals(server_issue.journals.clone());
+                        uploading.conflict = Some(IssueUploadConflict {
+                            server_issue,
+                            conflicts,
+                        });
+                        Ok(IssueEntry::Uploading(uploading))
+                    }
+                    entry => Err(Box::new(entry)),
                 });
                 self.children.insert(id, children);
             }
@@ -381,91 +381,58 @@ impl IssueStore {
                 diffs,
             } => {
                 let id = server_issue.issue.id;
-                if !matches!(
-                    self.entries.get(&id),
-                    Some(IssueEntry::Uploading { conflict: None, .. })
-                ) {
-                    panic!(
-                        "cannot apply issue upload preflight while issue {id} is {} or has conflicts",
-                        Self::entry_state_name(self.entries.get(&id))
-                    );
-                }
                 self.assert_fetched_journals_are_valid(id, &server_issue.journals);
-                let Some(IssueEntry::Uploading {
-                    issue,
-                    diffs: current_diffs,
-                    journal_states,
-                    ..
-                }) = self.entries.get_mut(&id)
-                else {
-                    unreachable!("state check guarantees Uploading");
-                };
-                let mut server_issue = server_issue;
-                let fetched = std::mem::take(&mut server_issue.journals);
-                let current = std::mem::take(&mut issue.journals);
-                server_issue.journals = journal_states.merge_fetched(current, fetched);
-                *issue = server_issue;
-                *current_diffs = diffs;
+                self.transition(id, "apply issue upload preflight", |entry| match entry {
+                    IssueEntry::Uploading(IssueEntryUploading {
+                        mut loaded,
+                        conflict: None,
+                        ..
+                    }) => {
+                        loaded.take_in_fetched(server_issue);
+                        Ok(IssueEntry::Uploading(IssueEntryUploading {
+                            loaded,
+                            diffs,
+                            conflict: None,
+                        }))
+                    }
+                    entry => Err(Box::new(entry)),
+                });
                 self.children.insert(id, children);
             }
-            IssueAction::UploadPutSucceeded { id, diffs } => {
-                let Some(IssueEntry::Uploading {
-                    issue,
-                    diffs: current_diffs,
-                    conflict: None,
-                    ..
-                }) = self.entries.get_mut(&id)
-                else {
-                    panic!(
-                        "cannot apply issue upload put while issue {id} is {} or has conflicts",
-                        Self::entry_state_name(self.entries.get(&id))
-                    );
-                };
-                *issue = issue
-                    .with_property_diffs(&diffs)
-                    .unwrap_or_else(|_| panic!("sent diffs conflict with issue {id}"));
-                current_diffs.clear();
-            }
-            IssueAction::UploadConfirmFailed { id, message } => {
-                if !matches!(
-                    self.entries.get(&id),
-                    Some(IssueEntry::Uploading { diffs, conflict: None, .. }) if diffs.is_empty()
-                ) {
-                    panic!(
-                        "cannot finish issue upload without confirmation while issue {id} is {} or has unsent diffs",
-                        Self::entry_state_name(self.entries.get(&id))
-                    );
+            IssueAction::UploadPutSucceeded { id, diffs } => match self.entries.get_mut(&id) {
+                Some(IssueEntry::Uploading(
+                    uploading @ IssueEntryUploading { conflict: None, .. },
+                )) => {
+                    uploading.loaded.issue = uploading
+                        .loaded
+                        .issue
+                        .with_property_diffs(&diffs)
+                        .unwrap_or_else(|_| panic!("sent diffs conflict with issue {id}"));
+                    uploading.diffs.clear();
                 }
-                let Some(IssueEntry::Uploading {
-                    issue,
-                    journal_states,
-                    ..
-                }) = self.entries.remove(&id)
-                else {
-                    unreachable!("state check guarantees Uploading");
-                };
-                self.entries.insert(
+                entry => panic!(
+                    "cannot apply issue upload put while issue {id} is {}",
+                    Self::entry_state_name(entry.as_deref())
+                ),
+            },
+            IssueAction::UploadConfirmFailed { id, message } => {
+                self.transition(
                     id,
-                    IssueEntry::Synced {
-                        issue,
-                        journal_states,
-                        confirmation_failure: Some(message),
+                    "finish issue upload without confirmation",
+                    |entry| match entry {
+                        IssueEntry::Uploading(IssueEntryUploading {
+                            loaded,
+                            diffs,
+                            conflict: None,
+                        }) if diffs.is_empty() => Ok(IssueEntry::Synced(IssueEntrySynced {
+                            loaded,
+                            confirmation_failure: Some(message),
+                        })),
+                        entry => Err(Box::new(entry)),
                     },
                 );
             }
             IssueAction::RetryUploadConfirmation { id } => {
-                if !matches!(
-                    self.entries.get(&id),
-                    Some(IssueEntry::Synced {
-                        confirmation_failure: Some(_),
-                        ..
-                    })
-                ) {
-                    panic!(
-                        "cannot retry issue upload confirmation while issue {id} is {} or has no confirmation failure",
-                        Self::entry_state_name(self.entries.get(&id))
-                    );
-                }
                 assert!(
                     !self.has_uploading_journal(id),
                     "cannot retry issue upload confirmation while a journal of issue {id} is uploading"
@@ -474,54 +441,31 @@ impl IssueStore {
                     !self.attachment_uploads.contains_key(&id),
                     "cannot retry issue upload confirmation while an attachment of issue {id} is uploading"
                 );
-                let Some(IssueEntry::Synced {
-                    issue,
-                    journal_states,
-                    ..
-                }) = self.entries.remove(&id)
-                else {
-                    unreachable!("state check guarantees Synced");
-                };
-                self.entries.insert(
-                    id,
-                    IssueEntry::Uploading {
-                        issue,
+                self.transition(id, "retry issue upload confirmation", |entry| match entry {
+                    IssueEntry::Synced(IssueEntrySynced {
+                        loaded,
+                        confirmation_failure: Some(_),
+                    }) => Ok(IssueEntry::Uploading(IssueEntryUploading {
+                        loaded,
                         diffs: Vec::new(),
                         conflict: None,
-                        journal_states,
-                    },
-                );
+                    })),
+                    entry => Err(Box::new(entry)),
+                });
             }
-            IssueAction::UploadSucceeded {
-                mut issue,
-                children,
-            } => {
+            IssueAction::UploadSucceeded { issue, children } => {
                 let id = issue.issue.id;
-                if !matches!(self.entries.get(&id), Some(IssueEntry::Uploading { .. })) {
-                    panic!(
-                        "cannot complete issue upload while issue {id} is {}",
-                        Self::entry_state_name(self.entries.get(&id))
-                    );
-                }
                 self.assert_fetched_journals_are_valid(id, &issue.journals);
-                let Some(IssueEntry::Uploading {
-                    issue: current,
-                    mut journal_states,
-                    ..
-                }) = self.entries.remove(&id)
-                else {
-                    unreachable!("state check guarantees Uploading");
-                };
-                let fetched = std::mem::take(&mut issue.journals);
-                issue.journals = journal_states.merge_fetched(current.journals, fetched);
-                self.entries.insert(
-                    id,
-                    IssueEntry::Synced {
-                        issue,
-                        journal_states,
-                        confirmation_failure: None,
-                    },
-                );
+                self.transition(id, "complete issue upload", |entry| match entry {
+                    IssueEntry::Uploading(IssueEntryUploading { mut loaded, .. }) => {
+                        loaded.take_in_fetched(issue);
+                        Ok(IssueEntry::Synced(IssueEntrySynced {
+                            loaded,
+                            confirmation_failure: None,
+                        }))
+                    }
+                    entry => Err(Box::new(entry)),
+                });
                 self.children.insert(id, children);
             }
             IssueAction::UpdateDescription { id, body } => self.update_issue(id, |issue| {
@@ -660,11 +604,13 @@ impl IssueStore {
         let journal_states = IssueJournalStates::synced(&issue.journals);
         self.entries.insert(
             id,
-            IssueEntry::Synced {
-                issue,
-                journal_states,
+            IssueEntry::Synced(IssueEntrySynced {
+                loaded: LoadedIssue {
+                    issue,
+                    journal_states,
+                },
                 confirmation_failure: None,
-            },
+            }),
         );
         self.children.insert(id, children);
     }
@@ -753,30 +699,28 @@ impl IssueStore {
         }
         match &action {
             JournalAction::StartLocalUpload { .. } => assert!(
-                !matches!(
-                    self.entries.get(&issue_id),
-                    Some(IssueEntry::Uploading { .. })
-                ),
+                !matches!(self.entries.get(&issue_id), Some(IssueEntry::Uploading(_))),
                 "cannot start local journal upload while issue {issue_id} is uploading"
             ),
             JournalAction::StartRemoteUpload { .. } => assert!(
-                !matches!(
-                    self.entries.get(&issue_id),
-                    Some(IssueEntry::Uploading { .. })
-                ),
+                !matches!(self.entries.get(&issue_id), Some(IssueEntry::Uploading(_))),
                 "cannot start remote journal upload while issue {issue_id} is uploading"
             ),
             JournalAction::StartDeletedUpload { .. } => assert!(
-                !matches!(
-                    self.entries.get(&issue_id),
-                    Some(IssueEntry::Uploading { .. })
-                ),
+                !matches!(self.entries.get(&issue_id), Some(IssueEntry::Uploading(_))),
                 "cannot start deleted journal upload while issue {issue_id} is uploading"
             ),
             _ => {}
         }
         let state_name = Self::entry_state_name(self.entries.get(&issue_id));
-        let Some((issue, journal_states)) = self.loaded_parts_mut(issue_id) else {
+        let Some(LoadedIssue {
+            issue,
+            journal_states,
+        }) = self
+            .entries
+            .get_mut(&issue_id)
+            .and_then(IssueEntry::loaded_mut)
+        else {
             panic!("cannot update journals of issue {issue_id} while it is {state_name}");
         };
         journal_states.consume_action(&mut issue.journals, action);
@@ -787,9 +731,9 @@ impl IssueStore {
             AttachmentAction::StartUpload { issue_id, filename } => {
                 let entry = self.entries.get(&issue_id);
                 match entry {
-                    Some(IssueEntry::Synced { journal_states, .. })
-                    | Some(IssueEntry::Edited { journal_states, .. }) => assert!(
-                        !journal_states.has_uploading(),
+                    Some(IssueEntry::Synced(IssueEntrySynced { loaded, .. }))
+                    | Some(IssueEntry::Edited(IssueEntryEdited { loaded, .. })) => assert!(
+                        !loaded.journal_states.has_uploading(),
                         "cannot start attachment upload while a journal of issue {issue_id} is uploading"
                     ),
                     _ => panic!(
@@ -864,35 +808,24 @@ impl IssueStore {
     /// Issue属性の差分は基準値と独立に保持するため、Editedのまま差分を残す。
     fn take_in_upload_fetch(
         &mut self,
-        mut fetched: IssueAggregate,
+        fetched: IssueAggregate,
         children: Vec<IssueChild>,
         transition: impl FnOnce(&mut IssueJournalStates),
     ) {
         let id = fetched.issue.id;
         self.assert_fetched_journals_are_valid(id, &fetched.journals);
         let state_name = Self::entry_state_name(self.entries.get(&id));
-        let (issue, journal_states) = match self.entries.get_mut(&id) {
-            Some(IssueEntry::Synced {
-                issue,
-                journal_states,
-                confirmation_failure,
-            }) => {
+        let loaded = match self.entries.get_mut(&id) {
+            Some(IssueEntry::Synced(synced)) => {
                 // 取得したIssueはPUT後のサーバーの値を含むため、確認の取得の代わりになる。
-                *confirmation_failure = None;
-                (issue, journal_states)
+                synced.confirmation_failure = None;
+                &mut synced.loaded
             }
-            Some(IssueEntry::Edited {
-                issue,
-                journal_states,
-                ..
-            }) => (issue, journal_states),
+            Some(IssueEntry::Edited(edited)) => &mut edited.loaded,
             _ => panic!("cannot take in an upload result while issue {id} is {state_name}"),
         };
-        transition(journal_states);
-        let current = std::mem::take(&mut issue.journals);
-        fetched.journals =
-            journal_states.merge_fetched(current, std::mem::take(&mut fetched.journals));
-        *issue = fetched;
+        transition(&mut loaded.journal_states);
+        loaded.take_in_fetched(fetched);
         self.children.insert(id, children);
     }
 
@@ -917,10 +850,11 @@ impl IssueStore {
             if *other_issue_id == issue_id {
                 continue;
             }
-            let Some((other_issue, _)) = Self::loaded_parts(Some(entry)) else {
+            let Some(other) = entry.loaded() else {
                 continue;
             };
-            if let Some(journal) = other_issue
+            if let Some(journal) = other
+                .issue
                 .journals
                 .iter()
                 .find(|registered| seen.contains(&registered.id))
@@ -933,49 +867,8 @@ impl IssueStore {
         }
     }
 
-    fn loaded_parts(entry: Option<&IssueEntry>) -> Option<(&IssueAggregate, &IssueJournalStates)> {
-        match entry? {
-            IssueEntry::Synced {
-                issue,
-                journal_states,
-                ..
-            }
-            | IssueEntry::Edited {
-                issue,
-                journal_states,
-                ..
-            }
-            | IssueEntry::Uploading {
-                issue,
-                journal_states,
-                ..
-            } => Some((issue, journal_states)),
-            IssueEntry::Fetching | IssueEntry::FetchFailed { .. } => None,
-        }
-    }
-
-    fn loaded_parts_mut(
-        &mut self,
-        issue_id: IssueId,
-    ) -> Option<(&mut IssueAggregate, &mut IssueJournalStates)> {
-        match self.entries.get_mut(&issue_id)? {
-            IssueEntry::Synced {
-                issue,
-                journal_states,
-                ..
-            }
-            | IssueEntry::Edited {
-                issue,
-                journal_states,
-                ..
-            }
-            | IssueEntry::Uploading {
-                issue,
-                journal_states,
-                ..
-            } => Some((issue, journal_states)),
-            IssueEntry::Fetching | IssueEntry::FetchFailed { .. } => None,
-        }
+    fn try_get_loaded(&self, issue_id: IssueId) -> Option<&LoadedIssue> {
+        self.entries.get(&issue_id)?.loaded()
     }
 
     #[track_caller]
@@ -999,14 +892,14 @@ impl IssueStore {
 
     fn loaded_view(entry: Option<&IssueEntry>) -> Option<(IssueView<'_>, IssueState)> {
         match entry? {
-            IssueEntry::Synced { issue, .. } => {
-                Some((IssueView::new(issue, &[]), IssueState::Synced))
+            IssueEntry::Synced(IssueEntrySynced { loaded, .. }) => {
+                Some((IssueView::new(&loaded.issue, &[]), IssueState::Synced))
             }
-            IssueEntry::Edited { issue, diffs, .. } => {
-                Some((IssueView::new(issue, diffs), IssueState::Edited))
+            IssueEntry::Edited(IssueEntryEdited { loaded, diffs, .. }) => {
+                Some((IssueView::new(&loaded.issue, diffs), IssueState::Edited))
             }
-            IssueEntry::Uploading { issue, diffs, .. } => {
-                Some((IssueView::new(issue, diffs), IssueState::Uploading))
+            IssueEntry::Uploading(IssueEntryUploading { loaded, diffs, .. }) => {
+                Some((IssueView::new(&loaded.issue, diffs), IssueState::Uploading))
             }
             IssueEntry::Fetching | IssueEntry::FetchFailed { .. } => None,
         }
@@ -1017,8 +910,8 @@ impl IssueStore {
         issue_id: impl Into<IssueId>,
     ) -> &[IssuePropertyDiff] {
         match self.entries.get(&issue_id.into()) {
-            Some(IssueEntry::Edited { diffs, .. }) => &diffs[..],
-            Some(IssueEntry::Uploading { diffs, .. }) => &diffs[..],
+            Some(IssueEntry::Edited(IssueEntryEdited { diffs, .. })) => &diffs[..],
+            Some(IssueEntry::Uploading(IssueEntryUploading { diffs, .. })) => &diffs[..],
             _ => &[],
         }
     }
@@ -1028,39 +921,39 @@ impl IssueStore {
         id: IssueId,
     ) -> Option<(&IssueAggregate, &[IssuePropertyDiff])> {
         match self.entries.get(&id) {
-            Some(IssueEntry::Uploading {
+            Some(IssueEntry::Uploading(IssueEntryUploading {
                 conflict: Some(conflict),
                 ..
-            }) => Some((&conflict.server_issue, &conflict.conflicts[..])),
+            })) => Some((&conflict.server_issue, &conflict.conflicts[..])),
             _ => None,
         }
     }
 
     pub(super) fn try_get_issue_upload_failure(&self, id: IssueId) -> Option<&str> {
         match self.entries.get(&id) {
-            Some(IssueEntry::Edited {
+            Some(IssueEntry::Edited(IssueEntryEdited {
                 failure: Some(failure),
                 ..
-            }) => Some(failure.as_str()),
+            })) => Some(failure.as_str()),
             _ => None,
         }
     }
 
     pub(super) fn try_get_issue_confirmation_failure(&self, id: IssueId) -> Option<&str> {
         match self.entries.get(&id) {
-            Some(IssueEntry::Synced {
+            Some(IssueEntry::Synced(IssueEntrySynced {
                 confirmation_failure: Some(failure),
                 ..
-            }) => Some(failure.as_str()),
+            })) => Some(failure.as_str()),
             _ => None,
         }
     }
 
     pub(super) fn try_get_issue_state(&self, issue_id: impl Into<IssueId>) -> Option<IssueState> {
         match self.entries.get(&issue_id.into()) {
-            Some(IssueEntry::Synced { .. }) => Some(IssueState::Synced),
-            Some(IssueEntry::Edited { .. }) => Some(IssueState::Edited),
-            Some(IssueEntry::Uploading { .. }) => Some(IssueState::Uploading),
+            Some(IssueEntry::Synced(_)) => Some(IssueState::Synced),
+            Some(IssueEntry::Edited(_)) => Some(IssueState::Edited),
+            Some(IssueEntry::Uploading(_)) => Some(IssueState::Uploading),
             _ => None,
         }
     }
@@ -1084,7 +977,11 @@ impl IssueStore {
         issue_id: impl Into<IssueId>,
     ) -> Vec<RemoteJournalView<'_>> {
         let issue_id = issue_id.into();
-        let Some((issue, journal_states)) = Self::loaded_parts(self.entries.get(&issue_id)) else {
+        let Some(LoadedIssue {
+            issue,
+            journal_states,
+        }) = self.try_get_loaded(issue_id)
+        else {
             return Vec::new();
         };
         issue
@@ -1121,8 +1018,8 @@ impl IssueStore {
         &self,
         issue_id: impl Into<IssueId>,
     ) -> Option<&LocalJournalEntry> {
-        Self::loaded_parts(self.entries.get(&issue_id.into()))
-            .and_then(|(_, journal_states)| journal_states.local())
+        self.try_get_loaded(issue_id.into())
+            .and_then(|loaded| loaded.journal_states.local())
     }
 
     /// Issueが取得済みでない場合は空のsliceを返す。
@@ -1130,8 +1027,8 @@ impl IssueStore {
         &self,
         issue_id: impl Into<IssueId>,
     ) -> &[DeletedJournalEntry] {
-        Self::loaded_parts(self.entries.get(&issue_id.into()))
-            .map(|(_, journal_states)| journal_states.deleted())
+        self.try_get_loaded(issue_id.into())
+            .map(|loaded| loaded.journal_states.deleted())
             .unwrap_or(&[])
     }
 
@@ -1143,8 +1040,8 @@ impl IssueStore {
     }
 
     pub(super) fn has_uploading_journal(&self, issue_id: impl Into<IssueId>) -> bool {
-        Self::loaded_parts(self.entries.get(&issue_id.into()))
-            .is_some_and(|(_, journal_states)| journal_states.has_uploading())
+        self.try_get_loaded(issue_id.into())
+            .is_some_and(|loaded| loaded.journal_states.has_uploading())
     }
 
     pub(super) fn try_get_remote_journal_upload_conflict(
@@ -1152,8 +1049,8 @@ impl IssueStore {
         issue_id: impl Into<IssueId>,
         journal_id: impl Into<JournalId>,
     ) -> Option<(&JournalNotesDiff, &RemoteJournalUploadConflict)> {
-        let (_, journal_states) = Self::loaded_parts(self.entries.get(&issue_id.into()))?;
-        match journal_states.remote_state(journal_id.into())? {
+        let loaded = self.try_get_loaded(issue_id.into())?;
+        match loaded.journal_states.remote_state(journal_id.into())? {
             RemoteJournalState::Uploading {
                 diff,
                 conflict: Some(conflict),
@@ -1163,13 +1060,29 @@ impl IssueStore {
     }
 
     fn entry_state_name(entry: Option<&IssueEntry>) -> &'static str {
-        match entry {
-            None => "Unregistered",
-            Some(IssueEntry::Fetching) => "Fetching",
-            Some(IssueEntry::FetchFailed { .. }) => "FetchFailed",
-            Some(IssueEntry::Synced { .. }) => "Synced",
-            Some(IssueEntry::Edited { .. }) => "Edited",
-            Some(IssueEntry::Uploading { .. }) => "Uploading",
+        entry.map_or("Unregistered", IssueEntry::state_name)
+    }
+
+    /// `step`が受理しない状態として`Err`で返したentryは、元に戻してからpanicする。
+    #[track_caller]
+    fn transition(
+        &mut self,
+        id: IssueId,
+        operation: &str,
+        step: impl FnOnce(IssueEntry) -> Result<IssueEntry, Box<IssueEntry>>,
+    ) {
+        let Some(entry) = self.entries.remove(&id) else {
+            panic!("cannot {operation} while issue {id} is Unregistered");
+        };
+        match step(entry) {
+            Ok(next) => {
+                self.entries.insert(id, next);
+            }
+            Err(entry) => {
+                let state_name = entry.state_name();
+                self.entries.insert(id, *entry);
+                panic!("cannot {operation} while issue {id} is {state_name}");
+            }
         }
     }
 
@@ -1185,52 +1098,31 @@ impl IssueStore {
         id: IssueId,
         edit: impl FnOnce(IssueView<'_>) -> Vec<IssuePropertyDiff>,
     ) {
-        match self.entries.get(&id) {
-            Some(IssueEntry::Synced { .. }) | Some(IssueEntry::Edited { .. }) => {}
-            Some(IssueEntry::Uploading { .. }) => {
-                panic!("cannot update issue while issue {id} is Uploading");
-            }
-            Some(IssueEntry::Fetching) => {
-                panic!("cannot update issue while issue {id} is Fetching")
-            }
-            Some(IssueEntry::FetchFailed { .. }) => {
-                panic!("cannot update issue while issue {id} is FetchFailed")
-            }
-            None => panic!("cannot update missing issue {id}"),
-        }
-        let (issue, mut diffs, failure, journal_states) = match self.entries.remove(&id).unwrap() {
-            IssueEntry::Synced {
-                issue,
-                journal_states,
-                ..
-            } => (issue, Vec::new(), None, journal_states),
-            IssueEntry::Edited {
-                issue,
-                diffs,
-                failure,
-                journal_states,
-            } => (issue, diffs, failure, journal_states),
-            _ => {
-                unreachable!("update_issue受理検査により、遷移先はSynced / Edited以外が存在しない")
-            }
-        };
-        let edited = edit(IssueView::new(&issue, &diffs));
-        diffs.extend(edited);
-        // diffは編集履歴として順に残し、差し引きで変更がなくなった時点でSyncedへ戻す。
-        let entry = if fold_property_diffs(&diffs).is_empty() {
-            IssueEntry::Synced {
-                issue,
-                journal_states,
-                confirmation_failure: None,
-            }
-        } else {
-            IssueEntry::Edited {
-                issue,
-                diffs,
-                failure,
-                journal_states,
-            }
-        };
-        self.entries.insert(id, entry);
+        self.transition(id, "update issue", |entry| {
+            let (loaded, mut diffs, failure) = match entry {
+                IssueEntry::Synced(IssueEntrySynced { loaded, .. }) => (loaded, Vec::new(), None),
+                IssueEntry::Edited(IssueEntryEdited {
+                    loaded,
+                    diffs,
+                    failure,
+                }) => (loaded, diffs, failure),
+                entry => return Err(Box::new(entry)),
+            };
+            let edited = edit(IssueView::new(&loaded.issue, &diffs));
+            diffs.extend(edited);
+            // diffは編集履歴として順に残し、差し引きで変更がなくなった時点でSyncedへ戻す。
+            Ok(if fold_property_diffs(&diffs).is_empty() {
+                IssueEntry::Synced(IssueEntrySynced {
+                    loaded,
+                    confirmation_failure: None,
+                })
+            } else {
+                IssueEntry::Edited(IssueEntryEdited {
+                    loaded,
+                    diffs,
+                    failure,
+                })
+            })
+        });
     }
 }
