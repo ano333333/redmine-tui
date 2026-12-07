@@ -52,7 +52,7 @@ pub enum JournalAction {
     },
     /// upload失敗後も編集差分を維持し、再試行可能なEditedへ戻す。
     ///
-    /// 対象が未登録の場合、またはUploadingとConflicted以外の状態の場合はpanicする。
+    /// 対象が未登録の場合、またはUploading以外の状態の場合はpanicする。
     FailRemoteUpload {
         issue_id: IssueId,
         journal_id: JournalId,
@@ -62,6 +62,13 @@ pub enum JournalAction {
     ///
     /// 対象が未登録の場合、またはConflicted以外の状態の場合はpanicする。
     CancelRemoteUploadConflict {
+        issue_id: IssueId,
+        journal_id: JournalId,
+    },
+    /// 競合を解決して保存を続けるため、競合情報を破棄し、同じ編集差分のUploadingへ戻す。
+    ///
+    /// 対象が未登録の場合、またはConflicted以外の状態の場合はpanicする。
+    ResumeRemoteUpload {
         issue_id: IssueId,
         journal_id: JournalId,
     },
@@ -117,8 +124,8 @@ pub enum JournalFetchedAction {
     ///
     /// 対象の本体も取得値にし、取得結果に対象がなければ一覧から外す。Issue本体・他のJournal・
     /// 子一覧も取得値にし、Issue属性と他のJournalの編集差分は残す。
-    /// Issueが取得済みでSyncedかEditedでない場合、対象が未登録の場合、またはUploadingと
-    /// Conflicted以外の状態の場合はpanicする。
+    /// Issueが取得済みでSyncedかEditedでない場合、対象が未登録の場合、またはUploading以外の
+    /// 状態の場合はpanicする。
     CompleteRemoteUpload {
         journal_id: JournalId,
         issue: IssueAggregate,
@@ -127,9 +134,8 @@ pub enum JournalFetchedAction {
     /// 保存前の取得で競合を検出した結果として、取得したIssueを取り込み、対象の編集差分を
     /// 維持したまま取得したnotesを競合情報として保持する。
     ///
-    /// 対象の本体は取得値で上書きしない。すでにConflictedの場合は、より新しく取得した
-    /// サーバー値で置き換える。Issueが取得済みでSyncedかEditedでない場合、対象が未登録の場合、
-    /// UploadingとConflicted以外の状態の場合、または取得結果に対象がない場合はpanicする。
+    /// 対象の本体は取得値で上書きしない。Issueが取得済みでSyncedかEditedでない場合、
+    /// 対象が未登録の場合、Uploading以外の状態の場合、または取得結果に対象がない場合はpanicする。
     DetectRemoteUploadConflict {
         journal_id: JournalId,
         issue: IssueAggregate,
@@ -138,8 +144,8 @@ pub enum JournalFetchedAction {
     /// 保存前の取得で対象が消えていた結果として、取得したIssueを取り込み、`notes`を退避する。
     ///
     /// 消えたIDへは保存できないため、退避データからの手動の投稿を待つ。Issueが取得済みで
-    /// SyncedかEditedでない場合、対象が未登録の場合、UploadingとConflicted以外の状態の場合、
-    /// または取得結果に対象がある場合はpanicする。
+    /// SyncedかEditedでない場合、対象が未登録の場合、Uploading以外の状態の場合、または
+    /// 取得結果に対象がある場合はpanicする。
     EvacuateMissingRemoteUpload {
         journal_id: JournalId,
         notes: String,
@@ -194,6 +200,7 @@ impl JournalAction {
             | JournalAction::StartRemoteUpload { issue_id, .. }
             | JournalAction::FailRemoteUpload { issue_id, .. }
             | JournalAction::CancelRemoteUploadConflict { issue_id, .. }
+            | JournalAction::ResumeRemoteUpload { issue_id, .. }
             | JournalAction::CompleteLocalUploadWithoutFetch { issue_id }
             | JournalAction::EditDeletedNotes { issue_id, .. }
             | JournalAction::StartDeletedUpload { issue_id, .. }
@@ -360,11 +367,12 @@ impl IssueJournalStates {
     pub(super) fn complete_remote_upload(&mut self, issue_id: IssueId, journal_id: JournalId) {
         let state = self.remote_mut(issue_id, journal_id);
         match state {
-            RemoteJournalState::Uploading { .. } | RemoteJournalState::Conflicted { .. } => {
-                *state = RemoteJournalState::Synced
-            }
+            RemoteJournalState::Uploading { .. } => *state = RemoteJournalState::Synced,
             RemoteJournalState::Synced => {
                 panic!("cannot complete remote journal {journal_id} upload while it is synced");
+            }
+            RemoteJournalState::Conflicted { .. } => {
+                panic!("cannot complete remote journal {journal_id} upload while it is conflicted");
             }
             RemoteJournalState::Edited { .. } => {
                 panic!("cannot complete remote journal {journal_id} upload while it is edited");
@@ -380,12 +388,16 @@ impl IssueJournalStates {
     ) {
         let state = self.remote_mut(issue_id, journal_id);
         match state {
-            RemoteJournalState::Uploading { diff }
-            | RemoteJournalState::Conflicted { diff, .. } => {
+            RemoteJournalState::Uploading { diff } => {
                 *state = RemoteJournalState::Conflicted {
                     diff: diff.clone(),
                     conflict: RemoteJournalUploadConflict { server_notes },
                 };
+            }
+            RemoteJournalState::Conflicted { .. } => {
+                panic!(
+                    "cannot detect remote journal {journal_id} upload conflict while it is conflicted"
+                );
             }
             RemoteJournalState::Synced => {
                 panic!(
@@ -409,8 +421,7 @@ impl IssueJournalStates {
     ) {
         let state = self.remote_mut(issue_id, journal_id);
         match state {
-            RemoteJournalState::Uploading { diff }
-            | RemoteJournalState::Conflicted { diff, .. } => {
+            RemoteJournalState::Uploading { diff } => {
                 *state = RemoteJournalState::Edited {
                     diff: JournalNotesDiff {
                         before: diff.before.clone(),
@@ -424,6 +435,9 @@ impl IssueJournalStates {
             }
             RemoteJournalState::Edited { .. } => {
                 panic!("cannot evacuate remote journal {journal_id} upload while it is edited");
+            }
+            RemoteJournalState::Conflicted { .. } => {
+                panic!("cannot evacuate remote journal {journal_id} upload while it is conflicted");
             }
         }
     }
@@ -565,8 +579,7 @@ impl IssueJournalStates {
             } => {
                 let state = self.remote_mut(issue_id, journal_id);
                 match state {
-                    RemoteJournalState::Uploading { diff }
-                    | RemoteJournalState::Conflicted { diff, .. } => {
+                    RemoteJournalState::Uploading { diff } => {
                         *state = RemoteJournalState::Edited {
                             diff: diff.clone(),
                             failure: Some(JournalUploadFailure { message }),
@@ -574,6 +587,11 @@ impl IssueJournalStates {
                     }
                     RemoteJournalState::Synced => {
                         panic!("cannot fail remote journal {journal_id} upload while it is synced");
+                    }
+                    RemoteJournalState::Conflicted { .. } => {
+                        panic!(
+                            "cannot fail remote journal {journal_id} upload while it is conflicted"
+                        );
                     }
                     RemoteJournalState::Edited { .. } => {
                         panic!("cannot fail remote journal {journal_id} upload while it is edited");
@@ -605,6 +623,32 @@ impl IssueJournalStates {
                     RemoteJournalState::Edited { .. } => {
                         panic!(
                             "cannot cancel remote journal {journal_id} upload conflict while it is edited"
+                        );
+                    }
+                }
+            }
+            JournalAction::ResumeRemoteUpload {
+                issue_id,
+                journal_id,
+            } => {
+                let state = self.remote_mut(issue_id, journal_id);
+                match state {
+                    RemoteJournalState::Conflicted { diff, .. } => {
+                        *state = RemoteJournalState::Uploading { diff: diff.clone() };
+                    }
+                    RemoteJournalState::Synced => {
+                        panic!(
+                            "cannot resume remote journal {journal_id} upload while it is synced"
+                        );
+                    }
+                    RemoteJournalState::Edited { .. } => {
+                        panic!(
+                            "cannot resume remote journal {journal_id} upload while it is edited"
+                        );
+                    }
+                    RemoteJournalState::Uploading { .. } => {
+                        panic!(
+                            "cannot resume remote journal {journal_id} upload while it is uploading"
                         );
                     }
                 }

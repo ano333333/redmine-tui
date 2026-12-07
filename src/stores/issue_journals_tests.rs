@@ -1082,8 +1082,48 @@ fn fail_remote_upload_moves_an_uploading_journal_to_edited_with_the_failure_mess
 }
 
 #[test]
-fn detect_remote_upload_conflict_retains_the_conflict_and_keeps_the_diff() {
+fn resume_remote_upload_drops_the_conflict_and_keeps_the_diff() {
     let mut store = conflicted_store(&[10], 10);
+
+    apply(
+        &mut store,
+        JournalAction::ResumeRemoteUpload {
+            issue_id: ISSUE_ID.into(),
+            journal_id: 10.into(),
+        },
+    );
+
+    assert_eq!(
+        state(&store, 10),
+        uploading_state("remote notes 10", "edited notes")
+    );
+}
+
+#[test]
+#[should_panic(expected = "cannot resume remote journal 10 upload while it is uploading")]
+fn resume_remote_upload_panics_while_it_is_uploading() {
+    let mut store = uploading_store(&[10], 10);
+
+    apply(
+        &mut store,
+        JournalAction::ResumeRemoteUpload {
+            issue_id: ISSUE_ID.into(),
+            journal_id: 10.into(),
+        },
+    );
+}
+
+#[test]
+#[should_panic(expected = "cannot detect remote journal 10 upload conflict while it is conflicted")]
+fn detect_remote_upload_conflict_panics_while_it_is_conflicted() {
+    let mut store = conflicted_store(&[10], 10);
+
+    detect_conflict(&mut store, 10, "newer server notes");
+}
+
+#[test]
+fn detect_remote_upload_conflict_retains_the_conflict_and_keeps_the_diff() {
+    let mut store = uploading_store(&[10], 10);
 
     detect_conflict(&mut store, 10, "newer server notes");
 

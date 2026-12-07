@@ -3,13 +3,16 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use crate::clients::redmine::RedmineClient;
-use crate::stores::{Dispatcher, RemoteJournalState};
+use crate::stores::{Dispatcher, JournalAction, RemoteJournalState};
 use crate::usecases::UsecaseTask;
 use crate::vos::{IssueId, JournalId};
 
 use super::start_remote_journal_upload::upload_remote_journal_action;
 
 /// 競合解決後のRemote Journal uploadを継続する。
+///
+/// 競合情報を破棄してUploadingへ戻すActionを同期的にdispatchし、解決したnotesで保存前の取得から
+/// やり直すtaskを返す。
 ///
 /// # Panics
 ///
@@ -35,6 +38,12 @@ where
             ),
         }
     };
+    dispatcher
+        .borrow_mut()
+        .dispatch(JournalAction::ResumeRemoteUpload {
+            issue_id,
+            journal_id,
+        });
 
     // 前回の競合検出時点からのサーバー更新も検出するため、その時点の値を比較の基準にする。
     Some(Box::pin(async move {
@@ -61,7 +70,7 @@ mod tests {
     };
     use crate::test_support::complete_usecase;
     use crate::test_support::sample_issue_aggregate;
-    use crate::vos::{IssueId, IssueStatusId, JournalId};
+    use crate::vos::{IssueId, IssueStatusId, JournalId, JournalNotesDiff};
 
     use super::super::start_remote_journal_upload::tests::{
         StubClient, fetched, journal_with_notes, offline,
@@ -162,6 +171,31 @@ mod tests {
             .get_remote_journal(ISSUE_ID, JOURNAL_ID)
             .state
             .clone()
+    }
+
+    #[test]
+    fn start_returns_the_journal_to_uploading_before_the_future_is_polled() {
+        let dispatcher = conflict_dispatcher();
+
+        let future = continue_remote_journal_upload(
+            dispatcher.clone(),
+            Arc::new(StubClient::new(vec![], Ok(()))),
+            ISSUE_ID,
+            JOURNAL_ID,
+            RESOLVED.to_string(),
+        );
+        dispatcher.borrow_mut().consume_action();
+
+        assert_eq!(
+            state(&dispatcher),
+            RemoteJournalState::Uploading {
+                diff: JournalNotesDiff {
+                    before: "remote notes".to_string(),
+                    after: "edited notes".to_string(),
+                },
+            }
+        );
+        drop(future);
     }
 
     #[test]

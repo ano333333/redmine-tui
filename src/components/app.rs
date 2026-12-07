@@ -384,8 +384,6 @@ impl<'a> AppComponent<'a> {
                         self.popup_components.pop_back();
                     }
                     RemoteJournalConflictEventProcessResult::Continued { resolved_notes } => {
-                        // FIXME: 競合情報を同期的に消さないため、直後のupdateで古いサーバーnotesのままpopupが
-                        // 開き直し、続行中に届いた新しい競合でも更新されない。
                         sink.request_usecase(UsecaseRequest::ContinueRemoteJournalUpload {
                             issue_id: *issue_id,
                             journal_id: *journal_id,

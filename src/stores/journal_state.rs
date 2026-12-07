@@ -28,7 +28,7 @@ pub enum RemoteJournalState {
     Uploading {
         diff: JournalNotesDiff,
     },
-    /// 保存前の取得で検出した競合を持つ。競合を解決して保存を続ける間も、この状態のまま保存する。
+    /// 保存前の取得で検出した競合の解決を待っている。
     Conflicted {
         diff: JournalNotesDiff,
         conflict: RemoteJournalUploadConflict,
