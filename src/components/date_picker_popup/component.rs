@@ -14,13 +14,19 @@ pub enum EventProcessResult {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FocusField {
-    Year,
-    Month,
-    Day,
+    Date(DateField),
     CalendarButton,
     Cancel,
     /// 開いている間はhjklなどの操作を閉じるまでカレンダー内に留める
     Calendar,
+}
+
+/// 文字を入力できる日付の欄。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DateField {
+    Year,
+    Month,
+    Day,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -36,7 +42,7 @@ enum Action {
     Confirm,
     Cancel,
     CloseCalendar,
-    InputKey(KeyEvent),
+    InputKey(DateField, KeyEvent),
 }
 
 pub struct DatePickerPopupComponent<'a> {
@@ -69,7 +75,7 @@ impl<'a> DatePickerPopupComponent<'a> {
             display_start: recent_sunday(input_date),
             focused_date,
             selected_date,
-            focused_field: FocusField::Year,
+            focused_field: FocusField::Date(DateField::Year),
             observer,
         }
     }
@@ -85,9 +91,9 @@ impl<'a> DatePickerPopupComponent<'a> {
             &self.year_textarea,
             &self.month_textarea,
             &self.day_textarea,
-            self.focused_field == FocusField::Year,
-            self.focused_field == FocusField::Month,
-            self.focused_field == FocusField::Day,
+            self.focused_field == FocusField::Date(DateField::Year),
+            self.focused_field == FocusField::Date(DateField::Month),
+            self.focused_field == FocusField::Date(DateField::Day),
             self.focused_field == FocusField::CalendarButton,
             self.focused_field == FocusField::Cancel,
             self.display_start,
@@ -121,9 +127,7 @@ impl<'a> DatePickerPopupComponent<'a> {
                 Some(Action::Cancel)
             }
             _ => match self.focused_field {
-                FocusField::Year | FocusField::Month | FocusField::Day => {
-                    Some(Action::InputKey(key))
-                }
+                FocusField::Date(field) => Some(Action::InputKey(field, key)),
                 FocusField::CalendarButton | FocusField::Cancel | FocusField::Calendar => None,
             },
         }
@@ -183,8 +187,8 @@ impl<'a> DatePickerPopupComponent<'a> {
                 self.focused_field = FocusField::CalendarButton;
                 Some(EventProcessResult::Handled)
             }
-            Action::InputKey(key) => {
-                self.focused_textarea_mut().input(Self::textarea_input(key));
+            Action::InputKey(field, key) => {
+                self.textarea_mut(field).input(Self::textarea_input(key));
                 Some(EventProcessResult::Handled)
             }
         }
@@ -215,9 +219,9 @@ impl<'a> DatePickerPopupComponent<'a> {
     // Calendarは開閉で出入りするため、Tab順に含めない
     fn focus_next(&mut self) {
         self.focused_field = match self.focused_field {
-            FocusField::Year => FocusField::Month,
-            FocusField::Month => FocusField::Day,
-            FocusField::Day => FocusField::CalendarButton,
+            FocusField::Date(DateField::Year) => FocusField::Date(DateField::Month),
+            FocusField::Date(DateField::Month) => FocusField::Date(DateField::Day),
+            FocusField::Date(DateField::Day) => FocusField::CalendarButton,
             FocusField::CalendarButton => FocusField::Cancel,
             field => field,
         };
@@ -225,9 +229,9 @@ impl<'a> DatePickerPopupComponent<'a> {
 
     fn focus_previous(&mut self) {
         self.focused_field = match self.focused_field {
-            FocusField::Month => FocusField::Year,
-            FocusField::Day => FocusField::Month,
-            FocusField::CalendarButton => FocusField::Day,
+            FocusField::Date(DateField::Month) => FocusField::Date(DateField::Year),
+            FocusField::Date(DateField::Day) => FocusField::Date(DateField::Month),
+            FocusField::CalendarButton => FocusField::Date(DateField::Day),
             FocusField::Cancel => FocusField::CalendarButton,
             field => field,
         };
@@ -235,8 +239,8 @@ impl<'a> DatePickerPopupComponent<'a> {
 
     fn focus_left(&mut self) {
         self.focused_field = match self.focused_field {
-            FocusField::Month => FocusField::Year,
-            FocusField::Day => FocusField::Month,
+            FocusField::Date(DateField::Month) => FocusField::Date(DateField::Year),
+            FocusField::Date(DateField::Day) => FocusField::Date(DateField::Month),
             FocusField::Cancel => FocusField::CalendarButton,
             field => field,
         };
@@ -244,8 +248,8 @@ impl<'a> DatePickerPopupComponent<'a> {
 
     fn focus_right(&mut self) {
         self.focused_field = match self.focused_field {
-            FocusField::Year => FocusField::Month,
-            FocusField::Month => FocusField::Day,
+            FocusField::Date(DateField::Year) => FocusField::Date(DateField::Month),
+            FocusField::Date(DateField::Month) => FocusField::Date(DateField::Day),
             FocusField::CalendarButton => FocusField::Cancel,
             field => field,
         };
@@ -253,14 +257,14 @@ impl<'a> DatePickerPopupComponent<'a> {
 
     fn focus_down(&mut self) {
         self.focused_field = match self.focused_field {
-            FocusField::Year | FocusField::Month | FocusField::Day => FocusField::CalendarButton,
+            FocusField::Date(_) => FocusField::CalendarButton,
             field => field,
         };
     }
 
     fn focus_up(&mut self) {
         self.focused_field = match self.focused_field {
-            FocusField::CalendarButton | FocusField::Cancel => FocusField::Year,
+            FocusField::CalendarButton | FocusField::Cancel => FocusField::Date(DateField::Year),
             field => field,
         };
     }
@@ -312,7 +316,7 @@ impl<'a> DatePickerPopupComponent<'a> {
 
     fn confirm(&mut self) -> Option<EventProcessResult> {
         match self.focused_field {
-            FocusField::Year | FocusField::Month | FocusField::Day => {
+            FocusField::Date(_) => {
                 let Some(date) = self.input_date() else {
                     return Some(EventProcessResult::Handled);
                 };
@@ -332,14 +336,11 @@ impl<'a> DatePickerPopupComponent<'a> {
         }
     }
 
-    fn focused_textarea_mut(&mut self) -> &mut TextArea<'a> {
-        match self.focused_field {
-            FocusField::Year => &mut self.year_textarea,
-            FocusField::Month => &mut self.month_textarea,
-            FocusField::Day => &mut self.day_textarea,
-            FocusField::CalendarButton | FocusField::Cancel | FocusField::Calendar => {
-                unreachable!("only date input fields accept text input")
-            }
+    fn textarea_mut(&mut self, field: DateField) -> &mut TextArea<'a> {
+        match field {
+            DateField::Year => &mut self.year_textarea,
+            DateField::Month => &mut self.month_textarea,
+            DateField::Day => &mut self.day_textarea,
         }
     }
 
@@ -449,11 +450,11 @@ mod tests {
         let selected = Rc::new(RefCell::new(None));
         let mut component = component_with_observer(selected);
 
-        assert_eq!(component.focused_field, FocusField::Year);
+        assert_eq!(component.focused_field, FocusField::Date(DateField::Year));
         component.process_event(key_event(KeyCode::Tab));
-        assert_eq!(component.focused_field, FocusField::Month);
+        assert_eq!(component.focused_field, FocusField::Date(DateField::Month));
         component.process_event(key_event(KeyCode::Tab));
-        assert_eq!(component.focused_field, FocusField::Day);
+        assert_eq!(component.focused_field, FocusField::Date(DateField::Day));
         component.process_event(key_event(KeyCode::Tab));
         assert_eq!(component.focused_field, FocusField::CalendarButton);
         component.process_event(key_event(KeyCode::Tab));
@@ -464,11 +465,11 @@ mod tests {
         component.process_event(key_event(KeyCode::BackTab));
         assert_eq!(component.focused_field, FocusField::CalendarButton);
         component.process_event(key_event(KeyCode::BackTab));
-        assert_eq!(component.focused_field, FocusField::Day);
+        assert_eq!(component.focused_field, FocusField::Date(DateField::Day));
         component.process_event(key_event(KeyCode::BackTab));
-        assert_eq!(component.focused_field, FocusField::Month);
+        assert_eq!(component.focused_field, FocusField::Date(DateField::Month));
         component.process_event(key_event(KeyCode::BackTab));
-        assert_eq!(component.focused_field, FocusField::Year);
+        assert_eq!(component.focused_field, FocusField::Date(DateField::Year));
     }
 
     #[test]
@@ -477,13 +478,13 @@ mod tests {
         let mut component = component_with_observer(selected);
 
         component.process_event(key_event(KeyCode::Char('l')));
-        assert_eq!(component.focused_field, FocusField::Month);
+        assert_eq!(component.focused_field, FocusField::Date(DateField::Month));
         component.process_event(key_event(KeyCode::Char('l')));
-        assert_eq!(component.focused_field, FocusField::Day);
+        assert_eq!(component.focused_field, FocusField::Date(DateField::Day));
         component.process_event(key_event(KeyCode::Char('h')));
-        assert_eq!(component.focused_field, FocusField::Month);
+        assert_eq!(component.focused_field, FocusField::Date(DateField::Month));
         component.process_event(key_event(KeyCode::Char('h')));
-        assert_eq!(component.focused_field, FocusField::Year);
+        assert_eq!(component.focused_field, FocusField::Date(DateField::Year));
     }
 
     #[test]
@@ -500,7 +501,11 @@ mod tests {
 
     #[test]
     fn j_moves_from_each_date_input_to_calendar_button() {
-        for field in [FocusField::Year, FocusField::Month, FocusField::Day] {
+        for field in [
+            FocusField::Date(DateField::Year),
+            FocusField::Date(DateField::Month),
+            FocusField::Date(DateField::Day),
+        ] {
             let selected = Rc::new(RefCell::new(None));
             let mut component = component_with_observer(selected);
             component.focused_field = field;
@@ -520,7 +525,7 @@ mod tests {
 
             component.process_event(key_event(KeyCode::Char('k')));
 
-            assert_eq!(component.focused_field, FocusField::Year);
+            assert_eq!(component.focused_field, FocusField::Date(DateField::Year));
         }
     }
 
