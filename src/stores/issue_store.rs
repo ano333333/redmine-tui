@@ -71,8 +71,36 @@ struct IssueEntryEdited {
 #[derive(Debug)]
 struct IssueEntryUploading {
     loaded: LoadedIssue,
-    diffs: Vec<IssuePropertyDiff>,
-    conflict: Option<IssueUploadConflict>,
+    phase: UploadPhase,
+}
+
+#[derive(Debug)]
+enum UploadPhase {
+    Preflighting {
+        diffs: Vec<IssuePropertyDiff>,
+    },
+    /// 保存前の取得で検出した競合の解決を待っている。
+    Conflicted {
+        diffs: Vec<IssuePropertyDiff>,
+        conflict: Box<IssueUploadConflict>,
+    },
+    /// 保存前の取得で競合がなかったdiffのPUTの結果を待っている。
+    Putting {
+        diffs: Vec<IssuePropertyDiff>,
+    },
+    /// PUT後の確認の取得の結果を待っている。送信したdiffは基準値へ適用済み。
+    Confirming,
+}
+
+impl UploadPhase {
+    fn diffs(&self) -> &[IssuePropertyDiff] {
+        match self {
+            UploadPhase::Preflighting { diffs }
+            | UploadPhase::Conflicted { diffs, .. }
+            | UploadPhase::Putting { diffs } => diffs,
+            UploadPhase::Confirming => &[],
+        }
+    }
 }
 
 impl IssueEntry {
@@ -100,7 +128,12 @@ impl IssueEntry {
             IssueEntry::FetchFailed { .. } => "FetchFailed",
             IssueEntry::Synced(_) => "Synced",
             IssueEntry::Edited(_) => "Edited",
-            IssueEntry::Uploading(_) => "Uploading",
+            IssueEntry::Uploading(IssueEntryUploading { phase, .. }) => match phase {
+                UploadPhase::Preflighting { .. } => "Uploading (preflighting)",
+                UploadPhase::Conflicted { .. } => "Uploading (conflicted)",
+                UploadPhase::Putting { .. } => "Uploading (putting)",
+                UploadPhase::Confirming => "Uploading (confirming)",
+            },
         }
     }
 }
@@ -151,7 +184,7 @@ pub enum IssueAction {
     /// 保存前の取得でIssue属性の競合を検出した結果を保持する。
     ///
     /// Issue属性の基準値は競合の解決後に取得し直すまで更新しない。取得したJournalと子一覧は
-    /// この時点で取り込む。Uploading以外の状態の場合はpanicする。
+    /// この時点で取り込む。保存前の取得を待つUploading以外の状態の場合はpanicする。
     UploadConflictsDetected {
         server_issue: IssueAggregate,
         conflicts: Vec<IssuePropertyDiff>,
@@ -160,8 +193,8 @@ pub enum IssueAction {
     /// 保存前の取得で競合がなかった結果として、取得したIssueを基準値にし、diffを送信するdiffに置き換える。
     ///
     /// 競合の続行では送信するdiffがStoreのdiffと異なるため、置き換えて表示を送信内容に合わせる。
-    /// 取得したJournalと子一覧もこの時点で取り込む。Uploading以外の状態、または競合情報が
-    /// 残っている場合はpanicする。
+    /// 取得したJournalと子一覧もこの時点で取り込む。保存前の取得を待つUploading以外の状態の場合は
+    /// panicする。
     UploadPreflightSucceeded {
         server_issue: IssueAggregate,
         children: Vec<IssueChild>,
@@ -169,20 +202,20 @@ pub enum IssueAction {
     },
     /// Issue属性のPUTが成功した結果として、送信した`diffs`を基準値へ適用し、diffを空にする。
     ///
-    /// 確認の取得が終わるまでUploadingのまま残す。Uploading以外の状態、または`diffs`が基準値と
-    /// 競合する場合はpanicする。
+    /// 確認の取得が終わるまでUploadingのまま残す。PUTを待つUploading以外の状態、または`diffs`が
+    /// 基準値と競合する場合はpanicする。
     UploadPutSucceeded {
         id: IssueId,
         diffs: Vec<IssuePropertyDiff>,
     },
     /// PUT後の確認の取得に失敗した結果として、PUTで確定した基準値のままSyncedへ戻し、`message`を残す。
     ///
-    /// Uploading以外の状態、またはPUTしていないdiffが残っている場合はpanicする。
+    /// 確認の取得を待つUploading以外の状態の場合はpanicする。
     UploadConfirmFailed {
         id: IssueId,
         message: String,
     },
-    /// 確認の取得だけをやり直すため、確認の取得に失敗したSyncedを、diffのないUploadingへ戻す。
+    /// 確認の取得だけをやり直すため、確認の取得に失敗したSyncedを、確認の取得を待つUploadingへ戻す。
     ///
     /// 確認の取得に失敗したSynced以外の状態の場合、または同じIssueのJournalが保存中の場合はpanicする。
     RetryUploadConfirmation {
@@ -191,7 +224,7 @@ pub enum IssueAction {
     /// Issue属性の保存が成功した後、取得したIssueを新しい基準値としてSyncedへ戻す。
     ///
     /// Journalの編集・下書き・退避データは取得したJournalを取り込みながら引き継ぐ。
-    /// Uploading以外の状態の場合はpanicする。
+    /// 確認の取得を待つUploading以外の状態の場合はpanicする。
     UploadSucceeded {
         issue: IssueAggregate,
         children: Vec<IssueChild>,
@@ -315,8 +348,7 @@ impl IssueStore {
                     IssueEntry::Edited(IssueEntryEdited { loaded, diffs, .. }) => {
                         Ok(IssueEntry::Uploading(IssueEntryUploading {
                             loaded,
-                            diffs,
-                            conflict: None,
+                            phase: UploadPhase::Preflighting { diffs },
                         }))
                     }
                     entry => Err(Box::new(entry)),
@@ -324,32 +356,40 @@ impl IssueStore {
             }
             IssueAction::CancelUpload { id } => {
                 self.transition(id, "cancel issue upload", |entry| match entry {
-                    IssueEntry::Uploading(IssueEntryUploading { loaded, diffs, .. }) => {
-                        Ok(IssueEntry::Edited(IssueEntryEdited {
-                            loaded,
-                            diffs,
-                            failure: None,
-                        }))
-                    }
+                    IssueEntry::Uploading(IssueEntryUploading {
+                        loaded,
+                        phase:
+                            UploadPhase::Preflighting { diffs } | UploadPhase::Conflicted { diffs, .. },
+                    }) => Ok(IssueEntry::Edited(IssueEntryEdited {
+                        loaded,
+                        diffs,
+                        failure: None,
+                    })),
                     entry => Err(Box::new(entry)),
                 });
             }
-            IssueAction::ClearUploadConflicts { id } => match self.entries.get_mut(&id) {
-                Some(IssueEntry::Uploading(uploading)) => uploading.conflict = None,
-                entry => panic!(
-                    "cannot clear issue upload conflicts while issue {id} is {}",
-                    Self::entry_state_name(entry.as_deref())
-                ),
-            },
+            IssueAction::ClearUploadConflicts { id } => {
+                self.transition(id, "clear issue upload conflicts", |entry| match entry {
+                    IssueEntry::Uploading(IssueEntryUploading {
+                        loaded,
+                        phase: UploadPhase::Conflicted { diffs, .. },
+                    }) => Ok(IssueEntry::Uploading(IssueEntryUploading {
+                        loaded,
+                        phase: UploadPhase::Preflighting { diffs },
+                    })),
+                    entry => Err(Box::new(entry)),
+                });
+            }
             IssueAction::FailUpload { id, message } => {
                 self.transition(id, "fail issue upload", |entry| match entry {
-                    IssueEntry::Uploading(IssueEntryUploading { loaded, diffs, .. }) => {
-                        Ok(IssueEntry::Edited(IssueEntryEdited {
-                            loaded,
-                            diffs,
-                            failure: Some(message),
-                        }))
-                    }
+                    IssueEntry::Uploading(IssueEntryUploading {
+                        loaded,
+                        phase: UploadPhase::Preflighting { diffs } | UploadPhase::Putting { diffs },
+                    }) => Ok(IssueEntry::Edited(IssueEntryEdited {
+                        loaded,
+                        diffs,
+                        failure: Some(message),
+                    })),
                     entry => Err(Box::new(entry)),
                 });
             }
@@ -361,15 +401,21 @@ impl IssueStore {
                 let id = server_issue.issue.id;
                 self.assert_fetched_journals_are_valid(id, &server_issue.journals);
                 self.transition(id, "retain issue upload conflicts", |entry| match entry {
-                    IssueEntry::Uploading(mut uploading) => {
-                        uploading
-                            .loaded
-                            .take_in_fetched_journals(server_issue.journals.clone());
-                        uploading.conflict = Some(IssueUploadConflict {
-                            server_issue,
-                            conflicts,
-                        });
-                        Ok(IssueEntry::Uploading(uploading))
+                    IssueEntry::Uploading(IssueEntryUploading {
+                        mut loaded,
+                        phase: UploadPhase::Preflighting { diffs },
+                    }) => {
+                        loaded.take_in_fetched_journals(server_issue.journals.clone());
+                        Ok(IssueEntry::Uploading(IssueEntryUploading {
+                            loaded,
+                            phase: UploadPhase::Conflicted {
+                                diffs,
+                                conflict: Box::new(IssueUploadConflict {
+                                    server_issue,
+                                    conflicts,
+                                }),
+                            },
+                        }))
                     }
                     entry => Err(Box::new(entry)),
                 });
@@ -385,14 +431,12 @@ impl IssueStore {
                 self.transition(id, "apply issue upload preflight", |entry| match entry {
                     IssueEntry::Uploading(IssueEntryUploading {
                         mut loaded,
-                        conflict: None,
-                        ..
+                        phase: UploadPhase::Preflighting { .. },
                     }) => {
                         loaded.take_in_fetched(server_issue);
                         Ok(IssueEntry::Uploading(IssueEntryUploading {
                             loaded,
-                            diffs,
-                            conflict: None,
+                            phase: UploadPhase::Putting { diffs },
                         }))
                     }
                     entry => Err(Box::new(entry)),
@@ -401,14 +445,17 @@ impl IssueStore {
             }
             IssueAction::UploadPutSucceeded { id, diffs } => match self.entries.get_mut(&id) {
                 Some(IssueEntry::Uploading(
-                    uploading @ IssueEntryUploading { conflict: None, .. },
+                    uploading @ IssueEntryUploading {
+                        phase: UploadPhase::Putting { .. },
+                        ..
+                    },
                 )) => {
                     uploading.loaded.issue = uploading
                         .loaded
                         .issue
                         .with_property_diffs(&diffs)
                         .unwrap_or_else(|_| panic!("sent diffs conflict with issue {id}"));
-                    uploading.diffs.clear();
+                    uploading.phase = UploadPhase::Confirming;
                 }
                 entry => panic!(
                     "cannot apply issue upload put while issue {id} is {}",
@@ -422,9 +469,8 @@ impl IssueStore {
                     |entry| match entry {
                         IssueEntry::Uploading(IssueEntryUploading {
                             loaded,
-                            diffs,
-                            conflict: None,
-                        }) if diffs.is_empty() => Ok(IssueEntry::Synced(IssueEntrySynced {
+                            phase: UploadPhase::Confirming,
+                        }) => Ok(IssueEntry::Synced(IssueEntrySynced {
                             loaded,
                             confirmation_failure: Some(message),
                         })),
@@ -447,8 +493,7 @@ impl IssueStore {
                         confirmation_failure: Some(_),
                     }) => Ok(IssueEntry::Uploading(IssueEntryUploading {
                         loaded,
-                        diffs: Vec::new(),
-                        conflict: None,
+                        phase: UploadPhase::Confirming,
                     })),
                     entry => Err(Box::new(entry)),
                 });
@@ -457,7 +502,10 @@ impl IssueStore {
                 let id = issue.issue.id;
                 self.assert_fetched_journals_are_valid(id, &issue.journals);
                 self.transition(id, "complete issue upload", |entry| match entry {
-                    IssueEntry::Uploading(IssueEntryUploading { mut loaded, .. }) => {
+                    IssueEntry::Uploading(IssueEntryUploading {
+                        mut loaded,
+                        phase: UploadPhase::Confirming,
+                    }) => {
                         loaded.take_in_fetched(issue);
                         Ok(IssueEntry::Synced(IssueEntrySynced {
                             loaded,
@@ -898,9 +946,10 @@ impl IssueStore {
             IssueEntry::Edited(IssueEntryEdited { loaded, diffs, .. }) => {
                 Some((IssueView::new(&loaded.issue, diffs), IssueState::Edited))
             }
-            IssueEntry::Uploading(IssueEntryUploading { loaded, diffs, .. }) => {
-                Some((IssueView::new(&loaded.issue, diffs), IssueState::Uploading))
-            }
+            IssueEntry::Uploading(IssueEntryUploading { loaded, phase }) => Some((
+                IssueView::new(&loaded.issue, phase.diffs()),
+                IssueState::Uploading,
+            )),
             IssueEntry::Fetching | IssueEntry::FetchFailed { .. } => None,
         }
     }
@@ -911,7 +960,7 @@ impl IssueStore {
     ) -> &[IssuePropertyDiff] {
         match self.entries.get(&issue_id.into()) {
             Some(IssueEntry::Edited(IssueEntryEdited { diffs, .. })) => &diffs[..],
-            Some(IssueEntry::Uploading(IssueEntryUploading { diffs, .. })) => &diffs[..],
+            Some(IssueEntry::Uploading(IssueEntryUploading { phase, .. })) => phase.diffs(),
             _ => &[],
         }
     }
@@ -922,7 +971,7 @@ impl IssueStore {
     ) -> Option<(&IssueAggregate, &[IssuePropertyDiff])> {
         match self.entries.get(&id) {
             Some(IssueEntry::Uploading(IssueEntryUploading {
-                conflict: Some(conflict),
+                phase: UploadPhase::Conflicted { conflict, .. },
                 ..
             })) => Some((&conflict.server_issue, &conflict.conflicts[..])),
             _ => None,

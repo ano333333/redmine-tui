@@ -522,6 +522,39 @@ fn upload_preflight_replaces_the_base_and_the_diffs_while_uploading() {
 }
 
 #[test]
+fn rejecting_conflicting_put_diffs_keeps_the_uploading_entry() {
+    let mut store = Store::new();
+    start_description_upload(&mut store);
+    let diffs = store.get_issue_property_diffs(IssueId::new(1)).to_vec();
+    store.consume_action(
+        IssueAction::UploadPreflightSucceeded {
+            server_issue: synced_issue(1.into()),
+            children: vec![],
+            diffs,
+        }
+        .into(),
+    );
+
+    let panicked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        store.consume_action(
+            IssueAction::UploadPutSucceeded {
+                id: 1.into(),
+                diffs: vec![description_diff("not the base", "sent body")],
+            }
+            .into(),
+        );
+    }))
+    .is_err();
+
+    assert!(panicked);
+    assert_eq!(store.try_get_issue_state(1), Some(IssueState::Uploading));
+    assert_eq!(
+        store.get_issue_property_diffs(IssueId::new(1)),
+        [description_diff("body", "local body")]
+    );
+}
+
+#[test]
 fn upload_put_applies_the_sent_diffs_to_the_base_and_keeps_uploading() {
     let mut store = Store::new();
     start_description_upload(&mut store);
@@ -701,7 +734,7 @@ fn retrying_the_confirmation_of_a_confirmed_issue_panics() {
 
 #[test]
 #[should_panic(
-    expected = "cannot finish issue upload without confirmation while issue 1 is Uploading"
+    expected = "cannot finish issue upload without confirmation while issue 1 is Uploading (preflighting)"
 )]
 fn upload_confirm_failure_before_the_put_panics() {
     let mut store = Store::new();
@@ -918,14 +951,6 @@ fn fail_issue_upload_returns_issue_to_edited_and_retains_diffs_and_message() {
         .into(),
     );
     store.consume_action(IssueAction::StartUpload { id: 1.into() }.into());
-    store.consume_action(
-        IssueAction::UploadConflictsDetected {
-            server_issue: sample_issue_aggregate(1, "server issue", 1.into(), None, None, None, 0),
-            conflicts: store.get_issue_property_diffs(1).to_vec(),
-            children: vec![],
-        }
-        .into(),
-    );
 
     store.consume_action(
         IssueAction::FailUpload {
@@ -938,7 +963,6 @@ fn fail_issue_upload_returns_issue_to_edited_and_retains_diffs_and_message() {
     let (_, state) = store.get_issue(1);
     assert_eq!(state, IssueState::Edited);
     assert_eq!(store.get_issue_property_diffs(IssueId::new(1)).len(), 1);
-    assert!(store.try_get_issue_upload_conflict(1.into()).is_none());
     assert_eq!(
         store.try_get_issue_upload_failure(1.into()),
         Some("upload failed")
