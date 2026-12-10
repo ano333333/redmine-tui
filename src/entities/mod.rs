@@ -16,7 +16,9 @@ pub mod user;
 
 pub use attachment::Attachment;
 pub use category::Category;
-pub use custom_field::{CustomField, CustomFieldFormat, CustomFieldPossibleValue};
+pub use custom_field::{
+    CustomField, CustomFieldFormat, CustomFieldPossibleValue, CustomValue, IssueCustomValue,
+};
 pub use issue::{Issue, ProjectIssuesPage};
 pub use issue_aggregate::IssueAggregate;
 pub use issue_child::IssueChild;

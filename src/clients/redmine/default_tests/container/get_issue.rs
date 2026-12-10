@@ -3,8 +3,9 @@ use super::integration_support::{
     test_error, unauthorized_client,
 };
 use crate::clients::redmine::RedmineClient;
+use crate::entities::{CustomValue, IssueCustomValue};
 use crate::test_support::{SAMPLE_MARKDOWN, local_date, local_datetime};
-use crate::vos::{EntityIdValue, IssueId, JournalDetail, JournalDetailAttr};
+use crate::vos::{CustomFieldId, EntityIdValue, IssueId, JournalDetail, JournalDetailAttr};
 
 #[test]
 fn get_issue_contract_against_redmine_container() {
@@ -12,6 +13,8 @@ fn get_issue_contract_against_redmine_container() {
         assert_get_issue_200(&base_url).await?;
         assert_get_issue_returns_parent_and_grandchildren(&base_url).await?;
         assert_get_issue_returns_seeded_attachment(&base_url).await?;
+        assert_get_issue_returns_seeded_custom_values(&base_url).await?;
+        assert_get_issue_returns_empty_custom_values_for_unset_fields(&base_url).await?;
         assert_get_issue_401(&base_url).await?;
         assert_get_issue_404(&base_url).await?;
         Ok(())
@@ -181,6 +184,74 @@ async fn assert_get_issue_returns_seeded_attachment(
         .await?;
     assert_eq!(downloaded.len(), 1_471_702);
     Ok(())
+}
+
+/// seedのIssue 1（Bugトラッカー）は、`datas/issues/1.yml`のとおり10個すべてのフィールドに値を持つ。
+async fn assert_get_issue_returns_seeded_custom_values(
+    base_url: &str,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let fetched = authenticated_client(base_url)
+        .get_issue(IssueId::new(1))
+        .await
+        .map_err(|error| test_error(format!("get_issue(1) returned {error:?}")))?;
+
+    assert_eq!(
+        fetched.aggregate.custom_values,
+        vec![
+            multiple(1, &["1001", "1002"]),
+            single(2, "2"),
+            single(3, "High"),
+            multiple(4, &["ui", "api"]),
+            single(5, "2026-01-20"),
+            single(6, "1"),
+            single(7, "2"),
+            single(8, "5"),
+            single(9, "first line\nsecond line"),
+            single(10, "2026.01.03-rc1"),
+        ]
+    );
+    Ok(())
+}
+
+/// seedのIssue 3（Supportトラッカー）は`Severity`と`Approved`だけに値を持ち、
+/// Bugトラッカーだけで有効な`Build`(ID 10)を含まない。
+async fn assert_get_issue_returns_empty_custom_values_for_unset_fields(
+    base_url: &str,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let fetched = authenticated_client(base_url)
+        .get_issue(IssueId::new(3))
+        .await
+        .map_err(|error| test_error(format!("get_issue(3) returned {error:?}")))?;
+
+    assert_eq!(
+        fetched.aggregate.custom_values,
+        vec![
+            multiple(1, &[]),
+            single(2, ""),
+            single(3, "Low"),
+            multiple(4, &[]),
+            single(5, ""),
+            single(6, "0"),
+            single(7, ""),
+            single(8, ""),
+            single(9, ""),
+        ]
+    );
+    Ok(())
+}
+
+fn single(id: u32, value: &str) -> IssueCustomValue {
+    IssueCustomValue {
+        id: CustomFieldId::new(id),
+        value: CustomValue::Single(value.to_string()),
+    }
+}
+
+fn multiple(id: u32, values: &[&str]) -> IssueCustomValue {
+    IssueCustomValue {
+        id: CustomFieldId::new(id),
+        value: CustomValue::Multiple(values.iter().map(|value| value.to_string()).collect()),
+    }
 }
 
 async fn assert_get_issue_401(base_url: &str) -> Result<(), Box<dyn std::error::Error>> {

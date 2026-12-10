@@ -55,6 +55,19 @@ pub struct CustomFieldPossibleValue {
     pub label: String,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct IssueCustomValue {
+    pub id: CustomFieldId,
+    pub value: CustomValue,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum CustomValue {
+    /// 値がなければ空文字列。
+    Single(String),
+    Multiple(Vec<String>),
+}
+
 #[cfg(test)]
 mod tests {
     use super::CustomFieldFormat;

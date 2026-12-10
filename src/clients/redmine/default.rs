@@ -19,6 +19,7 @@ use crate::vos::{
 };
 
 mod attachment_conversion;
+mod custom_value_conversion;
 mod journal_conversion;
 mod journal_detail_conversion;
 mod named_entity;
@@ -1144,6 +1145,8 @@ struct RedmineIssue {
     journals: Vec<journal_conversion::RedmineJournal>,
     #[serde(default)]
     attachments: Vec<attachment_conversion::RedmineAttachment>,
+    #[serde(default)]
+    custom_fields: Vec<custom_value_conversion::RedmineIssueCustomField>,
 }
 
 impl TryFrom<RedmineIssue> for IssueAggregate {
@@ -1160,6 +1163,11 @@ impl TryFrom<RedmineIssue> for IssueAggregate {
             .attachments
             .into_iter()
             .map(attachment_conversion::convert_attachment)
+            .collect::<Result<Vec<_>, RedmineClientError>>()?;
+        let custom_values = value
+            .custom_fields
+            .into_iter()
+            .map(custom_value_conversion::convert_custom_value)
             .collect::<Result<Vec<_>, RedmineClientError>>()?;
         let issue = Issue {
             id: issue_id,
@@ -1190,6 +1198,7 @@ impl TryFrom<RedmineIssue> for IssueAggregate {
             parent_id: value.parent.map(|parent| IssueId::new(parent.id)),
             journals,
             attachments,
+            custom_values,
             issue,
         })
     }

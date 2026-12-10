@@ -1,6 +1,6 @@
 use chrono::{DateTime, Local};
 
-use crate::entities::{Attachment, IssueAggregate};
+use crate::entities::{Attachment, IssueAggregate, IssueCustomValue};
 use crate::vos::{
     CategoryId, IssueId, IssuePropertyDiff, IssueStatusId, PriorityId, ProjectId, TargetVersionId,
     TrackerId, UserId,
@@ -117,6 +117,10 @@ impl<'a> IssueView<'a> {
 
     pub fn attachments(&self) -> &'a [Attachment] {
         &self.base.attachments
+    }
+
+    pub fn custom_values(&self) -> &'a [IssueCustomValue] {
+        &self.base.custom_values
     }
 }
 

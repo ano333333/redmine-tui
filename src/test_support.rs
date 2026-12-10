@@ -621,6 +621,7 @@ pub fn sample_issue_aggregate(
         parent_id: None,
         journals: vec![],
         attachments: vec![],
+        custom_values: vec![],
     }
 }
 
@@ -693,6 +694,7 @@ pub fn sample_open_child_issue() -> IssueAggregate {
         parent_id: Some(IssueId::new(3)),
         journals: vec![],
         attachments: vec![],
+        custom_values: vec![],
     }
 }
 
@@ -721,6 +723,7 @@ pub fn sample_closed_child_issue() -> IssueAggregate {
         parent_id: Some(IssueId::new(3)),
         journals: vec![],
         attachments: vec![],
+        custom_values: vec![],
     }
 }
 
@@ -751,6 +754,7 @@ pub fn sample_parent_issue() -> IssueAggregate {
         parent_id: None,
         journals: vec![],
         attachments: vec![],
+        custom_values: vec![],
     }
 }
 

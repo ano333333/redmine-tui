@@ -1,12 +1,15 @@
 //! fixtureのYAMLを読み込み、Redmineのdomain dataへ変換する。
 
+use std::collections::BTreeMap;
+
 use chrono::{DateTime, Local, NaiveDate, TimeZone};
 use yaml_rust::{Yaml, YamlLoader};
 
 use crate::entities::{Attachment, Issue, IssueAggregate, Journal};
 use crate::entities::{
-    Category, CustomField, CustomFieldFormat, CustomFieldPossibleValue, IssueStatus, Priority,
-    Project, TargetVersion, TimeEntityActivity, Tracker, User,
+    Category, CustomField, CustomFieldFormat, CustomFieldPossibleValue, CustomValue,
+    IssueCustomValue, IssueStatus, Priority, Project, TargetVersion, TimeEntityActivity, Tracker,
+    User,
 };
 use crate::vos::{
     AttachmentId, CategoryId, CustomFieldId, EntityIdValue, IssueId, IssueStatusId, JournalDetail,
@@ -301,7 +304,36 @@ pub fn parse_issue(id: IssueId, yaml: &str) -> IssueAggregate {
         // Journalは別のfixtureファイルで管理しており、Issueのfixtureには含めない。
         journals: vec![],
         attachments: vec![],
+        custom_values: parse_issue_custom_values(&yaml),
     }
+}
+
+fn parse_issue_custom_values(yaml: &Yaml) -> Vec<IssueCustomValue> {
+    yaml["custom_fields"]
+        .as_vec()
+        .into_iter()
+        .flatten()
+        .map(|entry| {
+            let value = match &entry["value"] {
+                Yaml::Array(values) => CustomValue::Multiple(
+                    values
+                        .iter()
+                        .map(|value| {
+                            value
+                                .as_str()
+                                .expect("custom field values must be strings")
+                                .to_string()
+                        })
+                        .collect(),
+                ),
+                _ => CustomValue::Single(as_string(entry, "value")),
+            };
+            IssueCustomValue {
+                id: CustomFieldId::new(as_integer::<u32>(entry, "id")),
+                value,
+            }
+        })
+        .collect()
 }
 
 fn parse_master_entries<T>(yaml: &Yaml, key: &str, parse: impl Fn(&Yaml) -> T) -> Vec<T> {
@@ -383,14 +415,18 @@ pub fn parse_time_entity_activities(yaml: &str) -> Vec<TimeEntityActivity> {
     })
 }
 
-/// `customized_type`がないエントリはIssue用として扱い、Issue用の定義だけを返す。
-pub fn parse_issue_custom_fields(yaml: &str) -> Vec<CustomField> {
-    let yaml = parse_yaml(yaml);
+/// `customized_type`がないエントリはIssue用として扱う。
+fn issue_custom_field_entries(yaml: &Yaml) -> impl Iterator<Item = &Yaml> {
     yaml["custom_fields"]
         .as_vec()
         .expect("no custom_fields")
         .iter()
         .filter(|entry| entry["customized_type"].as_str().unwrap_or("issue") == "issue")
+}
+
+pub fn parse_issue_custom_fields(yaml: &str) -> Vec<CustomField> {
+    let yaml = parse_yaml(yaml);
+    issue_custom_field_entries(&yaml)
         .map(|entry| {
             let format = CustomFieldFormat::from(as_string(entry, "field_format").as_str());
             let possible_values = custom_field_possible_values(entry, &format);
@@ -401,6 +437,31 @@ pub fn parse_issue_custom_fields(yaml: &str) -> Vec<CustomField> {
                 multiple: entry["multiple"].as_bool().unwrap_or(false),
                 possible_values,
             }
+        })
+        .collect()
+}
+
+/// Issue用の定義ごとに、有効なトラッカーを返す。
+pub fn parse_issue_custom_field_trackers(yaml: &str) -> BTreeMap<CustomFieldId, Vec<TrackerId>> {
+    let yaml = parse_yaml(yaml);
+    issue_custom_field_entries(&yaml)
+        .map(|entry| {
+            let tracker_ids = entry["tracker_ids"]
+                .as_vec()
+                .into_iter()
+                .flatten()
+                .map(|id| {
+                    TrackerId::new(
+                        id.as_i64()
+                            .and_then(|id| u32::try_from(id).ok())
+                            .expect("tracker_ids must be ids"),
+                    )
+                })
+                .collect();
+            (
+                CustomFieldId::new(as_integer::<u32>(entry, "id")),
+                tracker_ids,
+            )
         })
         .collect()
 }
@@ -443,16 +504,20 @@ fn custom_field_possible_values(
 #[cfg(test)]
 mod tests {
     use super::{
-        parse_categories, parse_issue, parse_issue_custom_fields, parse_issue_statuses,
-        parse_journal, parse_journal_detail_yaml, parse_priorities, parse_projects,
-        parse_target_versions, parse_time_entity_activities, parse_trackers, parse_users,
-        parse_yaml,
+        parse_categories, parse_issue, parse_issue_custom_field_trackers,
+        parse_issue_custom_fields, parse_issue_statuses, parse_journal, parse_journal_detail_yaml,
+        parse_priorities, parse_projects, parse_target_versions, parse_time_entity_activities,
+        parse_trackers, parse_users, parse_yaml,
     };
-    use crate::entities::{CustomField, CustomFieldFormat, CustomFieldPossibleValue};
+    use crate::entities::{
+        CustomField, CustomFieldFormat, CustomFieldPossibleValue, CustomValue, IssueCustomValue,
+    };
+    use crate::vos::TrackerId;
     use crate::vos::{
         AttachmentId, CustomFieldId, IssueId, IssueStatusId, JournalDetail,
         JournalDetailAttachmentChange, JournalDetailAttr, JournalId,
     };
+    use std::collections::BTreeMap;
 
     #[test]
     fn parse_master_fixtures_preserves_order_and_values() {
@@ -576,6 +641,29 @@ custom_fields:
         assert_eq!(ids, vec![CustomFieldId::new(10)]);
     }
 
+    #[test]
+    fn parse_issue_custom_field_trackers_reads_tracker_ids_of_issue_fields() {
+        let yaml = r#"
+custom_fields:
+  - id: 10
+    name: Build
+    field_format: string
+    tracker_ids: [1, 3]
+  - id: 11
+    name: Department
+    field_format: string
+    customized_type: user
+"#;
+
+        assert_eq!(
+            parse_issue_custom_field_trackers(yaml),
+            BTreeMap::from([(
+                CustomFieldId::new(10),
+                vec![TrackerId::new(1), TrackerId::new(3)]
+            )])
+        );
+    }
+
     fn possible_value(value: &str, label: &str) -> CustomFieldPossibleValue {
         CustomFieldPossibleValue {
             value: value.to_string(),
@@ -594,6 +682,50 @@ custom_fields:
         assert_eq!(aggregate.done_ratio, 100);
         assert_eq!(aggregate.parent_id, Some(IssueId::new(3)));
     }
+
+    #[test]
+    fn parse_issue_reads_custom_values_by_value_shape() {
+        let yaml = format!(
+            "{ISSUE_YAML_WITHOUT_CUSTOM_FIELDS}custom_fields:\n  - id: 4\n    value: [ui, api]\n  - id: 3\n    value: High\n"
+        );
+
+        let aggregate = parse_issue(IssueId::new(1), &yaml);
+
+        assert_eq!(
+            aggregate.custom_values,
+            vec![
+                IssueCustomValue {
+                    id: CustomFieldId::new(4),
+                    value: CustomValue::Multiple(vec!["ui".to_string(), "api".to_string()]),
+                },
+                IssueCustomValue {
+                    id: CustomFieldId::new(3),
+                    value: CustomValue::Single("High".to_string()),
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn parse_issue_without_custom_fields_has_no_custom_values() {
+        let aggregate = parse_issue(IssueId::new(1), ISSUE_YAML_WITHOUT_CUSTOM_FIELDS);
+
+        assert_eq!(aggregate.custom_values, vec![]);
+    }
+
+    const ISSUE_YAML_WITHOUT_CUSTOM_FIELDS: &str = "\
+id: 1
+subject: issue1
+author_id: 1001
+created_on: 2026-01-01
+updated_on: 2026-01-04
+project_id: 1
+tracker_id: 1
+status_id: 3
+priority_id: 1
+done_ratio: 0
+description: \"\"
+";
 
     #[test]
     #[should_panic(expected = "issue id mismatch: 1 != 2")]

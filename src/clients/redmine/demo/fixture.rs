@@ -8,7 +8,7 @@ use crate::entities::{
     TargetVersion, TimeEntityActivity, Tracker, User,
 };
 use crate::libs::yaml;
-use crate::vos::{AttachmentId, IssueId, JournalId};
+use crate::vos::{AttachmentId, CustomFieldId, IssueId, JournalId, TrackerId};
 
 macro_rules! fixture {
     ($path:literal) => {
@@ -58,6 +58,7 @@ pub struct DemoFixtureState {
     pub categories: Vec<Category>,
     pub time_entity_activities: Vec<TimeEntityActivity>,
     pub custom_fields: Vec<CustomField>,
+    pub custom_field_trackers: BTreeMap<CustomFieldId, Vec<TrackerId>>,
     pub issues: BTreeMap<IssueId, IssueAggregate>,
     pub journals: BTreeMap<IssueId, Vec<Journal>>,
     pub attachments: BTreeMap<IssueId, Vec<Attachment>>,
@@ -117,6 +118,7 @@ impl DemoFixtureState {
             categories: yaml::parse_categories(CATEGORIES),
             time_entity_activities: yaml::parse_time_entity_activities(TIME_ENTITY_ACTIVITIES),
             custom_fields: yaml::parse_issue_custom_fields(CUSTOM_FIELDS),
+            custom_field_trackers: yaml::parse_issue_custom_field_trackers(CUSTOM_FIELDS),
             issues,
             journals,
             attachments,

@@ -1,15 +1,17 @@
+use std::collections::BTreeMap;
 use std::num::NonZeroUsize;
 use std::sync::{Arc, Mutex};
 
 use crate::clients::redmine::base::{FetchedIssue, PROJECT_ISSUES_PAGE_LIMIT, RedmineHttpError};
 use crate::clients::redmine::{IssueUpdate, NewIssue, RedmineClient, RedmineClientError};
 use crate::entities::{
-    Attachment, Category, CustomField, Issue, IssueAggregate, IssueChild, IssueStatus, Journal,
-    Priority, Project, ProjectIssuesPage, TargetVersion, TimeEntityActivity, Tracker, User,
+    Attachment, Category, CustomField, CustomValue, Issue, IssueAggregate, IssueChild,
+    IssueCustomValue, IssueStatus, Journal, Priority, Project, ProjectIssuesPage, TargetVersion,
+    TimeEntityActivity, Tracker, User,
 };
 use crate::vos::{
-    AttachmentId, EntityIdValue, IssueId, JournalDetail, JournalDetailAttachment,
-    JournalDetailAttachmentChange, JournalId, ProjectId, UploadToken,
+    AttachmentId, CustomFieldId, EntityIdValue, IssueId, JournalDetail, JournalDetailAttachment,
+    JournalDetailAttachmentChange, JournalId, ProjectId, TrackerId, UploadToken,
 };
 
 use super::fixture::{DemoFixtureState, PendingUpload};
@@ -158,6 +160,7 @@ impl DemoRedmineClient {
             parent_id: issue.parent_issue_id,
             journals: Vec::new(),
             attachments: Vec::new(),
+            custom_values: Vec::new(),
         };
         state.issues.insert(id, aggregate);
         state.attachments.insert(id, attachments);
@@ -184,6 +187,37 @@ impl DemoRedmineClient {
             author,
             created_on,
         }
+    }
+
+    /// Redmineは、Issueのトラッカーで有効なフィールドを、値がなくても定義の順にすべて返す。
+    fn available_custom_values(
+        custom_fields: &[CustomField],
+        custom_field_trackers: &BTreeMap<CustomFieldId, Vec<TrackerId>>,
+        tracker_id: TrackerId,
+        values: &[IssueCustomValue],
+    ) -> Vec<IssueCustomValue> {
+        custom_fields
+            .iter()
+            .filter(|field| {
+                custom_field_trackers
+                    .get(&field.id)
+                    .is_some_and(|tracker_ids| tracker_ids.contains(&tracker_id))
+            })
+            .map(|field| {
+                values
+                    .iter()
+                    .find(|value| value.id == field.id)
+                    .cloned()
+                    .unwrap_or_else(|| IssueCustomValue {
+                        id: field.id,
+                        value: if field.multiple {
+                            CustomValue::Multiple(Vec::new())
+                        } else {
+                            CustomValue::Single(String::new())
+                        },
+                    })
+            })
+            .collect()
     }
 
     /// 実Redmineの`include=children`と同じく、子孫を再帰的に含む子一覧をID順で返す。
@@ -248,6 +282,12 @@ impl RedmineClient for DemoRedmineClient {
                 // デモのJournalと添付ファイルはサーバー側の保存単位として別に持ち、取得時にIssueへ含める。
                 aggregate.journals = state.journals.get(&id).cloned().unwrap_or_default();
                 aggregate.attachments = state.attachments.get(&id).cloned().unwrap_or_default();
+                aggregate.custom_values = Self::available_custom_values(
+                    &state.custom_fields,
+                    &state.custom_field_trackers,
+                    aggregate.tracker_id,
+                    &aggregate.custom_values,
+                );
                 (aggregate, Self::children_of(&state.issues, id))
             })
         };
@@ -575,6 +615,8 @@ mod tests {
     use crate::clients::redmine::demo::DemoRedmineClient;
     use crate::clients::redmine::{IssueUpdate, NewIssue};
     use crate::clients::redmine::{RedmineClient, RedmineClientError};
+    use crate::entities::{CustomValue, IssueCustomValue};
+    use crate::libs::yaml;
     use crate::stores::{
         Action, Dispatcher, IssueAction, IssueState, JournalAction, JournalFetchedAction,
     };
@@ -582,8 +624,8 @@ mod tests {
     use crate::usecases::redmine::{start_local_journal_upload, start_remote_journal_upload};
     use crate::usecases::{UsecaseClients, UsecaseRequest};
     use crate::vos::{
-        AttachmentId, EntityIdValue, IssueId, JournalDetail, JournalDetailAttachmentChange,
-        JournalId, ProjectId,
+        AttachmentId, CustomFieldId, EntityIdValue, IssueId, JournalDetail,
+        JournalDetailAttachmentChange, JournalId, ProjectId, TrackerId,
     };
     use tokio::runtime::Builder;
 
@@ -805,6 +847,93 @@ mod tests {
         assert_eq!(attachment.filename, "screen.png");
         let parent = runtime.block_on(client.get_issue(IssueId::new(2))).unwrap();
         assert!(parent.children.iter().any(|child| child.id == id));
+    }
+
+    const CUSTOM_FIELDS_YAML: &str = r#"
+custom_fields:
+  - id: 1
+    name: Severity
+    field_format: list
+    possible_values: [Low, High]
+    tracker_ids: [1, 2]
+  - id: 2
+    name: Labels
+    field_format: list
+    multiple: true
+    possible_values: [ui, api]
+    tracker_ids: [1]
+  - id: 3
+    name: Build
+    field_format: string
+    tracker_ids: [2]
+"#;
+
+    fn single(id: u32, value: &str) -> IssueCustomValue {
+        IssueCustomValue {
+            id: CustomFieldId::new(id),
+            value: CustomValue::Single(value.to_string()),
+        }
+    }
+
+    fn multiple(id: u32, values: &[&str]) -> IssueCustomValue {
+        IssueCustomValue {
+            id: CustomFieldId::new(id),
+            value: CustomValue::Multiple(values.iter().map(|value| value.to_string()).collect()),
+        }
+    }
+
+    fn available_custom_values_for_tracker_1(values: &[IssueCustomValue]) -> Vec<IssueCustomValue> {
+        DemoRedmineClient::available_custom_values(
+            &yaml::parse_issue_custom_fields(CUSTOM_FIELDS_YAML),
+            &yaml::parse_issue_custom_field_trackers(CUSTOM_FIELDS_YAML),
+            TrackerId::new(1),
+            values,
+        )
+    }
+
+    #[test]
+    fn custom_values_contain_only_fields_of_the_tracker_in_definition_order() {
+        assert_eq!(
+            available_custom_values_for_tracker_1(&[
+                single(3, "1.0"),
+                multiple(2, &["api"]),
+                single(1, "High"),
+            ]),
+            vec![single(1, "High"), multiple(2, &["api"])]
+        );
+    }
+
+    #[test]
+    fn custom_values_fill_fields_without_values_by_multiple() {
+        assert_eq!(
+            available_custom_values_for_tracker_1(&[]),
+            vec![single(1, ""), multiple(2, &[])]
+        );
+    }
+
+    #[test]
+    fn created_issue_has_empty_values_for_fields_of_its_tracker() {
+        let client = DemoRedmineClient::new();
+        {
+            let mut state = client.state.lock().unwrap();
+            state.custom_fields = yaml::parse_issue_custom_fields(CUSTOM_FIELDS_YAML);
+            state.custom_field_trackers =
+                yaml::parse_issue_custom_field_trackers(CUSTOM_FIELDS_YAML);
+        }
+        let runtime = Builder::new_current_thread().build().unwrap();
+
+        let id = runtime
+            .block_on(client.create_issue(&NewIssue {
+                tracker_id: Some(TrackerId::new(2)),
+                ..new_issue("新しいIssue")
+            }))
+            .unwrap();
+
+        let created = runtime.block_on(client.get_issue(id)).unwrap();
+        assert_eq!(
+            created.aggregate.custom_values,
+            vec![single(1, ""), single(3, "")]
+        );
     }
 
     #[test]
