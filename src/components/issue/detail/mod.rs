@@ -8,6 +8,7 @@ pub mod attachments_list;
 pub mod body;
 pub mod children_list;
 pub mod component;
+pub mod custom_field_display;
 pub mod header;
 pub mod journals_list;
 pub mod markdown_view;
