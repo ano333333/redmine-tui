@@ -71,6 +71,8 @@ tracing-error = { version = "0.2.1", optional = true }
 tracing-subscriber = { version = "0.3.22", optional = true, features = ["env-filter"] }
 tui-markdown = { version = "0.3.7", default-features = false }
 unic-langid = { version = "0.9.6", features = ["macros"] }
+# ratatuiと同じ表示幅でラベルを揃えるため、ratatuiが使う版に合わせる。
+unicode-width = "0.2.2"
 uuid = { version = "1", features = ["v4"] }
 yaml-rust = "0.4.5"
 

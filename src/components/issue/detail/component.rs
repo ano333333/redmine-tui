@@ -18,6 +18,7 @@ use super::body::FocusEvent as BodyFocusEvent;
 use super::children_list::ChildrenListComponent;
 use super::children_list::EventProcessResult as ChildrenListEventProcessResult;
 use super::children_list::FocusEvent as ChildrenListFocusEvent;
+use super::custom_fields::CustomFieldsComponent;
 use super::header::EventProcessResult as HeaderEventProcessResult;
 use super::header::FocusEvent as HeaderFocusEvent;
 use super::header::HeaderComponent;
@@ -467,6 +468,39 @@ mod tests {
         assert_eq!(ctrl_s, Some(EventProcessResult::Handled));
     }
 
+    /// Header -> Property(2カラム時の左カラム8行) -> Bodyの順にフォーカスを送る
+    const J_PRESSES_TO_BODY: usize = 9;
+
+    #[test]
+    fn cursor_moving_down_from_property_skips_custom_fields_into_body() {
+        use crate::entities::{CustomValue, IssueCustomValue};
+        use crate::vos::CustomFieldId;
+
+        let dispatcher = dispatcher();
+        let mut issue = crate::test_support::sample_parent_issue();
+        issue.custom_values = [1, 2, 3]
+            .map(|id| IssueCustomValue {
+                id: CustomFieldId::new(id),
+                value: CustomValue::Single("value".to_string()),
+            })
+            .into();
+        crate::test_support::dispatch_loaded_issue(&mut dispatcher.borrow_mut(), issue);
+        let mut component = IssueDetailComponent::new(3);
+        component.update(dispatcher.clone(), dispatcher.borrow().store(), (80, 60));
+
+        for _ in 0..J_PRESSES_TO_BODY {
+            component.process_event(key_event(KeyCode::Char('j')), dispatcher.clone());
+            component.update(dispatcher.clone(), dispatcher.borrow().store(), (80, 60));
+        }
+
+        // Header 4行 + Property 9行 + カスタムフィールド3行（3フィールドを2行に畳み、余白1行）
+        // + SectionHeader 3行の次の行が、Bodyの先頭。xは縦線の字下げ分。
+        assert_eq!(
+            component.calc_cursor_position(dispatcher.borrow().store(), Rect::new(0, 0, 80, 60)),
+            Position::new(2, 19)
+        );
+    }
+
     /// 子もJournalもないIssue 2で、Header -> 親Issue -> Property(左カラム8行) -> Body(空の1行)
     /// -> AttachmentsList(追加行) -> ChildrenList(追加行)の順にフォーカスを送る
     const J_PRESSES_TO_CHILDLESS_ADD_CHILD_ROW: usize = 12;
@@ -558,6 +592,7 @@ pub struct IssueDetailComponent {
     id: IssueId,
     header: HeaderComponent,
     property: PropertyComponent,
+    custom_fields: CustomFieldsComponent,
     body: BodyComponent,
     attachments_list: AttachmentsListComponent,
     children_list: ChildrenListComponent,
@@ -577,6 +612,7 @@ impl IssueDetailComponent {
             id: issue_id,
             header: HeaderComponent::new(issue_id),
             property: PropertyComponent::new(issue_id),
+            custom_fields: CustomFieldsComponent::new(issue_id),
             body: BodyComponent::new(issue_id),
             attachments_list: AttachmentsListComponent::new(issue_id),
             children_list: ChildrenListComponent::new(issue_id),
@@ -949,6 +985,7 @@ impl IssueDetailComponent {
         IssueDetailWidget::new(
             self.header.create_widget(store),
             self.property.create_widget(store),
+            self.custom_fields.create_widget(store),
             self.body.create_widget(),
             self.attachments_list.create_widget(store),
             self.children_list.create_widget(store),
@@ -983,7 +1020,9 @@ impl IssueDetailComponent {
         if self.focused_component == FocusedComponent::Property {
             return self.property.get_cursor_position(self.width) + offset;
         }
-        offset.y += self.property.line_count(store, self.width) as i32 + SECTION_HEADER_LINES;
+        offset.y += self.property.line_count(store, self.width) as i32
+            + self.custom_fields.line_count(store, self.width) as i32
+            + SECTION_HEADER_LINES;
 
         if self.focused_component == FocusedComponent::Body {
             return self.body.get_cursor_position() + offset;
