@@ -14,11 +14,11 @@ use super::project_issues_store::{
 };
 use super::settings_store::{ImageDisplay, SettingsAction, SettingsStore};
 use crate::entities::{
-    Category, Issue, IssueAggregate, IssueChild, IssueStatus, IssueView, Priority, Project,
-    TargetVersion, TimeEntityActivity, Tracker, User,
+    Category, CustomField, Issue, IssueAggregate, IssueChild, IssueStatus, IssueView, Priority,
+    Project, TargetVersion, TimeEntityActivity, Tracker, User,
 };
 use crate::vos::{
-    AttachmentId, CategoryId, IssueId, IssuePropertyDiff, IssueStatusId, JournalId,
+    AttachmentId, CategoryId, CustomFieldId, IssueId, IssuePropertyDiff, IssueStatusId, JournalId,
     JournalNotesDiff, PriorityId, ProjectId, TargetVersionId, TimeEntityActivityId, TrackerId,
     UserId,
 };
@@ -64,6 +64,7 @@ pub struct Store {
     target_versions: HashMap<TargetVersionId, TargetVersion>,
     categories: HashMap<CategoryId, Category>,
     time_entity_activities: HashMap<TimeEntityActivityId, TimeEntityActivity>,
+    custom_fields: HashMap<CustomFieldId, CustomField>,
 }
 
 impl Store {
@@ -81,6 +82,7 @@ impl Store {
             target_versions: HashMap::new(),
             categories: HashMap::new(),
             time_entity_activities: HashMap::new(),
+            custom_fields: HashMap::new(),
         }
     }
 
@@ -146,6 +148,12 @@ impl Store {
                 self.time_entity_activities = time_entity_activities
                     .into_iter()
                     .map(|activity| (activity.id, activity))
+                    .collect();
+            }
+            Action::SyncCustomFields { custom_fields } => {
+                self.custom_fields = custom_fields
+                    .into_iter()
+                    .map(|custom_field| (custom_field.id, custom_field))
                     .collect();
             }
         }
@@ -368,6 +376,10 @@ impl Store {
         self.target_versions.get(&target_version_id)
     }
 
+    pub fn get_custom_field(&self, custom_field_id: CustomFieldId) -> Option<&CustomField> {
+        self.custom_fields.get(&custom_field_id)
+    }
+
     pub fn get_categories(&self, project_id: ProjectId) -> Vec<&Category> {
         self.categories
             .values()
@@ -498,6 +510,9 @@ pub enum Action {
     SyncTimeEntityActivities {
         time_entity_activities: Vec<TimeEntityActivity>,
     },
+    SyncCustomFields {
+        custom_fields: Vec<CustomField>,
+    },
     Journal(JournalAction),
     JournalFetched(JournalFetchedAction),
     Attachment(AttachmentAction),
@@ -557,7 +572,7 @@ impl From<AttachmentImageAction> for Action {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::entities::Journal;
+    use crate::entities::{CustomFieldFormat, Journal};
     use crate::test_support::sample_issue_aggregate;
     use crate::vos::id::EntityIdValue;
     use crate::vos::{
@@ -972,5 +987,64 @@ mod tests {
                 .name,
             "redmine activity"
         );
+    }
+
+    #[test]
+    fn get_custom_field_returns_synced_custom_field_by_id() {
+        let mut store = Store::new();
+
+        store.consume_action(Action::SyncCustomFields {
+            custom_fields: vec![sample_custom_field(80, "redmine custom field")],
+        });
+
+        assert_eq!(
+            store
+                .get_custom_field(CustomFieldId::new(80))
+                .expect("custom field should be synced")
+                .name,
+            "redmine custom field"
+        );
+    }
+
+    #[test]
+    fn get_custom_field_returns_none_for_unknown_id() {
+        let mut store = Store::new();
+
+        store.consume_action(Action::SyncCustomFields {
+            custom_fields: vec![sample_custom_field(80, "redmine custom field")],
+        });
+
+        assert!(store.get_custom_field(CustomFieldId::new(99)).is_none());
+    }
+
+    #[test]
+    fn sync_custom_fields_replaces_custom_fields() {
+        let mut store = Store::new();
+        store.consume_action(Action::SyncCustomFields {
+            custom_fields: vec![sample_custom_field(80, "old custom field")],
+        });
+
+        store.consume_action(Action::SyncCustomFields {
+            custom_fields: vec![sample_custom_field(81, "new custom field")],
+        });
+
+        assert!(store.get_custom_field(CustomFieldId::new(80)).is_none());
+        assert_eq!(
+            store
+                .get_custom_field(CustomFieldId::new(81))
+                .expect("custom field should be synced")
+                .name,
+            "new custom field"
+        );
+    }
+
+    fn sample_custom_field(id: u32, name: &str) -> CustomField {
+        CustomField {
+            id: CustomFieldId::new(id),
+            name: name.to_string(),
+            format: CustomFieldFormat::String,
+            multiple: false,
+            possible_values: vec![],
+        }
     }
 }

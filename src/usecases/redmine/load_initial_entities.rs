@@ -13,6 +13,7 @@ pub async fn load_initial_entities<C: RedmineClient>(
         target_versions,
         categories,
         time_entity_activities,
+        custom_fields,
     ) = futures::join!(
         load_users(client),
         load_issue_statuses(client),
@@ -22,6 +23,7 @@ pub async fn load_initial_entities<C: RedmineClient>(
         load_target_versions(client),
         load_categories(client),
         load_time_entity_activities(client),
+        load_custom_fields(client),
     );
 
     let actions = vec![
@@ -33,6 +35,7 @@ pub async fn load_initial_entities<C: RedmineClient>(
         target_versions?,
         categories?,
         time_entity_activities?,
+        custom_fields?,
     ];
 
     Ok(actions)
@@ -88,6 +91,12 @@ async fn load_time_entity_activities<C: RedmineClient>(
     })
 }
 
+async fn load_custom_fields<C: RedmineClient>(client: &C) -> Result<Action, RedmineClientError> {
+    Ok(Action::SyncCustomFields {
+        custom_fields: client.get_custom_fields().await?,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use std::collections::HashSet;
@@ -102,19 +111,20 @@ mod tests {
     use super::load_initial_entities;
     use crate::clients::redmine::{DefaultRedmineClient, RedmineClientError};
     use crate::entities::{
-        Category, IssueStatus, Priority, Project, TargetVersion, TimeEntityActivity, Tracker, User,
+        Category, CustomField, CustomFieldFormat, IssueStatus, Priority, Project, TargetVersion,
+        TimeEntityActivity, Tracker, User,
     };
     use crate::stores::Action;
     use crate::test_support::RedmineClientStub;
     use crate::vos::{
-        CategoryId, IssueStatusId, PriorityId, ProjectId, TargetVersionId, TimeEntityActivityId,
-        TrackerId, UserId,
+        CategoryId, CustomFieldId, IssueStatusId, PriorityId, ProjectId, TargetVersionId,
+        TimeEntityActivityId, TrackerId, UserId,
     };
 
     #[test]
     fn load_initial_entities_loads_startup_entities_in_parallel() {
         block_on(async {
-            let client = RecordingClient::new(8);
+            let client = RecordingClient::new(9);
 
             let actions = tokio::time::timeout(
                 std::time::Duration::from_millis(200),
@@ -195,6 +205,7 @@ mod tests {
             "target_versions",
             "categories",
             "time_entity_activities",
+            "custom_fields",
         ]
         .into_iter()
         .map(String::from)
@@ -202,7 +213,7 @@ mod tests {
     }
 
     fn assert_initial_load_actions(actions: &[Action]) {
-        assert_eq!(actions.len(), 8);
+        assert_eq!(actions.len(), 9);
         let action_names = actions.iter().map(action_name).collect::<HashSet<_>>();
         let expected_action_names = [
             "SyncUsers",
@@ -213,6 +224,7 @@ mod tests {
             "SyncTargetVersions",
             "SyncCategories",
             "SyncTimeEntityActivities",
+            "SyncCustomFields",
         ]
         .into_iter()
         .collect::<HashSet<_>>();
@@ -230,6 +242,7 @@ mod tests {
             Action::SyncTargetVersions { .. } => "SyncTargetVersions",
             Action::SyncCategories { .. } => "SyncCategories",
             Action::SyncTimeEntityActivities { .. } => "SyncTimeEntityActivities",
+            Action::SyncCustomFields { .. } => "SyncCustomFields",
             _ => "Unexpected",
         }
     }
@@ -258,6 +271,17 @@ mod tests {
     }
 
     impl RedmineClientStub for RecordingClient {
+        async fn get_custom_fields(&self) -> Result<Vec<CustomField>, RedmineClientError> {
+            self.record("custom_fields").await;
+            Ok(vec![CustomField {
+                id: CustomFieldId::new(1),
+                name: "custom field".to_string(),
+                format: CustomFieldFormat::String,
+                multiple: false,
+                possible_values: vec![],
+            }])
+        }
+
         async fn get_categories(&self) -> Result<Vec<Category>, RedmineClientError> {
             self.record("categories").await;
             Ok(vec![Category {
