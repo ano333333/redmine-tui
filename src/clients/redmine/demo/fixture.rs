@@ -4,8 +4,8 @@ use std::collections::BTreeMap;
 
 use crate::clients::local_file::demo::SAMPLE_IMAGE;
 use crate::entities::{
-    Attachment, Category, IssueAggregate, IssueStatus, Journal, Priority, Project, TargetVersion,
-    TimeEntityActivity, Tracker, User,
+    Attachment, Category, CustomField, IssueAggregate, IssueStatus, Journal, Priority, Project,
+    TargetVersion, TimeEntityActivity, Tracker, User,
 };
 use crate::libs::yaml;
 use crate::vos::{AttachmentId, IssueId, JournalId};
@@ -24,6 +24,7 @@ const TRACKERS: &str = fixture!("trackers.yml");
 const TARGET_VERSIONS: &str = fixture!("target_versions.yml");
 const CATEGORIES: &str = fixture!("categories.yml");
 const TIME_ENTITY_ACTIVITIES: &str = fixture!("time_entity_activities.yml");
+const CUSTOM_FIELDS: &str = fixture!("custom_fields.yml");
 // FIXME: Issue/Journal/添付ファイルのfixtureファイルを手書きで列挙しているため、追加・削除時にcatalogの更新が必要。build時の列挙などで自動化する。
 const ISSUES: &[(IssueId, &str, &[(JournalId, &str)])] = &[
     (IssueId::new(1), fixture!("issues/1.yml"), &[]),
@@ -56,6 +57,7 @@ pub struct DemoFixtureState {
     pub target_versions: Vec<TargetVersion>,
     pub categories: Vec<Category>,
     pub time_entity_activities: Vec<TimeEntityActivity>,
+    pub custom_fields: Vec<CustomField>,
     pub issues: BTreeMap<IssueId, IssueAggregate>,
     pub journals: BTreeMap<IssueId, Vec<Journal>>,
     pub attachments: BTreeMap<IssueId, Vec<Attachment>>,
@@ -114,6 +116,7 @@ impl DemoFixtureState {
             target_versions: yaml::parse_target_versions(TARGET_VERSIONS),
             categories: yaml::parse_categories(CATEGORIES),
             time_entity_activities: yaml::parse_time_entity_activities(TIME_ENTITY_ACTIVITIES),
+            custom_fields: yaml::parse_issue_custom_fields(CUSTOM_FIELDS),
             issues,
             journals,
             attachments,
@@ -139,6 +142,8 @@ mod tests {
         assert_eq!(state.target_versions.len(), 3);
         assert_eq!(state.categories.len(), 3);
         assert_eq!(state.time_entity_activities.len(), 3);
+        // custom_fields.ymlの11件から、user用の1件を除く。
+        assert_eq!(state.custom_fields.len(), 10);
         let issue_ids: BTreeSet<_> = state.issues.keys().map(|id| id.get()).collect();
         assert_eq!(issue_ids, BTreeSet::from([1, 2, 3, 4]));
         for (issue_id, expected_ids) in [

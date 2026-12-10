@@ -5,10 +5,11 @@ use yaml_rust::{Yaml, YamlLoader};
 
 use crate::entities::{Attachment, Issue, IssueAggregate, Journal};
 use crate::entities::{
-    Category, IssueStatus, Priority, Project, TargetVersion, TimeEntityActivity, Tracker, User,
+    Category, CustomField, CustomFieldFormat, CustomFieldPossibleValue, IssueStatus, Priority,
+    Project, TargetVersion, TimeEntityActivity, Tracker, User,
 };
 use crate::vos::{
-    AttachmentId, CategoryId, EntityIdValue, IssueId, IssueStatusId, JournalDetail,
+    AttachmentId, CategoryId, CustomFieldId, EntityIdValue, IssueId, IssueStatusId, JournalDetail,
     JournalDetailAttachment, JournalDetailAttachmentChange, JournalDetailAttr, JournalId,
     PriorityId, ProjectId, TargetVersionId, TimeEntityActivityId, TrackerId, UserId,
 };
@@ -382,16 +383,75 @@ pub fn parse_time_entity_activities(yaml: &str) -> Vec<TimeEntityActivity> {
     })
 }
 
+/// `customized_type`がないエントリはIssue用として扱い、Issue用の定義だけを返す。
+pub fn parse_issue_custom_fields(yaml: &str) -> Vec<CustomField> {
+    let yaml = parse_yaml(yaml);
+    yaml["custom_fields"]
+        .as_vec()
+        .expect("no custom_fields")
+        .iter()
+        .filter(|entry| entry["customized_type"].as_str().unwrap_or("issue") == "issue")
+        .map(|entry| {
+            let format = CustomFieldFormat::from(as_string(entry, "field_format").as_str());
+            let possible_values = custom_field_possible_values(entry, &format);
+            CustomField {
+                id: CustomFieldId::new(as_integer::<u32>(entry, "id")),
+                name: as_string(entry, "name"),
+                format,
+                multiple: entry["multiple"].as_bool().unwrap_or(false),
+                possible_values,
+            }
+        })
+        .collect()
+}
+
+/// fixtureの定義をseedしたRedmineが、`GET /custom_fields.json`で返す選択肢を組み立てる。
+fn custom_field_possible_values(
+    entry: &Yaml,
+    format: &CustomFieldFormat,
+) -> Vec<CustomFieldPossibleValue> {
+    let possible_value = |value: String, label: String| CustomFieldPossibleValue { value, label };
+    match format {
+        // Redmineはboolの選択肢を保存せず、`1`と`0`に表示名を付けて返す。seedしたRedmineの英語の表示名に揃える。
+        CustomFieldFormat::Bool => vec![
+            possible_value("1".to_string(), "Yes".to_string()),
+            possible_value("0".to_string(), "No".to_string()),
+        ],
+        CustomFieldFormat::Enumeration => entry["enumerations"]
+            .as_vec()
+            .into_iter()
+            .flatten()
+            .map(|enumeration| {
+                possible_value(
+                    as_integer::<u32>(enumeration, "id").to_string(),
+                    as_string(enumeration, "name"),
+                )
+            })
+            .collect(),
+        _ => entry["possible_values"]
+            .as_vec()
+            .into_iter()
+            .flatten()
+            .map(|value| {
+                let value = value.as_str().expect("possible_values must be strings");
+                possible_value(value.to_string(), value.to_string())
+            })
+            .collect(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::{
-        parse_categories, parse_issue, parse_issue_statuses, parse_journal,
-        parse_journal_detail_yaml, parse_priorities, parse_projects, parse_target_versions,
-        parse_time_entity_activities, parse_trackers, parse_users, parse_yaml,
+        parse_categories, parse_issue, parse_issue_custom_fields, parse_issue_statuses,
+        parse_journal, parse_journal_detail_yaml, parse_priorities, parse_projects,
+        parse_target_versions, parse_time_entity_activities, parse_trackers, parse_users,
+        parse_yaml,
     };
+    use crate::entities::{CustomField, CustomFieldFormat, CustomFieldPossibleValue};
     use crate::vos::{
-        AttachmentId, IssueId, IssueStatusId, JournalDetail, JournalDetailAttachmentChange,
-        JournalDetailAttr, JournalId,
+        AttachmentId, CustomFieldId, IssueId, IssueStatusId, JournalDetail,
+        JournalDetailAttachmentChange, JournalDetailAttr, JournalId,
     };
 
     #[test]
@@ -432,6 +492,95 @@ mod tests {
         assert_eq!(activities.len(), 3);
         assert_eq!(activities[0].name, "設計");
         assert!(activities[0].is_default);
+    }
+
+    #[test]
+    fn parse_issue_custom_fields_builds_possible_values_like_redmine() {
+        let yaml = r#"
+custom_fields:
+  - id: 1
+    name: Reviewers
+    field_format: user
+    multiple: true
+  - id: 3
+    name: Severity
+    field_format: list
+    possible_values: [Low, High]
+  - id: 6
+    name: Approved
+    field_format: bool
+  - id: 7
+    name: Component
+    field_format: enumeration
+    enumerations:
+      - id: 2
+        name: Backend
+"#;
+
+        assert_eq!(
+            parse_issue_custom_fields(yaml),
+            vec![
+                CustomField {
+                    id: CustomFieldId::new(1),
+                    name: "Reviewers".to_string(),
+                    format: CustomFieldFormat::User,
+                    multiple: true,
+                    possible_values: vec![],
+                },
+                CustomField {
+                    id: CustomFieldId::new(3),
+                    name: "Severity".to_string(),
+                    format: CustomFieldFormat::List,
+                    multiple: false,
+                    possible_values: vec![
+                        possible_value("Low", "Low"),
+                        possible_value("High", "High")
+                    ],
+                },
+                CustomField {
+                    id: CustomFieldId::new(6),
+                    name: "Approved".to_string(),
+                    format: CustomFieldFormat::Bool,
+                    multiple: false,
+                    possible_values: vec![possible_value("1", "Yes"), possible_value("0", "No")],
+                },
+                CustomField {
+                    id: CustomFieldId::new(7),
+                    name: "Component".to_string(),
+                    format: CustomFieldFormat::Enumeration,
+                    multiple: false,
+                    possible_values: vec![possible_value("2", "Backend")],
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn parse_issue_custom_fields_skips_fields_of_other_customized_types() {
+        let yaml = r#"
+custom_fields:
+  - id: 10
+    name: Build
+    field_format: string
+    customized_type: issue
+  - id: 11
+    name: Department
+    field_format: string
+    customized_type: user
+"#;
+
+        let ids = parse_issue_custom_fields(yaml)
+            .into_iter()
+            .map(|field| field.id)
+            .collect::<Vec<_>>();
+        assert_eq!(ids, vec![CustomFieldId::new(10)]);
+    }
+
+    fn possible_value(value: &str, label: &str) -> CustomFieldPossibleValue {
+        CustomFieldPossibleValue {
+            value: value.to_string(),
+            label: label.to_string(),
+        }
     }
 
     #[test]

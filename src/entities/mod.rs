@@ -1,5 +1,6 @@
 pub mod attachment;
 pub mod category;
+pub mod custom_field;
 pub mod issue;
 pub mod issue_aggregate;
 pub mod issue_child;
@@ -15,6 +16,7 @@ pub mod user;
 
 pub use attachment::Attachment;
 pub use category::Category;
+pub use custom_field::{CustomField, CustomFieldFormat, CustomFieldPossibleValue};
 pub use issue::{Issue, ProjectIssuesPage};
 pub use issue_aggregate::IssueAggregate;
 pub use issue_child::IssueChild;

@@ -216,6 +216,8 @@ struct ActivityRecord {
 #[derive(Debug)]
 struct CustomFieldRecord {
     id: u32,
+    /// Redmineの`custom_fields.type`の値。
+    type_name: &'static str,
     name: String,
     field_format: String,
     multiple: bool,
@@ -663,8 +665,9 @@ impl SeedData {
                     sql_string(&yaml_string_list(&field.possible_values))
                 };
                 format!(
-                    "({}, 'IssueCustomField', {}, {}, {}, '', 0, 1, 1, {}, 0, 1, 1, {})",
+                    "({}, '{}', {}, {}, {}, '', 0, 1, 1, {}, 0, 1, 1, {})",
                     field.id,
+                    field.type_name,
                     sql_string(&field.name),
                     sql_string(&field.field_format),
                     possible_values,
@@ -675,17 +678,23 @@ impl SeedData {
         );
         sql.push_str(";\n\n");
 
-        sql.push_str("INSERT INTO custom_fields_trackers (custom_field_id, tracker_id) VALUES\n");
-        push_values(
-            sql,
-            self.custom_fields.iter().flat_map(|field| {
+        let tracker_values = self
+            .custom_fields
+            .iter()
+            .flat_map(|field| {
                 field
                     .tracker_ids
                     .iter()
                     .map(move |tracker_id| format!("({}, {tracker_id})", field.id))
-            }),
-        );
-        sql.push_str(";\n\n");
+            })
+            .collect::<Vec<_>>();
+        if !tracker_values.is_empty() {
+            sql.push_str(
+                "INSERT INTO custom_fields_trackers (custom_field_id, tracker_id) VALUES\n",
+            );
+            push_values(sql, tracker_values);
+            sql.push_str(";\n\n");
+        }
 
         let enumeration_values = self
             .custom_fields
@@ -1025,8 +1034,12 @@ fn load_custom_fields(path: PathBuf) -> Result<Vec<CustomFieldRecord>, String> {
         .ok_or_else(|| format!("{} has no custom_fields array", path.display()))?
         .iter()
         .map(|field| {
+            let customized_type =
+                as_string_option(field, "customized_type")?.unwrap_or_else(|| "issue".to_string());
+            let type_name = custom_field_type_name(&customized_type)?;
             Ok(CustomFieldRecord {
                 id: as_integer(field, "id")?,
+                type_name,
                 name: as_string(field, "name")?,
                 field_format: as_string(field, "field_format")?,
                 multiple: field["multiple"].as_bool().unwrap_or(false),
@@ -1046,20 +1059,33 @@ fn load_custom_fields(path: PathBuf) -> Result<Vec<CustomFieldRecord>, String> {
                     })
                     .transpose()?
                     .unwrap_or_default(),
-                tracker_ids: field["tracker_ids"]
-                    .as_vec()
-                    .ok_or_else(|| "missing array field: tracker_ids".to_string())?
-                    .iter()
-                    .map(|tracker_id| {
-                        tracker_id
-                            .as_i64()
-                            .and_then(|id| u32::try_from(id).ok())
-                            .ok_or_else(|| "tracker_ids must be u32 integers".to_string())
-                    })
-                    .collect::<Result<Vec<_>, String>>()?,
+                // トラッカーで有効にするのはIssue用のフィールドだけである。
+                tracker_ids: if type_name == "IssueCustomField" {
+                    field["tracker_ids"]
+                        .as_vec()
+                        .ok_or_else(|| "missing array field: tracker_ids".to_string())?
+                        .iter()
+                        .map(|tracker_id| {
+                            tracker_id
+                                .as_i64()
+                                .and_then(|id| u32::try_from(id).ok())
+                                .ok_or_else(|| "tracker_ids must be u32 integers".to_string())
+                        })
+                        .collect::<Result<Vec<_>, String>>()?
+                } else {
+                    Vec::new()
+                },
             })
         })
         .collect()
+}
+
+fn custom_field_type_name(customized_type: &str) -> Result<&'static str, String> {
+    match customized_type {
+        "issue" => Ok("IssueCustomField"),
+        "user" => Ok("UserCustomField"),
+        other => Err(format!("unsupported customized_type: {other}")),
+    }
 }
 
 fn load_custom_values(yaml: &Yaml) -> Result<Vec<CustomValueRecord>, String> {
@@ -1488,6 +1514,53 @@ mod tests {
         assert!(sql.contains("(10, 1)"));
         assert!(!sql.contains("(10, 2)"));
         assert!(sql.contains("(2, 7, 'Backend', 1, 2)"));
+    }
+
+    #[test]
+    fn seed_sql_includes_custom_fields_of_other_customized_types_without_trackers() {
+        let sql = load_seed_data_sql(
+            &repo_path("datas"),
+            &repo_path("docker/redmine/fresh_test_data.sql"),
+        )
+        .expect("seed SQL should be generated from repository fixtures");
+
+        assert!(sql.contains(
+            "(11, 'UserCustomField', 'Department', 'string', NULL, '', 0, 1, 1, 11, 0, 1, 1, 0)"
+        ));
+        assert!(!sql.contains("(11, 1)"));
+    }
+
+    #[test]
+    fn custom_fields_without_trackers_insert_no_tracker_rows() {
+        let seed = SeedData {
+            projects: vec![],
+            users: vec![],
+            trackers: vec![],
+            statuses: vec![],
+            priorities: vec![],
+            versions: vec![],
+            categories: vec![],
+            activities: vec![],
+            custom_fields: vec![CustomFieldRecord {
+                id: 11,
+                type_name: "UserCustomField",
+                name: "Department".to_string(),
+                field_format: "string".to_string(),
+                multiple: false,
+                possible_values: vec![],
+                enumerations: vec![],
+                tracker_ids: vec![],
+            }],
+            issues: vec![],
+            journals: BTreeMap::new(),
+            attachments: vec![],
+        };
+        let mut sql = String::new();
+
+        seed.push_custom_fields_sql(&mut sql);
+
+        assert!(sql.contains("INSERT INTO custom_fields "));
+        assert!(!sql.contains("INSERT INTO custom_fields_trackers"));
     }
 
     #[test]

@@ -4,8 +4,8 @@ use std::sync::{Arc, Mutex};
 use crate::clients::redmine::base::{FetchedIssue, PROJECT_ISSUES_PAGE_LIMIT, RedmineHttpError};
 use crate::clients::redmine::{IssueUpdate, NewIssue, RedmineClient, RedmineClientError};
 use crate::entities::{
-    Attachment, Category, Issue, IssueAggregate, IssueChild, IssueStatus, Journal, Priority,
-    Project, ProjectIssuesPage, TargetVersion, TimeEntityActivity, Tracker, User,
+    Attachment, Category, CustomField, Issue, IssueAggregate, IssueChild, IssueStatus, Journal,
+    Priority, Project, ProjectIssuesPage, TargetVersion, TimeEntityActivity, Tracker, User,
 };
 use crate::vos::{
     AttachmentId, EntityIdValue, IssueId, JournalDetail, JournalDetailAttachment,
@@ -227,6 +227,14 @@ impl RedmineClient for DemoRedmineClient {
         &self,
     ) -> impl std::future::Future<Output = Result<Vec<Category>, RedmineClientError>> + Send {
         let value = self.read(|state| &state.categories);
+        async move { Ok(value) }
+    }
+
+    fn get_custom_fields(
+        &self,
+    ) -> impl std::future::Future<Output = Result<Vec<CustomField>, RedmineClientError>> + Send
+    {
+        let value = self.read(|state| &state.custom_fields);
         async move { Ok(value) }
     }
 

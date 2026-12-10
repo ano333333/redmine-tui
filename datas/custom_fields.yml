@@ -48,3 +48,7 @@ custom_fields:
     name: Build
     field_format: string
     tracker_ids: [1]
+  - id: 11
+    name: Department
+    field_format: string
+    customized_type: user

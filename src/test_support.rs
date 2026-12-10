@@ -11,8 +11,8 @@ use crate::clients::local_file::{LocalFileClient, LocalFileError};
 use crate::clients::redmine::base::FetchedIssue;
 use crate::clients::redmine::{IssueUpdate, NewIssue, RedmineClient, RedmineClientError};
 use crate::entities::{
-    Attachment, Category, Issue, IssueAggregate, IssueChild, IssueStatus, Journal, Priority,
-    Project, ProjectIssuesPage, TargetVersion, TimeEntityActivity, Tracker, User,
+    Attachment, Category, CustomField, Issue, IssueAggregate, IssueChild, IssueStatus, Journal,
+    Priority, Project, ProjectIssuesPage, TargetVersion, TimeEntityActivity, Tracker, User,
 };
 use crate::stores::{Action, Dispatcher, PreparedImage, Store, TerminalImageEncoder};
 use crate::usecases::{UsecaseClients, UsecaseRequest, UsecaseTask, start_usecase};
@@ -99,6 +99,12 @@ pub trait RedmineClientStub {
         &self,
     ) -> impl Future<Output = Result<Vec<Category>, RedmineClientError>> + Send {
         async { unreachable!("unexpected get_categories") }
+    }
+
+    fn get_custom_fields(
+        &self,
+    ) -> impl Future<Output = Result<Vec<CustomField>, RedmineClientError>> + Send {
+        async { unreachable!("unexpected get_custom_fields") }
     }
 
     fn get_issue(
@@ -227,6 +233,12 @@ impl<T: RedmineClientStub> RedmineClient for T {
         &self,
     ) -> impl Future<Output = Result<Vec<Category>, RedmineClientError>> + Send {
         RedmineClientStub::get_categories(self)
+    }
+
+    fn get_custom_fields(
+        &self,
+    ) -> impl Future<Output = Result<Vec<CustomField>, RedmineClientError>> + Send {
+        RedmineClientStub::get_custom_fields(self)
     }
 
     fn get_issue(
