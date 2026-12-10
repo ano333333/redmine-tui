@@ -125,11 +125,11 @@ fn ctrl_s_uploads_the_local_journal_as_a_new_journal() {
     // 最下段は作成ボタンのままなので、1つ上のnotesへ移る。
     press_keys(&mut session, &["j", "k", "ctrl+s"]);
 
-    // Then RedmineのIssue 4に、seedのJournal 1〜3に続くJournal 4として作成される
+    // Then RedmineのIssue 4に、seedのJournal 1〜4に続くJournal 5として作成される
     wait_for_redmine(
         ISSUE_4_WITH_JOURNALS,
         "uploading the local journal",
-        |issue| journal_notes(issue, 4).as_deref() == Some("uploaded local notes"),
+        |issue| journal_notes(issue, 5).as_deref() == Some("uploaded local notes"),
     );
 }
 
@@ -166,13 +166,13 @@ fn ctrl_s_posts_an_evacuated_journal_as_a_new_journal() {
     wait_for_text(&mut session, "(deleted #3)");
     session.press_key("ctrl+s").expect("failed to press ctrl+s");
 
-    // Then seedのJournal 1〜3に続き、Local JournalがJournal 4、退避したnotesがJournal 5として作成される
+    // Then seedのJournal 1〜4に続き、Local JournalがJournal 5、退避したnotesがJournal 6として作成される
     wait_for_redmine(
         ISSUE_3_WITH_JOURNALS,
         "posting the evacuated journal",
         |issue| {
             journal_notes(issue, 3).is_none()
-                && journal_notes(issue, 5).as_deref() == Some("rescued notes")
+                && journal_notes(issue, 6).as_deref() == Some("rescued notes")
         },
     );
 }

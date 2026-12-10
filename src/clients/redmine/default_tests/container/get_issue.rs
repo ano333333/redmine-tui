@@ -5,7 +5,10 @@ use super::integration_support::{
 use crate::clients::redmine::RedmineClient;
 use crate::entities::{CustomValue, IssueCustomValue};
 use crate::test_support::{SAMPLE_MARKDOWN, local_date, local_datetime};
-use crate::vos::{CustomFieldId, EntityIdValue, IssueId, JournalDetail, JournalDetailAttr};
+use crate::vos::{
+    CustomFieldId, EntityIdValue, IssueId, JournalDetail, JournalDetailAttr,
+    JournalDetailCustomField,
+};
 
 #[test]
 fn get_issue_contract_against_redmine_container() {
@@ -15,6 +18,7 @@ fn get_issue_contract_against_redmine_container() {
         assert_get_issue_returns_seeded_attachment(&base_url).await?;
         assert_get_issue_returns_seeded_custom_values(&base_url).await?;
         assert_get_issue_returns_empty_custom_values_for_unset_fields(&base_url).await?;
+        assert_get_issue_returns_custom_field_journal_details(&base_url).await?;
         assert_get_issue_401(&base_url).await?;
         assert_get_issue_404(&base_url).await?;
         Ok(())
@@ -238,6 +242,49 @@ async fn assert_get_issue_returns_empty_custom_values_for_unset_fields(
         ]
     );
     Ok(())
+}
+
+/// seedのIssue 1のJournal 4は、`Severity`(ID 3)の変更と、`multiple`の`Labels`(ID 4)の値の追加・削除を持つ。
+async fn assert_get_issue_returns_custom_field_journal_details(
+    base_url: &str,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let fetched = authenticated_client(base_url)
+        .get_issue(IssueId::new(1))
+        .await
+        .map_err(|error| test_error(format!("get_issue(1) returned {error:?}")))?;
+
+    let [journal] = fetched.aggregate.journals.as_slice() else {
+        return Err(test_error(format!(
+            "expected one journal, got {:?}",
+            fetched.aggregate.journals
+        )));
+    };
+    assert_eq!(journal.id.get(), 4);
+    let details: Vec<&JournalDetailCustomField> = journal
+        .details
+        .iter()
+        .map(|detail| match detail {
+            JournalDetail::CustomField(field) => Ok(field),
+            other => Err(test_error(format!("unexpected journal detail {other:?}"))),
+        })
+        .collect::<Result<_, _>>()?;
+    assert_eq!(
+        details,
+        vec![
+            &custom_field_change(3, Some("Medium"), Some("High")),
+            &custom_field_change(4, None, Some("api")),
+            &custom_field_change(4, Some("docs"), None),
+        ]
+    );
+    Ok(())
+}
+
+fn custom_field_change(id: u32, old: Option<&str>, new: Option<&str>) -> JournalDetailCustomField {
+    JournalDetailCustomField {
+        id: CustomFieldId::new(id),
+        old: old.map(str::to_string),
+        new: new.map(str::to_string),
+    }
 }
 
 fn single(id: u32, value: &str) -> IssueCustomValue {

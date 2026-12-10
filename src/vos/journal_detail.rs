@@ -1,8 +1,8 @@
 use chrono::{DateTime, Local};
 
 use crate::vos::id::{
-    AttachmentId, CategoryId, IssueId, IssueStatusId, PriorityId, ProjectId, TargetVersionId,
-    TrackerId, UserId,
+    AttachmentId, CategoryId, CustomFieldId, IssueId, IssueStatusId, PriorityId, ProjectId,
+    TargetVersionId, TrackerId, UserId,
 };
 
 #[derive(Clone, Debug)]
@@ -91,9 +91,18 @@ pub struct JournalDetailAttachment {
     pub change: JournalDetailAttachmentChange,
 }
 
+/// Redmineは値がないことを`null`・欠落・空文字のどれでも表すため、どれも`None`にまとめる。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct JournalDetailCustomField {
+    pub id: CustomFieldId,
+    pub old: Option<String>,
+    pub new: Option<String>,
+}
+
 #[derive(Clone, Debug)]
 pub enum JournalDetail {
     Attr(JournalDetailAttr),
     Attachment(JournalDetailAttachment),
-    // FIXME: カスタムフィールド(cf)、リレーション(relation)のvariantを追加する。
+    CustomField(JournalDetailCustomField),
+    // FIXME: リレーション(relation)のvariantを追加する。
 }

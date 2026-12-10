@@ -84,6 +84,8 @@ journal-detail-attr-changed = { $property } changed from { $old } to { $new }
 journal-detail-file = File
 journal-detail-attachment-added = { $file } { $filename } added
 journal-detail-attachment-deleted = { $file } { $filename } deleted
+journal-detail-value-added = { $property } { $value } added
+journal-detail-value-deleted = { $property } { $value } deleted
 
 ## New issue
 

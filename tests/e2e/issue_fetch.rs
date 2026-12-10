@@ -6,6 +6,17 @@ use crate::support::{
     reseed_redmine, spawn_app, wait_for_text,
 };
 
+/// Issue 1の詳細の先頭から、最後の行（Journal 4のnotes）までのcursor移動の回数より多い回数。
+const J_PRESSES_TO_LAST_JOURNAL: usize = 80;
+
+fn journal_details(issue: &serde_json::Value, journal_id: u64) -> serde_json::Value {
+    issue["issue"]["journals"]
+        .as_array()
+        .and_then(|journals| journals.iter().find(|journal| journal["id"] == journal_id))
+        .map(|journal| journal["details"].clone())
+        .unwrap_or_else(|| panic!("journal {journal_id} is missing\n{issue:#}"))
+}
+
 // Scenario: Issueの取得に失敗すると理由を表示し、rで再試行できる
 #[test]
 fn issue_fetch_failure_shows_the_reason_and_r_retries() {
@@ -76,5 +87,34 @@ fn issue_detail_shows_custom_fields() {
     assert_eq!(
         custom_field_value(&issue, 9),
         json!("first line\nsecond line")
+    );
+}
+
+// Scenario: Issueを開くと、履歴にカスタムフィールドの変更を表示する
+#[test]
+fn issue_history_shows_custom_field_changes() {
+    // Given 起動直後のIssue選択popupが表示されている
+    reseed_redmine();
+    let mut session = spawn_app();
+
+    // When 一覧の4番目にあるIssue 1を開き、末尾の履歴までcursorを下げる
+    open_issue_from_initial_popup(&mut session, 3);
+    wait_for_text(&mut session, "Reviewers");
+    press_keys(&mut session, &["j"; J_PRESSES_TO_LAST_JOURNAL]);
+
+    // Then 単一値のフィールドの変更は、属性の変更と同じ文言で表示される
+    let frame = wait_for_text(&mut session, "Severity changed from Medium to High");
+    // And multipleのフィールドは、値ごとの追加と削除として表示される
+    assert!(frame.contains("Labels api added"), "{frame}");
+    assert!(frame.contains("Labels docs deleted"), "{frame}");
+    // And RedmineのJournal 4は、画面に表示した変更をカスタムフィールドの変更として持っている
+    let issue = redmine_get_json("/issues/1.json?include=journals");
+    assert_eq!(
+        journal_details(&issue, 4),
+        json!([
+            { "property": "cf", "name": "3", "old_value": "Medium", "new_value": "High" },
+            { "property": "cf", "name": "4", "old_value": null, "new_value": "api" },
+            { "property": "cf", "name": "4", "old_value": "docs", "new_value": null },
+        ])
     );
 }

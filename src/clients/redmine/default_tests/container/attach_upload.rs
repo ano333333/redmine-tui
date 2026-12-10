@@ -83,12 +83,14 @@ async fn assert_attached_upload_is_fetched_with_journal(
             .collect::<Vec<_>>(),
         vec![(UPLOADED_ATTACHMENT_ID, "renamed.txt", 13)]
     );
-    let [journal] = issue.journals.as_slice() else {
+    // Journal 4は、seedのIssue 1が持つカスタムフィールドの変更のJournal。
+    let [seeded, journal] = issue.journals.as_slice() else {
         return Err(test_error(format!(
-            "expected one journal, got {:?}",
+            "expected two journals, got {:?}",
             issue.journals
         )));
     };
+    assert_eq!(seeded.id.get(), 4);
     assert!(matches!(
         journal.details.as_slice(),
         [JournalDetail::Attachment(detail)]

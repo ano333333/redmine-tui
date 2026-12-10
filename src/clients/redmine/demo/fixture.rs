@@ -27,7 +27,11 @@ const TIME_ENTITY_ACTIVITIES: &str = fixture!("time_entity_activities.yml");
 const CUSTOM_FIELDS: &str = fixture!("custom_fields.yml");
 // FIXME: Issue/Journal/添付ファイルのfixtureファイルを手書きで列挙しているため、追加・削除時にcatalogの更新が必要。build時の列挙などで自動化する。
 const ISSUES: &[(IssueId, &str, &[(JournalId, &str)])] = &[
-    (IssueId::new(1), fixture!("issues/1.yml"), &[]),
+    (
+        IssueId::new(1),
+        fixture!("issues/1.yml"),
+        &[(JournalId::new(4), fixture!("journals/4.yml"))],
+    ),
     (IssueId::new(2), fixture!("issues/2.yml"), &[]),
     (
         IssueId::new(3),
@@ -149,7 +153,7 @@ mod tests {
         let issue_ids: BTreeSet<_> = state.issues.keys().map(|id| id.get()).collect();
         assert_eq!(issue_ids, BTreeSet::from([1, 2, 3, 4]));
         for (issue_id, expected_ids) in [
-            (1, BTreeSet::<u32>::new()),
+            (1, BTreeSet::from([4u32])),
             (2, BTreeSet::<u32>::new()),
             (3, BTreeSet::from([1u32, 2, 3])),
             (4, BTreeSet::<u32>::new()),

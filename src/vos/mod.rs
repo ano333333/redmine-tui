@@ -11,6 +11,7 @@ pub use id::{
 pub use issue_property_diff::IssuePropertyDiff;
 pub use journal_detail::{
     JournalDetail, JournalDetailAttachment, JournalDetailAttachmentChange, JournalDetailAttr,
+    JournalDetailCustomField,
 };
 pub use journal_notes_diff::JournalNotesDiff;
 pub use upload_token::UploadToken;

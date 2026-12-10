@@ -13,8 +13,9 @@ use crate::entities::{
 };
 use crate::vos::{
     AttachmentId, CategoryId, CustomFieldId, EntityIdValue, IssueId, IssueStatusId, JournalDetail,
-    JournalDetailAttachment, JournalDetailAttachmentChange, JournalDetailAttr, JournalId,
-    PriorityId, ProjectId, TargetVersionId, TimeEntityActivityId, TrackerId, UserId,
+    JournalDetailAttachment, JournalDetailAttachmentChange, JournalDetailAttr,
+    JournalDetailCustomField, JournalId, PriorityId, ProjectId, TargetVersionId,
+    TimeEntityActivityId, TrackerId, UserId,
 };
 
 fn parse_yaml(yaml: &str) -> Yaml {
@@ -175,6 +176,22 @@ pub fn parse_journal_detail_yaml(yaml: &yaml_rust::Yaml) -> JournalDetail {
                 },
                 _ => panic!("attachment detail must have exactly one of old or new"),
             },
+        }),
+        // seederがnameを文字列で読むため、IDも文字列で書く。
+        "cf" => JournalDetail::CustomField(JournalDetailCustomField {
+            id: CustomFieldId::new(
+                as_string(yaml, "name")
+                    .parse()
+                    .expect("custom field detail name must be an id"),
+            ),
+            old: yaml["old"]
+                .as_str()
+                .filter(|value| !value.is_empty())
+                .map(str::to_string),
+            new: yaml["new"]
+                .as_str()
+                .filter(|value| !value.is_empty())
+                .map(str::to_string),
         }),
         detail_type => panic!("unsupported journal detail type: {}", detail_type),
     }
@@ -515,7 +532,7 @@ mod tests {
     use crate::vos::TrackerId;
     use crate::vos::{
         AttachmentId, CustomFieldId, IssueId, IssueStatusId, JournalDetail,
-        JournalDetailAttachmentChange, JournalDetailAttr, JournalId,
+        JournalDetailAttachmentChange, JournalDetailAttr, JournalDetailCustomField, JournalId,
     };
     use std::collections::BTreeMap;
 
@@ -799,6 +816,23 @@ description: \"\"
             attachment.change,
             JournalDetailAttachmentChange::Deleted {
                 filename: "sample.png".to_string()
+            }
+        );
+    }
+
+    #[test]
+    fn parse_journal_detail_reads_custom_field_change() {
+        let yaml = parse_yaml("type: cf\nname: '4'\nold: docs\nnew: ''");
+
+        let JournalDetail::CustomField(field) = parse_journal_detail_yaml(&yaml) else {
+            panic!("custom field detail was not parsed");
+        };
+        assert_eq!(
+            field,
+            JournalDetailCustomField {
+                id: CustomFieldId::new(4),
+                old: Some("docs".to_string()),
+                new: None,
             }
         );
     }

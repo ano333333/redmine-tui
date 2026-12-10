@@ -84,6 +84,8 @@ journal-detail-attr-changed = { $property } を { $old } から { $new } に変�
 journal-detail-file = ファイル
 journal-detail-attachment-added = { $file } { $filename } を追加
 journal-detail-attachment-deleted = { $file } { $filename } を削除
+journal-detail-value-added = { $property } に { $value } を追加
+journal-detail-value-deleted = { $property } から { $value } を削除
 
 ## New issue
 

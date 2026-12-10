@@ -735,8 +735,8 @@ mod tests {
                 .collect::<Vec<_>>(),
             vec![1, 2, 3]
         );
-        let journal_free = runtime.block_on(client.get_issue(IssueId::new(1))).unwrap();
-        assert_eq!(journal_free.aggregate.issue.id.get(), 1);
+        let journal_free = runtime.block_on(client.get_issue(IssueId::new(2))).unwrap();
+        assert_eq!(journal_free.aggregate.issue.id.get(), 2);
         assert!(journal_free.aggregate.journals.is_empty());
 
         assert!(matches!(
@@ -779,7 +779,8 @@ mod tests {
         let fetched = runtime.block_on(client.get_issue(IssueId::new(3))).unwrap();
         assert_eq!(fetched.aggregate.journals.len(), 4);
         let added = fetched.aggregate.journals.last().unwrap();
-        assert_eq!(added.id.get(), 4);
+        // fixtureのJournalはID 1〜4。
+        assert_eq!(added.id.get(), 5);
         assert_eq!(added.issue_id, IssueId::new(3));
         assert_eq!(added.user, "user1");
         assert_eq!(added.notes, "local addition");
