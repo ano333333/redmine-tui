@@ -9,15 +9,17 @@ use crate::clients::redmine::{
     IssueUpdate, NewIssue, RedmineClient, RedmineClientError, RedmineHttpError,
 };
 use crate::entities::{
-    Category, Issue, IssueAggregate, IssueChild, IssueStatus, Priority, Project, ProjectIssuesPage,
-    TargetVersion, TimeEntityActivity, Tracker, User,
+    Category, CustomField, CustomFieldPossibleValue, Issue, IssueAggregate, IssueChild,
+    IssueStatus, Priority, Project, ProjectIssuesPage, TargetVersion, TimeEntityActivity, Tracker,
+    User,
 };
 use crate::vos::{
-    AttachmentId, CategoryId, EntityIdValue, IssueId, IssueStatusId, JournalId, PriorityId,
-    ProjectId, TargetVersionId, TimeEntityActivityId, TrackerId, UploadToken, UserId,
+    AttachmentId, CategoryId, CustomFieldId, EntityIdValue, IssueId, IssueStatusId, JournalId,
+    PriorityId, ProjectId, TargetVersionId, TimeEntityActivityId, TrackerId, UploadToken, UserId,
 };
 
 mod attachment_conversion;
+mod custom_value_conversion;
 mod journal_conversion;
 mod journal_detail_conversion;
 mod named_entity;
@@ -260,6 +262,18 @@ impl RedmineClient for DefaultRedmineClient {
         }
 
         Ok(categories)
+    }
+
+    async fn get_custom_fields(&self) -> Result<Vec<CustomField>, RedmineClientError> {
+        // Redmineはこの一覧をページングせず、`limit`と`offset`を無視して全件を返す。
+        Ok(self
+            .get_json::<CustomFieldsResponse>("/custom_fields.json")
+            .await?
+            .custom_fields
+            .into_iter()
+            .filter(|field| field.customized_type == "issue")
+            .map(Into::into)
+            .collect())
     }
 
     async fn get_issue(&self, id: IssueId) -> Result<FetchedIssue, RedmineClientError> {
@@ -774,6 +788,47 @@ impl PaginatedResponse for VersionsResponse {
 }
 
 #[derive(Deserialize)]
+struct CustomFieldsResponse {
+    custom_fields: Vec<RedmineCustomField>,
+}
+
+#[derive(Deserialize)]
+struct RedmineCustomField {
+    id: u32,
+    name: String,
+    customized_type: String,
+    field_format: String,
+    multiple: bool,
+    #[serde(default)]
+    possible_values: Vec<RedmineCustomFieldPossibleValue>,
+}
+
+#[derive(Deserialize)]
+struct RedmineCustomFieldPossibleValue {
+    value: String,
+    label: String,
+}
+
+impl From<RedmineCustomField> for CustomField {
+    fn from(value: RedmineCustomField) -> Self {
+        Self {
+            id: CustomFieldId::new(value.id),
+            name: value.name,
+            format: value.field_format.as_str().into(),
+            multiple: value.multiple,
+            possible_values: value
+                .possible_values
+                .into_iter()
+                .map(|possible_value| CustomFieldPossibleValue {
+                    value: possible_value.value,
+                    label: possible_value.label,
+                })
+                .collect(),
+        }
+    }
+}
+
+#[derive(Deserialize)]
 struct IssueStatusesResponse {
     issue_statuses: Vec<RedmineIssueStatus>,
 }
@@ -1090,6 +1145,8 @@ struct RedmineIssue {
     journals: Vec<journal_conversion::RedmineJournal>,
     #[serde(default)]
     attachments: Vec<attachment_conversion::RedmineAttachment>,
+    #[serde(default)]
+    custom_fields: Vec<custom_value_conversion::RedmineIssueCustomField>,
 }
 
 impl TryFrom<RedmineIssue> for IssueAggregate {
@@ -1106,6 +1163,11 @@ impl TryFrom<RedmineIssue> for IssueAggregate {
             .attachments
             .into_iter()
             .map(attachment_conversion::convert_attachment)
+            .collect::<Result<Vec<_>, RedmineClientError>>()?;
+        let custom_values = value
+            .custom_fields
+            .into_iter()
+            .map(custom_value_conversion::convert_custom_value)
             .collect::<Result<Vec<_>, RedmineClientError>>()?;
         let issue = Issue {
             id: issue_id,
@@ -1136,6 +1198,7 @@ impl TryFrom<RedmineIssue> for IssueAggregate {
             parent_id: value.parent.map(|parent| IssueId::new(parent.id)),
             journals,
             attachments,
+            custom_values,
             issue,
         })
     }

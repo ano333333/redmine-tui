@@ -32,6 +32,8 @@ assert_contains .cargo/config.toml 'xtask = "run --package xtask --"'
 
 assert_contains docker/redmine/fresh_test_data.sql "DELETE FROM issues;"
 assert_contains docker/redmine/fresh_test_data.sql "DELETE FROM attachments;"
+assert_contains docker/redmine/fresh_test_data.sql "DELETE FROM custom_fields;"
+assert_contains docker/redmine/fresh_test_data.sql "DELETE FROM custom_values;"
 assert_contains docker/redmine/fresh_test_data.sql "ALTER TABLE issues AUTO_INCREMENT = 1;"
 
 if [[ "$seed_sql" != *"INSERT INTO issues"* ]]; then
@@ -46,6 +48,16 @@ fi
 
 if [[ "$seed_sql" != *"INSERT INTO attachments"* ]]; then
   echo "expected seed SQL to insert attachments" >&2
+  exit 1
+fi
+
+if [[ "$seed_sql" != *"INSERT INTO custom_fields"* ]]; then
+  echo "expected seed SQL to insert custom fields" >&2
+  exit 1
+fi
+
+if [[ "$seed_sql" != *"INSERT INTO custom_values"* ]]; then
+  echo "expected seed SQL to insert custom values" >&2
   exit 1
 fi
 

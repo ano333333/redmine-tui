@@ -11,6 +11,7 @@ use crate::widgets::{VerticalScrollWidget, VerticalScrollWidgetState};
 use super::attachments_list::widget::AttachmentsListWidget;
 use super::body::widget::BodyWidget;
 use super::children_list::widget::ChildrenListWidget;
+use super::custom_fields::widget::CustomFieldsWidget;
 use super::header::widget::HeaderWidget;
 use super::journals_list::JournalsListWidget;
 use super::property::widget::PropertyWidget;
@@ -99,6 +100,7 @@ impl IssueDetailWidgetState {
 pub struct IssueDetailWidget<'a> {
     header: HeaderWidget<'a>,
     property: PropertyWidget<'a>,
+    custom_fields: CustomFieldsWidget,
     body: BodyWidget<'a>,
     attachments_list: AttachmentsListWidget<'a>,
     children_list: ChildrenListWidget<'a>,
@@ -126,12 +128,14 @@ impl<'a> Widget for IssueDetailWidget<'a> {
         );
 
         let property_line_count = self.property.line_count(width) as u16;
+        let custom_fields_line_count = self.custom_fields.line_count(width) as u16;
         let body_line_count = self.body.line_count(width) as u16;
         let attachments_line_count = self.attachments_list.line_count();
         let children_line_count = self.children_list.line_count();
         let journals_line_count = self.journals_list.line_count(width);
 
         scroll_widget.render_widget(self.property, property_line_count);
+        scroll_widget.render_widget(self.custom_fields, custom_fields_line_count);
         scroll_widget.render_widget(
             SectionHeader::new(tr!("property-description")),
             SectionHeader::LINE_COUNT,
@@ -201,6 +205,7 @@ impl<'a> IssueDetailWidget<'a> {
     pub fn new(
         header: HeaderWidget<'a>,
         property: PropertyWidget<'a>,
+        custom_fields: CustomFieldsWidget,
         body: BodyWidget<'a>,
         attachments_list: AttachmentsListWidget<'a>,
         children_list: ChildrenListWidget<'a>,
@@ -210,6 +215,7 @@ impl<'a> IssueDetailWidget<'a> {
         Self {
             header,
             property,
+            custom_fields,
             body,
             attachments_list,
             children_list,
@@ -319,6 +325,7 @@ mod tests {
             IssueDetailWidget::new(
                 self.header_widget(),
                 self.property_widget(),
+                self.custom_fields_widget(),
                 self.body_widget(),
                 self.attachments_list_widget(),
                 self.children_list_widget(),
@@ -355,6 +362,10 @@ mod tests {
                 self.component.as_str(),
                 Some(3),
             )
+        }
+
+        fn custom_fields_widget(&self) -> CustomFieldsWidget {
+            CustomFieldsWidget::new(vec![])
         }
 
         fn body_widget(&self) -> BodyWidget<'_> {
@@ -413,6 +424,7 @@ mod tests {
         fn journals_start_y(&self, width: u16) -> u16 {
             self.header_height(width)
                 + self.property_widget().line_count(width) as u16
+                + self.custom_fields_widget().line_count(width) as u16
                 // SectionHeader::LINE_COUNT
                 + 3
                 + self.body_widget().line_count(width) as u16

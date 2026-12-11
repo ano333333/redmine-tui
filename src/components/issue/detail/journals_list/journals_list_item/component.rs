@@ -1,9 +1,12 @@
 use ratatui::layout::Position;
 
+use crate::entities::CustomFieldFormat;
 use crate::i18n::tr;
 use crate::platform::input::InputEvent;
 use crate::stores::{RemoteJournalState, RemoteJournalView, Store};
-use crate::vos::{EntityIdValue, IssueId, JournalDetail, JournalDetailAttr, JournalId};
+use crate::vos::{
+    EntityIdValue, IssueId, JournalDetail, JournalDetailAttr, JournalDetailCustomField, JournalId,
+};
 
 use super::focus_state;
 pub use super::focus_state::FocusEvent;
@@ -11,6 +14,9 @@ use super::focus_state::FocusState;
 use super::widget::RemoteJournalItemView;
 use super::widget::{ResolvedJournalDetail, display_notes, state_marker};
 use super::{JournalItemWidget, JournalItemWidgetState};
+use crate::components::issue::detail::custom_field_display::{
+    custom_field_name, format_custom_value_item,
+};
 use crate::components::issue::detail::markdown_view::MarkdownImages;
 
 fn none_display() -> String {
@@ -29,8 +35,40 @@ fn resolve_journal_details(details: &[JournalDetail], store: &Store) -> Vec<Reso
             JournalDetail::Attachment(attachment) => {
                 ResolvedJournalDetail::Attachment(attachment.change.clone())
             }
+            JournalDetail::CustomField(field) => resolve_custom_field(field, store),
         })
         .collect()
+}
+
+/// `multiple`のフィールドは、Redmineが値1つの追加・削除ごとに片側だけを持つdetailを作る。
+fn resolve_custom_field(detail: &JournalDetailCustomField, store: &Store) -> ResolvedJournalDetail {
+    let field_label = custom_field_name(store, detail.id);
+    let definition = store.get_custom_field(detail.id);
+    if definition.is_some_and(|field| field.format == CustomFieldFormat::Text) {
+        return ResolvedJournalDetail::Attr {
+            field_label,
+            old_display: tr!("value-changed"),
+            new_display: tr!("value-changed"),
+        };
+    }
+    let format = |raw: &Option<String>| {
+        raw.as_deref()
+            .and_then(|raw| format_custom_value_item(store, detail.id, raw))
+    };
+    let multiple = definition.is_some_and(|field| field.multiple);
+    match (multiple, format(&detail.old), format(&detail.new)) {
+        (true, None, Some(value)) => {
+            ResolvedJournalDetail::CustomFieldValueAdded { field_label, value }
+        }
+        (true, Some(value), None) => {
+            ResolvedJournalDetail::CustomFieldValueDeleted { field_label, value }
+        }
+        (_, old, new) => ResolvedJournalDetail::Attr {
+            field_label,
+            old_display: old.unwrap_or_else(none_display),
+            new_display: new.unwrap_or_else(none_display),
+        },
+    }
 }
 
 fn resolve_attr(attr: &JournalDetailAttr, store: &Store) -> ResolvedJournalDetail {
@@ -294,10 +332,14 @@ mod tests {
 
     use super::*;
     use crate::{
+        entities::CustomField,
         entities::Journal,
         stores::{Action, JournalAction, RemoteJournalView, Store},
         test_support::{local_datetime, render_snapshot, sync_sample_masters},
-        vos::{IssueId, IssueStatusId, JournalDetail, JournalDetailAttr, JournalId, UserId},
+        vos::{
+            CustomFieldId, IssueId, IssueStatusId, JournalDetail, JournalDetailAttr,
+            JournalDetailCustomField, JournalId, UserId,
+        },
     };
 
     const WIDE_WIDTH: u16 = 32;
@@ -662,5 +704,127 @@ mod tests {
         component.update(&register_journal(&mut store, &updated_journal), WIDE_WIDTH);
 
         assert_layout_contract(&component, WIDE_WIDTH, 9, Position::new(2, 2));
+    }
+
+    const SEVERITY: u32 = 3;
+    const LABELS: u32 = 4;
+    const MEMO: u32 = 5;
+
+    fn custom_field(id: u32, name: &str, multiple: bool) -> CustomField {
+        custom_field_with_format(id, name, CustomFieldFormat::List, multiple)
+    }
+
+    fn custom_field_with_format(
+        id: u32,
+        name: &str,
+        format: CustomFieldFormat,
+        multiple: bool,
+    ) -> CustomField {
+        CustomField {
+            id: CustomFieldId::new(id),
+            name: name.to_string(),
+            format,
+            multiple,
+            possible_values: vec![],
+        }
+    }
+
+    fn store_with_custom_fields() -> Store {
+        let mut store = fixture_store();
+        store.consume_action(Action::SyncCustomFields {
+            custom_fields: vec![
+                custom_field(SEVERITY, "Severity", false),
+                custom_field(LABELS, "Labels", true),
+                custom_field_with_format(MEMO, "Memo", CustomFieldFormat::Text, false),
+            ],
+        });
+        store
+    }
+
+    fn resolve_custom_field_detail(
+        id: u32,
+        old: Option<&str>,
+        new: Option<&str>,
+    ) -> Vec<ResolvedJournalDetail> {
+        let detail = JournalDetail::CustomField(JournalDetailCustomField {
+            id: CustomFieldId::new(id),
+            old: old.map(str::to_string),
+            new: new.map(str::to_string),
+        });
+        resolve_journal_details(&[detail], &store_with_custom_fields())
+    }
+
+    fn changed(field_label: &str, old: &str, new: &str) -> ResolvedJournalDetail {
+        ResolvedJournalDetail::Attr {
+            field_label: field_label.to_string(),
+            old_display: old.to_string(),
+            new_display: new.to_string(),
+        }
+    }
+
+    #[test]
+    fn single_custom_field_change_is_resolved_as_a_change() {
+        assert_eq!(
+            resolve_custom_field_detail(SEVERITY, Some("Medium"), Some("High")),
+            vec![changed("Severity", "Medium", "High")]
+        );
+    }
+
+    #[test]
+    fn single_custom_field_without_old_value_shows_none() {
+        assert_eq!(
+            resolve_custom_field_detail(SEVERITY, None, Some("High")),
+            vec![changed("Severity", "(none)", "High")]
+        );
+    }
+
+    #[test]
+    fn multiple_custom_field_with_only_new_value_is_resolved_as_added() {
+        assert_eq!(
+            resolve_custom_field_detail(LABELS, None, Some("api")),
+            vec![ResolvedJournalDetail::CustomFieldValueAdded {
+                field_label: "Labels".to_string(),
+                value: "api".to_string(),
+            }]
+        );
+    }
+
+    #[test]
+    fn multiple_custom_field_with_only_old_value_is_resolved_as_deleted() {
+        assert_eq!(
+            resolve_custom_field_detail(LABELS, Some("docs"), None),
+            vec![ResolvedJournalDetail::CustomFieldValueDeleted {
+                field_label: "Labels".to_string(),
+                value: "docs".to_string(),
+            }]
+        );
+    }
+
+    #[test]
+    fn multiple_custom_field_with_both_values_is_resolved_as_a_change() {
+        assert_eq!(
+            resolve_custom_field_detail(LABELS, Some("docs"), Some("api")),
+            vec![changed("Labels", "docs", "api")]
+        );
+    }
+
+    #[test]
+    fn undefined_custom_field_is_resolved_as_a_change_named_by_id() {
+        assert_eq!(
+            resolve_custom_field_detail(99, None, Some("api")),
+            vec![changed("#99", "(none)", "api")]
+        );
+    }
+
+    #[test]
+    fn text_custom_field_change_hides_both_values() {
+        assert_eq!(
+            resolve_custom_field_detail(
+                MEMO,
+                Some("first line\nsecond line"),
+                Some("first line\nthird line")
+            ),
+            vec![changed("Memo", "(changed)", "(changed)")]
+        );
     }
 }

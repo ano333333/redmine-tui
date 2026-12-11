@@ -4,8 +4,9 @@ use super::super::journal_detail_conversion::{RedmineJournalDetail, try_into_dom
 use super::expect_error;
 use crate::clients::redmine::RedmineClientError;
 use crate::vos::{
-    AttachmentId, CategoryId, IssueId, IssueStatusId, JournalDetail, JournalDetailAttachmentChange,
-    JournalDetailAttr, PriorityId, ProjectId, TargetVersionId, TrackerId, UserId,
+    AttachmentId, CategoryId, CustomFieldId, IssueId, IssueStatusId, JournalDetail,
+    JournalDetailAttachmentChange, JournalDetailAttr, JournalDetailCustomField, PriorityId,
+    ProjectId, TargetVersionId, TrackerId, UserId,
 };
 
 fn detail(name: &str, old_value: Option<&str>, new_value: Option<&str>) -> RedmineJournalDetail {
@@ -137,11 +138,11 @@ fn author_id_attr_is_converted() {
 }
 
 #[test]
-fn non_attr_property_is_skipped() {
-    let mut skip_detail = detail("status_id", Some("1"), Some("2"));
-    skip_detail.property = "cf".to_string();
+fn relation_property_is_skipped() {
+    let mut skip_detail = detail("relates", None, Some("2"));
+    skip_detail.property = "relation".to_string();
 
-    let actual = try_into_domain(skip_detail).expect("non-attr property conversion failed");
+    let actual = try_into_domain(skip_detail).expect("relation property conversion failed");
     assert!(actual.is_none());
 }
 
@@ -204,6 +205,69 @@ fn non_numeric_attachment_id_maps_to_client_error() {
     let actual_error = expect_error(
         try_into_domain(attachment_detail("sample.png", None, Some("sample.png"))),
         "non-numeric attachment id was accepted",
+    );
+
+    assert!(matches!(actual_error, RedmineClientError::Client { .. }));
+}
+
+fn custom_field_detail(
+    name: &str,
+    old_value: Option<&str>,
+    new_value: Option<&str>,
+) -> RedmineJournalDetail {
+    RedmineJournalDetail {
+        property: "cf".to_string(),
+        ..detail(name, old_value, new_value)
+    }
+}
+
+fn convert_custom_field(detail: RedmineJournalDetail) -> JournalDetailCustomField {
+    let actual = try_into_domain(detail).expect("custom field conversion failed");
+    let Some(JournalDetail::CustomField(field)) = actual else {
+        panic!("custom field detail was not converted");
+    };
+    field
+}
+
+#[test]
+fn custom_field_detail_is_converted() {
+    let actual = convert_custom_field(custom_field_detail("3", Some("Medium"), Some("High")));
+
+    assert_eq!(
+        actual,
+        JournalDetailCustomField {
+            id: CustomFieldId::new(3),
+            old: Some("Medium".to_string()),
+            new: Some("High".to_string()),
+        }
+    );
+}
+
+#[test]
+fn custom_field_detail_with_missing_value_is_converted_to_none() {
+    let actual = convert_custom_field(custom_field_detail("4", None, Some("api")));
+
+    assert_eq!(actual.old, None);
+    assert_eq!(actual.new, Some("api".to_string()));
+}
+
+#[test]
+fn custom_field_detail_with_empty_value_is_converted_to_none() {
+    let actual = convert_custom_field(custom_field_detail("4", Some("docs"), Some("")));
+
+    assert_eq!(actual.old, Some("docs".to_string()));
+    assert_eq!(actual.new, None);
+}
+
+#[test]
+fn non_numeric_custom_field_id_maps_to_client_error() {
+    let actual_error = expect_error(
+        try_into_domain(custom_field_detail(
+            "Severity",
+            Some("Medium"),
+            Some("High"),
+        )),
+        "non-numeric custom field id was accepted",
     );
 
     assert!(matches!(actual_error, RedmineClientError::Client { .. }));

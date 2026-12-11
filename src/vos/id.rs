@@ -111,6 +111,8 @@ pub enum TargetVersionTag {}
 pub enum CategoryTag {}
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum AttachmentTag {}
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum CustomFieldTag {}
 
 pub type IssueId = EntityId<IssueTag>;
 pub type IssueStatusId = EntityId<IssueStatusTag>;
@@ -123,3 +125,4 @@ pub type TimeEntityActivityId = EntityId<TimeEntityActivityTag>;
 pub type TargetVersionId = EntityId<TargetVersionTag>;
 pub type CategoryId = EntityId<CategoryTag>;
 pub type AttachmentId = EntityId<AttachmentTag>;
+pub type CustomFieldId = EntityId<CustomFieldTag>;

@@ -20,6 +20,7 @@ use crate::widgets::theme::FOCUS_BG;
 const GUTTER_TRAILING_LINES: u16 = 1;
 
 /// JournalDetailをStoreで解決した、表示用の値。WidgetはStoreを知らない。
+#[derive(Debug, PartialEq, Eq)]
 pub enum ResolvedJournalDetail {
     Attr {
         field_label: String,
@@ -27,6 +28,14 @@ pub enum ResolvedJournalDetail {
         new_display: String,
     },
     Attachment(JournalDetailAttachmentChange),
+    CustomFieldValueAdded {
+        field_label: String,
+        value: String,
+    },
+    CustomFieldValueDeleted {
+        field_label: String,
+        value: String,
+    },
 }
 
 /// Remote Journalの永続entityとローカルの編集状態を描画用に統合した参照。
@@ -266,11 +275,27 @@ fn create_property_paragraph(
                     ],
                 )
             }
+            ResolvedJournalDetail::CustomFieldValueAdded { field_label, value } => {
+                custom_field_value_spans("journal-detail-value-added", field_label, value)
+            }
+            ResolvedJournalDetail::CustomFieldValueDeleted { field_label, value } => {
+                custom_field_value_spans("journal-detail-value-deleted", field_label, value)
+            }
         };
         lines.push(Line::from(spans).gray());
     }
     lines.push(Line::from(""));
     Paragraph::new(Text::from(lines))
+}
+
+fn custom_field_value_spans(id: &str, field_label: &str, value: &str) -> Vec<Span<'static>> {
+    detail_spans(
+        id,
+        &[
+            ("property", Span::from(field_label.to_string()).bold()),
+            ("value", Span::from(value.to_string()).italic()),
+        ],
+    )
 }
 
 /// 変更内容の1行。`args`の各変数を、文言の中の位置にそのスタイルで埋め込む。
@@ -464,6 +489,39 @@ mod tests {
         let line_count = widget.line_count(width);
 
         render_snapshot("journal_item_attachment_details", width, line_count, widget);
+    }
+
+    #[test]
+    fn snapshot_journal_item_with_custom_field_value_details() {
+        let user = "alice".to_string();
+        let updated_on = local_datetime("2026-01-15T00:00:00+09:00");
+        let details = vec![
+            ResolvedJournalDetail::CustomFieldValueAdded {
+                field_label: "Labels".to_string(),
+                value: "api".to_string(),
+            },
+            ResolvedJournalDetail::CustomFieldValueDeleted {
+                field_label: "Labels".to_string(),
+                value: "docs".to_string(),
+            },
+        ];
+        let notes = "".to_string();
+        let width = 40;
+
+        let mut state = JournalItemWidgetState::new();
+        state.update(width, &user, Some(&updated_on), &notes);
+
+        let journal = create_journal(user, updated_on, &notes);
+        let view = view_of(&journal, &notes, "");
+        let widget = JournalItemWidget::new(view, details, &state, false);
+        let line_count = widget.line_count(width);
+
+        render_snapshot(
+            "journal_item_custom_field_value_details",
+            width,
+            line_count,
+            widget,
+        );
     }
 
     #[test]

@@ -1,6 +1,21 @@
 use reqwest::{Method, StatusCode};
+use serde_json::json;
 
-use crate::support::{press_keys, redmine_api, reseed_redmine, spawn_app, wait_for_text};
+use crate::support::{
+    open_issue_from_initial_popup, press_keys, property_value, redmine_api, redmine_get_json,
+    reseed_redmine, spawn_app, wait_for_text,
+};
+
+/// Issue 1の詳細の先頭から、最後の行（Journal 4のnotes）までのcursor移動の回数より多い回数。
+const J_PRESSES_TO_LAST_JOURNAL: usize = 80;
+
+fn journal_details(issue: &serde_json::Value, journal_id: u64) -> serde_json::Value {
+    issue["issue"]["journals"]
+        .as_array()
+        .and_then(|journals| journals.iter().find(|journal| journal["id"] == journal_id))
+        .map(|journal| journal["details"].clone())
+        .unwrap_or_else(|| panic!("journal {journal_id} is missing\n{issue:#}"))
+}
 
 // Scenario: Issueの取得に失敗すると理由を表示し、rで再試行できる
 #[test]
@@ -30,4 +45,76 @@ fn issue_fetch_failure_shows_the_reason_and_r_retries() {
     let frame = wait_for_text(&mut session, "Feature");
     assert!(frame.contains("issue2"));
     assert!(!frame.contains("404"));
+}
+
+fn custom_field_value(issue: &serde_json::Value, custom_field_id: u64) -> serde_json::Value {
+    issue["issue"]["custom_fields"]
+        .as_array()
+        .and_then(|fields| fields.iter().find(|field| field["id"] == custom_field_id))
+        .map(|field| field["value"].clone())
+        .unwrap_or_else(|| panic!("custom field {custom_field_id} is missing\n{issue:#}"))
+}
+
+// Scenario: Issueを開くと、カスタムフィールドの名前と値を表示する
+#[test]
+fn issue_detail_shows_custom_fields() {
+    // Given 起動直後のIssue選択popupが表示されている
+    reseed_redmine();
+    let mut session = spawn_app();
+
+    // When 一覧の4番目にあるIssue 1を開く
+    open_issue_from_initial_popup(&mut session, 3);
+
+    // Then カスタムフィールドの値が、定義とマスターデータで解釈して表示される
+    let frame = wait_for_text(&mut session, "Reviewers");
+    assert_eq!(
+        property_value(&frame, "Reviewers"),
+        "user1 Fixture, user2 Fixture"
+    );
+    assert_eq!(property_value(&frame, "Release"), "v2.0.0");
+    assert_eq!(property_value(&frame, "Approved"), "Yes");
+    assert_eq!(property_value(&frame, "Component"), "Backend");
+    assert_eq!(property_value(&frame, "Deadline"), "2026/01/20");
+    // And textのフィールドは、最初の行の末尾を`…`にして表示される
+    assert_eq!(property_value(&frame, "Memo"), "first line…");
+    // And RedmineのIssue 1は、画面で確かめたフィールドに同じ値を持っている
+    let issue = redmine_get_json("/issues/1.json");
+    assert_eq!(custom_field_value(&issue, 1), json!(["1001", "1002"]));
+    assert_eq!(custom_field_value(&issue, 2), json!("2"));
+    assert_eq!(custom_field_value(&issue, 6), json!("1"));
+    assert_eq!(custom_field_value(&issue, 7), json!("2"));
+    assert_eq!(custom_field_value(&issue, 5), json!("2026-01-20"));
+    assert_eq!(
+        custom_field_value(&issue, 9),
+        json!("first line\nsecond line")
+    );
+}
+
+// Scenario: Issueを開くと、履歴にカスタムフィールドの変更を表示する
+#[test]
+fn issue_history_shows_custom_field_changes() {
+    // Given 起動直後のIssue選択popupが表示されている
+    reseed_redmine();
+    let mut session = spawn_app();
+
+    // When 一覧の4番目にあるIssue 1を開き、末尾の履歴までcursorを下げる
+    open_issue_from_initial_popup(&mut session, 3);
+    wait_for_text(&mut session, "Reviewers");
+    press_keys(&mut session, &["j"; J_PRESSES_TO_LAST_JOURNAL]);
+
+    // Then 単一値のフィールドの変更は、属性の変更と同じ文言で表示される
+    let frame = wait_for_text(&mut session, "Severity changed from Medium to High");
+    // And multipleのフィールドは、値ごとの追加と削除として表示される
+    assert!(frame.contains("Labels api added"), "{frame}");
+    assert!(frame.contains("Labels docs deleted"), "{frame}");
+    // And RedmineのJournal 4は、画面に表示した変更をカスタムフィールドの変更として持っている
+    let issue = redmine_get_json("/issues/1.json?include=journals");
+    assert_eq!(
+        journal_details(&issue, 4),
+        json!([
+            { "property": "cf", "name": "3", "old_value": "Medium", "new_value": "High" },
+            { "property": "cf", "name": "4", "old_value": null, "new_value": "api" },
+            { "property": "cf", "name": "4", "old_value": "docs", "new_value": null },
+        ])
+    );
 }

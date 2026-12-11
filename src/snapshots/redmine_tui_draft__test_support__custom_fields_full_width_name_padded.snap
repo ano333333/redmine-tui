@@ -1,0 +1,7 @@
+---
+source: src/test_support.rs
+expression: describe_buffer(terminal.backend().buffer())
+---
+area=Rect { x: 0, y: 0, width: 40, height: 2 }
+00: "│ Aと て も 長 い …  value                   " | 0:"│" fg=Rgb(74, 83, 102) bg=Reset mod=NONE, 2:"A" fg=Rgb(128, 138, 158) bg=Reset mod=NONE, 3:"と" fg=Rgb(128, 138, 158) bg=Reset mod=NONE, 5:"て" fg=Rgb(128, 138, 158) bg=Reset mod=NONE, 7:"も" fg=Rgb(128, 138, 158) bg=Reset mod=NONE, 9:"長" fg=Rgb(128, 138, 158) bg=Reset mod=NONE, 11:"い" fg=Rgb(128, 138, 158) bg=Reset mod=NONE, 13:"…" fg=Rgb(128, 138, 158) bg=Reset mod=NONE, 14:" " fg=Rgb(128, 138, 158) bg=Reset mod=NONE, 15:" " fg=Rgb(128, 138, 158) bg=Reset mod=NONE, 16:"v" fg=Reset bg=Reset mod=NONE, 17:"a" fg=Reset bg=Reset mod=NONE, 18:"l" fg=Reset bg=Reset mod=NONE, 19:"u" fg=Reset bg=Reset mod=NONE, 20:"e" fg=Reset bg=Reset mod=NONE
+01: "                                        "

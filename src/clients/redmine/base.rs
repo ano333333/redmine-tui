@@ -3,8 +3,8 @@ use serde::Serialize;
 use std::num::NonZeroUsize;
 
 use crate::entities::{
-    Category, IssueAggregate, IssueChild, IssueStatus, Priority, Project, ProjectIssuesPage,
-    TargetVersion, TimeEntityActivity, Tracker, User,
+    Category, CustomField, IssueAggregate, IssueChild, IssueStatus, Priority, Project,
+    ProjectIssuesPage, TargetVersion, TimeEntityActivity, Tracker, User,
 };
 use chrono::{DateTime, Local};
 
@@ -86,6 +86,10 @@ pub trait RedmineClient {
     fn get_categories(
         &self,
     ) -> impl std::future::Future<Output = Result<Vec<Category>, RedmineClientError>> + Send;
+    /// Issue用のカスタムフィールドの定義だけを返す。
+    fn get_custom_fields(
+        &self,
+    ) -> impl std::future::Future<Output = Result<Vec<CustomField>, RedmineClientError>> + Send;
     fn get_issue(
         &self,
         id: IssueId,

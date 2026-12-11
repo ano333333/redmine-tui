@@ -3140,6 +3140,7 @@ dependencies = [
  "tracing-web",
  "tui-markdown",
  "unic-langid",
+ "unicode-width",
  "uuid",
  "wasm-bindgen",
  "wasm-bindgen-futures",

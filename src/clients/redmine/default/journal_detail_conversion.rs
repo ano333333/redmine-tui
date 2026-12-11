@@ -1,4 +1,4 @@
-//! RedmineのJournal detail JSONで表されるIssue属性と添付ファイルの変更をdomain型へ変換する。
+//! RedmineのJournal detail JSONで表されるIssue属性・添付ファイル・カスタムフィールドの変更をdomain型へ変換する。
 
 use std::num::ParseIntError;
 use std::str::FromStr;
@@ -7,8 +7,9 @@ use serde::Deserialize;
 
 use crate::clients::redmine::RedmineClientError;
 use crate::vos::{
-    AttachmentId, IssueStatusId, JournalDetail, JournalDetailAttachment,
-    JournalDetailAttachmentChange, JournalDetailAttr, PriorityId, ProjectId, TrackerId, UserId,
+    AttachmentId, CustomFieldId, IssueStatusId, JournalDetail, JournalDetailAttachment,
+    JournalDetailAttachmentChange, JournalDetailAttr, JournalDetailCustomField, PriorityId,
+    ProjectId, TrackerId, UserId,
 };
 
 use super::value_conversion;
@@ -16,7 +17,7 @@ use super::value_conversion;
 /// RedmineのJournal detailレスポンスを受け取る中間DTO。
 ///
 /// `old_value`と`new_value`はRedmineが省略することがあるため、ドメイン型への
-/// 変換時に空文字列へ正規化する。
+/// 変換時に空文字列または`None`へ正規化する。
 #[derive(Deserialize)]
 pub(super) struct RedmineJournalDetail {
     pub(super) property: String,
@@ -27,7 +28,7 @@ pub(super) struct RedmineJournalDetail {
 
 /// Journal detail DTOを、対応する変更内容へ変換する。
 ///
-/// `property`が`attr`と`attachment`以外のdetailは、このクライアントの変換対象外として
+/// `property`が`attr`・`attachment`・`cf`以外のdetailは、このクライアントの変換対象外として
 /// 正常に読み飛ばし、`Ok(None)`を返す。
 pub(super) fn try_into_domain(
     detail: RedmineJournalDetail,
@@ -37,6 +38,7 @@ pub(super) fn try_into_domain(
         "attachment" => {
             convert_attachment(detail).map(|attachment| Some(JournalDetail::Attachment(attachment)))
         }
+        "cf" => convert_custom_field(detail).map(|field| Some(JournalDetail::CustomField(field))),
         _ => Ok(None),
     }
 }
@@ -65,6 +67,17 @@ fn convert_attachment(
         }
     };
     Ok(JournalDetailAttachment { id, change })
+}
+
+/// カスタムフィールドIDが数値でない場合は[`RedmineClientError::Client`]を返す。
+fn convert_custom_field(
+    detail: RedmineJournalDetail,
+) -> Result<JournalDetailCustomField, RedmineClientError> {
+    Ok(JournalDetailCustomField {
+        id: CustomFieldId::new(parse_integer_value(&detail.name, &detail.name)?),
+        old: detail.old_value.filter(|value| !value.is_empty()),
+        new: detail.new_value.filter(|value| !value.is_empty()),
+    })
 }
 
 /// 未対応の属性名、またはID属性に数値以外の値が含まれる場合は

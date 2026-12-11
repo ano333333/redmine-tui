@@ -1,8 +1,9 @@
-use super::{block_on, mount_get};
-use crate::clients::redmine::{DefaultRedmineClient, RedmineClient};
+use super::{block_on, expect_error, mount_get};
+use crate::clients::redmine::{DefaultRedmineClient, RedmineClient, RedmineClientError};
+use crate::entities::{CustomValue, IssueCustomValue};
 use crate::vos::{
-    AttachmentId, IssueId, JournalDetail, JournalDetailAttachment, JournalDetailAttr, JournalId,
-    UserId,
+    AttachmentId, CustomFieldId, IssueId, JournalDetail, JournalDetailAttachment,
+    JournalDetailAttr, JournalId, UserId,
 };
 
 #[test]
@@ -191,4 +192,92 @@ fn get_issue_converts_ids_above_u16_range() {
         journal.details[1],
         JournalDetail::Attachment(JournalDetailAttachment { id, .. }) if id == AttachmentId::new(70003)
     ));
+}
+
+fn issue_json_with_custom_fields(custom_fields: &str) -> String {
+    format!(
+        r#"{{
+            "issue": {{
+                "id": 42,
+                "subject": "Fix login",
+                "author": {{"id": 1000}},
+                "created_on": "2026-08-18T12:00:00Z",
+                "updated_on": "2026-08-18T13:00:00Z",
+                "project": {{"id": 10}},
+                "tracker": {{"id": 2}},
+                "status": {{"id": 1}},
+                "priority": {{"id": 5}},
+                "done_ratio": 30{custom_fields}
+            }}
+        }}"#
+    )
+}
+
+#[test]
+fn get_issue_without_custom_fields_key_has_no_custom_values() {
+    let mock_server = block_on(wiremock::MockServer::start());
+    mount_get(
+        &mock_server,
+        "/issues/42.json",
+        200,
+        &issue_json_with_custom_fields(""),
+    );
+    let client = DefaultRedmineClient::new(mock_server.uri(), "secret-token");
+
+    let fetched = block_on(client.get_issue(IssueId::new(42))).unwrap();
+
+    assert_eq!(fetched.aggregate.custom_values, vec![]);
+}
+
+#[test]
+fn get_issue_converts_null_multiple_custom_value_to_empty_values() {
+    let mock_server = block_on(wiremock::MockServer::start());
+    mount_get(
+        &mock_server,
+        "/issues/42.json",
+        200,
+        &issue_json_with_custom_fields(
+            r#", "custom_fields": [{"id": 1, "name": "Reviewers", "multiple": true, "value": null}]"#,
+        ),
+    );
+    let client = DefaultRedmineClient::new(mock_server.uri(), "secret-token");
+
+    let fetched = block_on(client.get_issue(IssueId::new(42))).unwrap();
+
+    assert_eq!(
+        fetched.aggregate.custom_values,
+        vec![IssueCustomValue {
+            id: CustomFieldId::new(1),
+            value: CustomValue::Multiple(vec![]),
+        }]
+    );
+}
+
+#[test]
+fn get_issue_rejects_custom_value_whose_shape_does_not_match_multiple() {
+    let cases = [
+        r#", "custom_fields": [{"id": 1, "name": "Reviewers", "multiple": true, "value": "1001"}]"#,
+        r#", "custom_fields": [{"id": 3, "name": "Severity", "value": ["High"]}]"#,
+    ];
+
+    for custom_fields in cases {
+        let mock_server = block_on(wiremock::MockServer::start());
+        mount_get(
+            &mock_server,
+            "/issues/42.json",
+            200,
+            &issue_json_with_custom_fields(custom_fields),
+        );
+        let client = DefaultRedmineClient::new(mock_server.uri(), "secret-token");
+
+        let error = expect_error(
+            block_on(client.get_issue(IssueId::new(42))),
+            "mismatched custom value was accepted",
+        );
+
+        assert!(
+            matches!(error, RedmineClientError::Client { .. }),
+            "unexpected error for {custom_fields}: {error:?}"
+        );
+    }
 }

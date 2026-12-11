@@ -1,16 +1,21 @@
 //! fixtureのYAMLを読み込み、Redmineのdomain dataへ変換する。
 
+use std::collections::BTreeMap;
+
 use chrono::{DateTime, Local, NaiveDate, TimeZone};
 use yaml_rust::{Yaml, YamlLoader};
 
 use crate::entities::{Attachment, Issue, IssueAggregate, Journal};
 use crate::entities::{
-    Category, IssueStatus, Priority, Project, TargetVersion, TimeEntityActivity, Tracker, User,
+    Category, CustomField, CustomFieldFormat, CustomFieldPossibleValue, CustomValue,
+    IssueCustomValue, IssueStatus, Priority, Project, TargetVersion, TimeEntityActivity, Tracker,
+    User,
 };
 use crate::vos::{
-    AttachmentId, CategoryId, EntityIdValue, IssueId, IssueStatusId, JournalDetail,
-    JournalDetailAttachment, JournalDetailAttachmentChange, JournalDetailAttr, JournalId,
-    PriorityId, ProjectId, TargetVersionId, TimeEntityActivityId, TrackerId, UserId,
+    AttachmentId, CategoryId, CustomFieldId, EntityIdValue, IssueId, IssueStatusId, JournalDetail,
+    JournalDetailAttachment, JournalDetailAttachmentChange, JournalDetailAttr,
+    JournalDetailCustomField, JournalId, PriorityId, ProjectId, TargetVersionId,
+    TimeEntityActivityId, TrackerId, UserId,
 };
 
 fn parse_yaml(yaml: &str) -> Yaml {
@@ -172,6 +177,22 @@ pub fn parse_journal_detail_yaml(yaml: &yaml_rust::Yaml) -> JournalDetail {
                 _ => panic!("attachment detail must have exactly one of old or new"),
             },
         }),
+        // seederがnameを文字列で読むため、IDも文字列で書く。
+        "cf" => JournalDetail::CustomField(JournalDetailCustomField {
+            id: CustomFieldId::new(
+                as_string(yaml, "name")
+                    .parse()
+                    .expect("custom field detail name must be an id"),
+            ),
+            old: yaml["old"]
+                .as_str()
+                .filter(|value| !value.is_empty())
+                .map(str::to_string),
+            new: yaml["new"]
+                .as_str()
+                .filter(|value| !value.is_empty())
+                .map(str::to_string),
+        }),
         detail_type => panic!("unsupported journal detail type: {}", detail_type),
     }
 }
@@ -300,7 +321,36 @@ pub fn parse_issue(id: IssueId, yaml: &str) -> IssueAggregate {
         // Journalは別のfixtureファイルで管理しており、Issueのfixtureには含めない。
         journals: vec![],
         attachments: vec![],
+        custom_values: parse_issue_custom_values(&yaml),
     }
+}
+
+fn parse_issue_custom_values(yaml: &Yaml) -> Vec<IssueCustomValue> {
+    yaml["custom_fields"]
+        .as_vec()
+        .into_iter()
+        .flatten()
+        .map(|entry| {
+            let value = match &entry["value"] {
+                Yaml::Array(values) => CustomValue::Multiple(
+                    values
+                        .iter()
+                        .map(|value| {
+                            value
+                                .as_str()
+                                .expect("custom field values must be strings")
+                                .to_string()
+                        })
+                        .collect(),
+                ),
+                _ => CustomValue::Single(as_string(entry, "value")),
+            };
+            IssueCustomValue {
+                id: CustomFieldId::new(as_integer::<u32>(entry, "id")),
+                value,
+            }
+        })
+        .collect()
 }
 
 fn parse_master_entries<T>(yaml: &Yaml, key: &str, parse: impl Fn(&Yaml) -> T) -> Vec<T> {
@@ -382,17 +432,109 @@ pub fn parse_time_entity_activities(yaml: &str) -> Vec<TimeEntityActivity> {
     })
 }
 
+/// `customized_type`がないエントリはIssue用として扱う。
+fn issue_custom_field_entries(yaml: &Yaml) -> impl Iterator<Item = &Yaml> {
+    yaml["custom_fields"]
+        .as_vec()
+        .expect("no custom_fields")
+        .iter()
+        .filter(|entry| entry["customized_type"].as_str().unwrap_or("issue") == "issue")
+}
+
+pub fn parse_issue_custom_fields(yaml: &str) -> Vec<CustomField> {
+    let yaml = parse_yaml(yaml);
+    issue_custom_field_entries(&yaml)
+        .map(|entry| {
+            let format = CustomFieldFormat::from(as_string(entry, "field_format").as_str());
+            let possible_values = custom_field_possible_values(entry, &format);
+            CustomField {
+                id: CustomFieldId::new(as_integer::<u32>(entry, "id")),
+                name: as_string(entry, "name"),
+                format,
+                multiple: entry["multiple"].as_bool().unwrap_or(false),
+                possible_values,
+            }
+        })
+        .collect()
+}
+
+/// Issue用の定義ごとに、有効なトラッカーを返す。
+pub fn parse_issue_custom_field_trackers(yaml: &str) -> BTreeMap<CustomFieldId, Vec<TrackerId>> {
+    let yaml = parse_yaml(yaml);
+    issue_custom_field_entries(&yaml)
+        .map(|entry| {
+            let tracker_ids = entry["tracker_ids"]
+                .as_vec()
+                .into_iter()
+                .flatten()
+                .map(|id| {
+                    TrackerId::new(
+                        id.as_i64()
+                            .and_then(|id| u32::try_from(id).ok())
+                            .expect("tracker_ids must be ids"),
+                    )
+                })
+                .collect();
+            (
+                CustomFieldId::new(as_integer::<u32>(entry, "id")),
+                tracker_ids,
+            )
+        })
+        .collect()
+}
+
+/// fixtureの定義をseedしたRedmineが、`GET /custom_fields.json`で返す選択肢を組み立てる。
+fn custom_field_possible_values(
+    entry: &Yaml,
+    format: &CustomFieldFormat,
+) -> Vec<CustomFieldPossibleValue> {
+    let possible_value = |value: String, label: String| CustomFieldPossibleValue { value, label };
+    match format {
+        // Redmineはboolの選択肢を保存せず、`1`と`0`に表示名を付けて返す。seedしたRedmineの英語の表示名に揃える。
+        CustomFieldFormat::Bool => vec![
+            possible_value("1".to_string(), "Yes".to_string()),
+            possible_value("0".to_string(), "No".to_string()),
+        ],
+        CustomFieldFormat::Enumeration => entry["enumerations"]
+            .as_vec()
+            .into_iter()
+            .flatten()
+            .map(|enumeration| {
+                possible_value(
+                    as_integer::<u32>(enumeration, "id").to_string(),
+                    as_string(enumeration, "name"),
+                )
+            })
+            .collect(),
+        _ => entry["possible_values"]
+            .as_vec()
+            .into_iter()
+            .flatten()
+            .map(|value| {
+                let value = value.as_str().expect("possible_values must be strings");
+                possible_value(value.to_string(), value.to_string())
+            })
+            .collect(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::{
-        parse_categories, parse_issue, parse_issue_statuses, parse_journal,
-        parse_journal_detail_yaml, parse_priorities, parse_projects, parse_target_versions,
-        parse_time_entity_activities, parse_trackers, parse_users, parse_yaml,
+        parse_categories, parse_issue, parse_issue_custom_field_trackers,
+        parse_issue_custom_fields, parse_issue_statuses, parse_journal, parse_journal_detail_yaml,
+        parse_priorities, parse_projects, parse_target_versions, parse_time_entity_activities,
+        parse_trackers, parse_users, parse_yaml,
     };
+    use crate::entities::{
+        CustomField, CustomFieldFormat, CustomFieldPossibleValue, CustomValue, IssueCustomValue,
+    };
+    use crate::vos::TrackerId;
     use crate::vos::{
-        AttachmentId, IssueId, IssueStatusId, JournalDetail, JournalDetailAttachmentChange,
-        JournalDetailAttr, JournalId,
+        AttachmentId, CustomFieldId, IssueId, IssueStatusId, JournalDetail,
+        JournalDetailAttachmentChange, JournalDetailAttr, JournalDetailCustomField, JournalId,
     };
+    use std::collections::BTreeMap;
 
     #[test]
     fn parse_master_fixtures_preserves_order_and_values() {
@@ -435,6 +577,118 @@ mod tests {
     }
 
     #[test]
+    fn parse_issue_custom_fields_builds_possible_values_like_redmine() {
+        let yaml = r#"
+custom_fields:
+  - id: 1
+    name: Reviewers
+    field_format: user
+    multiple: true
+  - id: 3
+    name: Severity
+    field_format: list
+    possible_values: [Low, High]
+  - id: 6
+    name: Approved
+    field_format: bool
+  - id: 7
+    name: Component
+    field_format: enumeration
+    enumerations:
+      - id: 2
+        name: Backend
+"#;
+
+        assert_eq!(
+            parse_issue_custom_fields(yaml),
+            vec![
+                CustomField {
+                    id: CustomFieldId::new(1),
+                    name: "Reviewers".to_string(),
+                    format: CustomFieldFormat::User,
+                    multiple: true,
+                    possible_values: vec![],
+                },
+                CustomField {
+                    id: CustomFieldId::new(3),
+                    name: "Severity".to_string(),
+                    format: CustomFieldFormat::List,
+                    multiple: false,
+                    possible_values: vec![
+                        possible_value("Low", "Low"),
+                        possible_value("High", "High")
+                    ],
+                },
+                CustomField {
+                    id: CustomFieldId::new(6),
+                    name: "Approved".to_string(),
+                    format: CustomFieldFormat::Bool,
+                    multiple: false,
+                    possible_values: vec![possible_value("1", "Yes"), possible_value("0", "No")],
+                },
+                CustomField {
+                    id: CustomFieldId::new(7),
+                    name: "Component".to_string(),
+                    format: CustomFieldFormat::Enumeration,
+                    multiple: false,
+                    possible_values: vec![possible_value("2", "Backend")],
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn parse_issue_custom_fields_skips_fields_of_other_customized_types() {
+        let yaml = r#"
+custom_fields:
+  - id: 10
+    name: Build
+    field_format: string
+    customized_type: issue
+  - id: 11
+    name: Department
+    field_format: string
+    customized_type: user
+"#;
+
+        let ids = parse_issue_custom_fields(yaml)
+            .into_iter()
+            .map(|field| field.id)
+            .collect::<Vec<_>>();
+        assert_eq!(ids, vec![CustomFieldId::new(10)]);
+    }
+
+    #[test]
+    fn parse_issue_custom_field_trackers_reads_tracker_ids_of_issue_fields() {
+        let yaml = r#"
+custom_fields:
+  - id: 10
+    name: Build
+    field_format: string
+    tracker_ids: [1, 3]
+  - id: 11
+    name: Department
+    field_format: string
+    customized_type: user
+"#;
+
+        assert_eq!(
+            parse_issue_custom_field_trackers(yaml),
+            BTreeMap::from([(
+                CustomFieldId::new(10),
+                vec![TrackerId::new(1), TrackerId::new(3)]
+            )])
+        );
+    }
+
+    fn possible_value(value: &str, label: &str) -> CustomFieldPossibleValue {
+        CustomFieldPossibleValue {
+            value: value.to_string(),
+            label: label.to_string(),
+        }
+    }
+
+    #[test]
     fn parse_issue_reads_fields_from_yaml_string() {
         let aggregate = parse_issue(IssueId::new(1), include_str!("../../datas/issues/1.yml"));
         assert_eq!(aggregate.issue.id, IssueId::new(1));
@@ -445,6 +699,50 @@ mod tests {
         assert_eq!(aggregate.done_ratio, 100);
         assert_eq!(aggregate.parent_id, Some(IssueId::new(3)));
     }
+
+    #[test]
+    fn parse_issue_reads_custom_values_by_value_shape() {
+        let yaml = format!(
+            "{ISSUE_YAML_WITHOUT_CUSTOM_FIELDS}custom_fields:\n  - id: 4\n    value: [ui, api]\n  - id: 3\n    value: High\n"
+        );
+
+        let aggregate = parse_issue(IssueId::new(1), &yaml);
+
+        assert_eq!(
+            aggregate.custom_values,
+            vec![
+                IssueCustomValue {
+                    id: CustomFieldId::new(4),
+                    value: CustomValue::Multiple(vec!["ui".to_string(), "api".to_string()]),
+                },
+                IssueCustomValue {
+                    id: CustomFieldId::new(3),
+                    value: CustomValue::Single("High".to_string()),
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn parse_issue_without_custom_fields_has_no_custom_values() {
+        let aggregate = parse_issue(IssueId::new(1), ISSUE_YAML_WITHOUT_CUSTOM_FIELDS);
+
+        assert_eq!(aggregate.custom_values, vec![]);
+    }
+
+    const ISSUE_YAML_WITHOUT_CUSTOM_FIELDS: &str = "\
+id: 1
+subject: issue1
+author_id: 1001
+created_on: 2026-01-01
+updated_on: 2026-01-04
+project_id: 1
+tracker_id: 1
+status_id: 3
+priority_id: 1
+done_ratio: 0
+description: \"\"
+";
 
     #[test]
     #[should_panic(expected = "issue id mismatch: 1 != 2")]
@@ -518,6 +816,23 @@ mod tests {
             attachment.change,
             JournalDetailAttachmentChange::Deleted {
                 filename: "sample.png".to_string()
+            }
+        );
+    }
+
+    #[test]
+    fn parse_journal_detail_reads_custom_field_change() {
+        let yaml = parse_yaml("type: cf\nname: '4'\nold: docs\nnew: ''");
+
+        let JournalDetail::CustomField(field) = parse_journal_detail_yaml(&yaml) else {
+            panic!("custom field detail was not parsed");
+        };
+        assert_eq!(
+            field,
+            JournalDetailCustomField {
+                id: CustomFieldId::new(4),
+                old: Some("docs".to_string()),
+                new: None,
             }
         );
     }

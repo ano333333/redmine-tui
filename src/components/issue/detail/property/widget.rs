@@ -6,6 +6,7 @@ use ratatui::layout::{Constraint, Direction, Layout, Rect};
 use ratatui::style::{Style, Stylize};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Paragraph, Widget};
+use unicode_width::UnicodeWidthStr;
 
 use crate::i18n::tr;
 use crate::vos::IssueId;
@@ -13,7 +14,7 @@ use crate::widgets::gutter::{GUTTER_WIDTH, Gutter, indented_area};
 use crate::widgets::theme::{ACCENT, FOCUS_BG, MUTED};
 
 /// ラベル列の表示幅(全角換算)。値はこの位置から始まる。
-const LABEL_WIDTH: usize = 14;
+pub(in crate::components::issue::detail) const LABEL_WIDTH: usize = 14;
 /// プロパティの論理的な項目数。FocusStateのLINE_COUNTと一致させる。
 const FIELD_COUNT: usize = 15;
 /// 2カラムに畳んだときの左カラムの表示行数。
@@ -23,7 +24,7 @@ const COLUMN_GAP: u16 = 2;
 /// 2カラムに畳んで表示できる最小の本文幅。これ未満は1カラムへフォールバックする。
 const TWO_COLUMN_MIN_WIDTH: u16 = 64;
 /// 縦線を引かない末尾の余白行。次のブロックとの区切りになる。
-const GUTTER_TRAILING_LINES: u16 = 1;
+pub(in crate::components::issue::detail) const GUTTER_TRAILING_LINES: u16 = 1;
 
 pub struct PropertyWidget<'a> {
     id: IssueId,
@@ -85,7 +86,7 @@ fn is_two_column(width: u16) -> bool {
 }
 
 /// 描画領域を左右2カラム + 間の余白に割る。
-fn split_columns(area: Rect) -> std::rc::Rc<[Rect]> {
+pub(in crate::components::issue::detail) fn split_columns(area: Rect) -> std::rc::Rc<[Rect]> {
     Layout::default()
         .direction(Direction::Horizontal)
         .constraints([
@@ -289,12 +290,9 @@ impl<'a> PropertyField<'a> {
     }
 }
 
-/// ラベルを表示幅 LABEL_WIDTH まで空白で埋める。全角文字は2桁として数える。
-fn pad_label(label: &str) -> String {
-    let display_width: usize = label
-        .chars()
-        .map(|c| if c.is_ascii() { 1 } else { 2 })
-        .sum();
+/// ラベルを表示幅 LABEL_WIDTH まで空白で埋める。
+pub(in crate::components::issue::detail) fn pad_label(label: &str) -> String {
+    let display_width = label.width();
     format!(
         "{}{}",
         label,

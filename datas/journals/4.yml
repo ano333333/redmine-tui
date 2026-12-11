@@ -1,0 +1,16 @@
+id: 4
+issue_id: 1
+user: user1
+updated_on: 2026-01-03
+notes:
+details:
+  - type: cf
+    name: "3"
+    old: Medium
+    new: High
+  - type: cf
+    name: "4"
+    new: api
+  - type: cf
+    name: "4"
+    old: docs

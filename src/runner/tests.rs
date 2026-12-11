@@ -27,7 +27,7 @@ use std::{
 use crate::clients::redmine::base::FetchedIssue;
 use crate::clients::redmine::{IssueUpdate, RedmineClient, RedmineClientError, RedmineHttpError};
 use crate::entities::{
-    Category, IssueAggregate, IssueStatus, Journal, Priority, Project, TargetVersion,
+    Category, CustomField, IssueAggregate, IssueStatus, Journal, Priority, Project, TargetVersion,
     TimeEntityActivity, Tracker, User,
 };
 use crate::stores::{IssueAction, JournalAction, JournalFetchedAction};
@@ -1163,6 +1163,10 @@ impl FailingClient {
 
 impl RedmineClientStub for FailingClient {
     async fn get_categories(&self) -> std::result::Result<Vec<Category>, RedmineClientError> {
+        Err(self.unauthorized())
+    }
+
+    async fn get_custom_fields(&self) -> std::result::Result<Vec<CustomField>, RedmineClientError> {
         Err(self.unauthorized())
     }
 

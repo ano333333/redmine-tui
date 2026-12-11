@@ -15,3 +15,26 @@ done_ratio: 100
 category_id: 1
 parent_id: 3
 description: ""
+custom_fields:
+  - id: 1
+    value: ["1001", "1002"]
+  - id: 2
+    value: "2"
+  - id: 3
+    value: High
+  - id: 4
+    value: [ui, api]
+  - id: 5
+    value: "2026-01-20"
+  - id: 6
+    value: "1"
+  - id: 7
+    value: "2"
+  - id: 8
+    value: "5"
+  - id: 9
+    value: |-
+      first line
+      second line
+  - id: 10
+    value: "2026.01.03-rc1"
