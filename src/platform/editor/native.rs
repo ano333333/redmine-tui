@@ -2,7 +2,7 @@ use std::{
     env, fs,
     future::Future,
     io::Result,
-    path::PathBuf,
+    path::{Path, PathBuf},
     process::{Child, Command, ExitStatus},
     task::Poll,
     time::{SystemTime, UNIX_EPOCH},
@@ -113,7 +113,7 @@ impl Drop for NativeEditorSession {
     }
 }
 
-fn editor_path(temp_dir: &PathBuf) -> PathBuf {
+fn editor_path(temp_dir: &Path) -> PathBuf {
     let filename = format!(
         "redmine-tui-editor-{}.md",
         SystemTime::now()

@@ -101,10 +101,10 @@ fn run_terminal_operations(
     // 途中の失敗後もraw modeを戻せるよう、後続のterminal復帰操作はすべて試みる。
     let mut first_error = None;
     for operation in operations {
-        if let Err(error) = operation() {
-            if first_error.is_none() {
-                first_error = Some(error);
-            }
+        if let Err(error) = operation()
+            && first_error.is_none()
+        {
+            first_error = Some(error);
         }
     }
     first_error.map_or(Ok(()), Err)
@@ -116,8 +116,8 @@ fn run_terminal_operations_with_rollback(
         &mut dyn FnMut() -> io::Result<()>,
     )],
 ) -> io::Result<()> {
-    let mut completed = 0;
-    for (operation, _) in operations.iter_mut() {
+    for completed in 0..operations.len() {
+        let (operation, _) = &mut operations[completed];
         if let Err(error) = operation() {
             // 中途状態のterminalをTUIで操作可能な状態へ戻すため、完了済みの操作だけを逆順に戻す。
             for (_, rollback) in operations[..completed].iter_mut().rev() {
@@ -125,7 +125,6 @@ fn run_terminal_operations_with_rollback(
             }
             return Err(error);
         }
-        completed += 1;
     }
     Ok(())
 }

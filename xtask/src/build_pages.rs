@@ -134,11 +134,12 @@ fn index_root_references(index: &str) -> Vec<String> {
     let mut start = 0;
     while start + 1 < chars.len() {
         let quote = chars[start];
-        if (quote == '\'' || quote == '"') && chars[start + 1] == '/' {
-            if let Some(end) = chars[start + 2..].iter().position(|ch| *ch == quote) {
-                references.push(chars[start + 1..start + 2 + end].iter().collect());
-                start += end + 2;
-            }
+        if (quote == '\'' || quote == '"')
+            && chars[start + 1] == '/'
+            && let Some(end) = chars[start + 2..].iter().position(|ch| *ch == quote)
+        {
+            references.push(chars[start + 1..start + 2 + end].iter().collect());
+            start += end + 2;
         }
         start += 1;
     }

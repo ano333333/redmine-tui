@@ -20,7 +20,7 @@ use crate::vos::{
 
 fn parse_yaml(yaml: &str) -> Yaml {
     let yaml_all = YamlLoader::load_from_str(yaml).expect("");
-    yaml_all.iter().next().unwrap().clone()
+    yaml_all.first().unwrap().clone()
 }
 
 fn as_integer<T>(yaml: &Yaml, key: &str) -> T
@@ -30,7 +30,7 @@ where
 {
     yaml[key]
         .as_i64()
-        .expect(format!("no {}", key).as_str())
+        .unwrap_or_else(|| panic!("no {}", key))
         .try_into()
         .unwrap()
 }
@@ -38,18 +38,18 @@ where
 fn as_string(yaml: &Yaml, key: &str) -> String {
     yaml[key]
         .as_str()
-        .expect(format!("no {}", key).as_str())
+        .unwrap_or_else(|| panic!("no {}", key))
         .to_string()
 }
 
 fn as_bool(yaml: &Yaml, key: &str) -> bool {
-    yaml[key].as_bool().expect(format!("no {}", key).as_str())
+    yaml[key].as_bool().unwrap_or_else(|| panic!("no {}", key))
 }
 
 fn as_local_datetime(yaml: &Yaml, key: &str) -> DateTime<Local> {
-    let str = yaml[key].as_str().expect(format!("no {}", key).as_str());
+    let str = yaml[key].as_str().unwrap_or_else(|| panic!("no {}", key));
     let naive_date = NaiveDate::parse_from_str(str, "%Y-%m-%d")
-        .expect(format!("failed to parse {} as naive datetime: {}", key, str).as_str());
+        .unwrap_or_else(|_| panic!("failed to parse {} as naive datetime: {}", key, str));
     let naive_datetime = naive_date.and_hms_opt(0, 0, 0).unwrap();
     Local.from_local_datetime(&naive_datetime).single().unwrap()
 }
@@ -67,7 +67,7 @@ fn as_f64_option(yaml: &Yaml, key: &str) -> Option<f64> {
 fn as_local_datetime_option(yaml: &Yaml, key: &str) -> Option<DateTime<Local>> {
     yaml[key].as_str().map(|s| {
         let naive_date = NaiveDate::parse_from_str(s, "%Y-%m-%d")
-            .expect(format!("failed to parse {} as naive datetime: {}", key, s).as_str());
+            .unwrap_or_else(|_| panic!("failed to parse {} as naive datetime: {}", key, s));
         let naive_datetime = naive_date.and_hms_opt(0, 0, 0).unwrap();
         Local.from_local_datetime(&naive_datetime).single().unwrap()
     })
@@ -80,7 +80,7 @@ pub fn parse_journal(id: JournalId, issue_id: IssueId, yaml: &str) -> Journal {
 }
 
 fn parse_journal_yaml_value(id: JournalId, issue_id: IssueId, yaml: &Yaml) -> Journal {
-    let parsed_id = as_integer::<u32>(&yaml, "id");
+    let parsed_id = as_integer::<u32>(yaml, "id");
     assert_eq!(
         parsed_id,
         id.get(),
@@ -88,7 +88,7 @@ fn parse_journal_yaml_value(id: JournalId, issue_id: IssueId, yaml: &Yaml) -> Jo
         parsed_id,
         id
     );
-    let parsed_issue_id = as_integer::<u32>(&yaml, "issue_id");
+    let parsed_issue_id = as_integer::<u32>(yaml, "issue_id");
     assert_eq!(
         parsed_issue_id,
         issue_id.get(),
@@ -96,8 +96,8 @@ fn parse_journal_yaml_value(id: JournalId, issue_id: IssueId, yaml: &Yaml) -> Jo
         parsed_issue_id,
         issue_id
     );
-    let user = as_string(&yaml, "user");
-    let updated_on = Some(as_local_datetime(&yaml, "updated_on"));
+    let user = as_string(yaml, "user");
+    let updated_on = Some(as_local_datetime(yaml, "updated_on"));
     let notes = yaml["notes"].as_str().unwrap_or_default().to_string();
     let details = yaml["details"]
         .as_vec()
@@ -356,7 +356,7 @@ fn parse_issue_custom_values(yaml: &Yaml) -> Vec<IssueCustomValue> {
 fn parse_master_entries<T>(yaml: &Yaml, key: &str, parse: impl Fn(&Yaml) -> T) -> Vec<T> {
     yaml[key]
         .as_vec()
-        .expect(format!("no {}", key).as_str())
+        .unwrap_or_else(|| panic!("no {}", key))
         .iter()
         .map(parse)
         .collect()

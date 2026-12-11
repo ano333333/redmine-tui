@@ -87,7 +87,7 @@ mod tests {
     #[test]
     fn char_key_clone_preserves_identity() {
         let a = KeyEvent::new(KeyCode::Char('e'), KeyModifiers::none());
-        let cloned = a.clone();
+        let cloned = a;
         assert_eq!(a, cloned);
     }
 
@@ -141,7 +141,7 @@ mod tests {
         );
         assert!(shift_d.modifiers.is_shift());
         assert!(!shift_d.modifiers.is_control());
-        let cloned = shift_d.clone();
+        let cloned = shift_d;
         assert_eq!(shift_d, cloned);
     }
 }

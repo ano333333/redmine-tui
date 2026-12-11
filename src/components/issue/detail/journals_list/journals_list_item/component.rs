@@ -286,7 +286,7 @@ impl JournalsListItemComponent {
         images: &MarkdownImages,
     ) {
         let journal = entry.journal;
-        let notes = display_notes(&journal.notes, &entry.state).to_owned();
+        let notes = display_notes(&journal.notes, entry.state).to_owned();
         self.notes = notes;
         self.state = entry.state.clone();
         self.detail_count = journal.details.len();
@@ -307,7 +307,7 @@ impl JournalsListItemComponent {
             user: &entry.journal.user,
             updated_on: entry.journal.updated_on.as_ref(),
             notes: &self.notes,
-            state_marker: state_marker(&entry.state),
+            state_marker: state_marker(entry.state),
         };
         JournalItemWidget::new(
             view,

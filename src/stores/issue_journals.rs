@@ -466,7 +466,7 @@ impl IssueJournalStates {
     /// JournalActionを適用する。`journals`は対象Issueが所有するJournal本体の一覧である。
     ///
     /// Issue属性のupload中かどうかと、Journalの所有関係は呼び出し側で検査済みとする。
-    pub(super) fn consume_action(&mut self, journals: &mut Vec<Journal>, action: JournalAction) {
+    pub(super) fn consume_action(&mut self, journals: &mut [Journal], action: JournalAction) {
         match action {
             JournalAction::CreateLocal { issue_id } => {
                 if self.local.is_some() {

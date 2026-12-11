@@ -61,7 +61,7 @@ impl IssueComponent {
         let detail_result = self
             .detail
             .as_mut()
-            .and_then(|detail| detail.process_event(event.clone(), dispatcher.clone()))
+            .and_then(|detail| detail.process_event(event, dispatcher.clone()))
             .map(EventProcessResult::Detail);
 
         detail_first(detail_result, || {

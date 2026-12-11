@@ -403,8 +403,10 @@ impl JournalsListComponent {
             }
             line_count += component.line_count(width);
         }
-        if focused_item == JournalItemIdentity::Local && self.local_item.is_some() {
-            let mut position = self.local_item.as_ref().unwrap().get_cursor_position();
+        if focused_item == JournalItemIdentity::Local
+            && let Some(local_item) = self.local_item.as_ref()
+        {
+            let mut position = local_item.get_cursor_position();
             position.y += line_count;
             return position;
         }
@@ -517,7 +519,7 @@ mod tests {
     }
 
     fn entry_state(store: &Store) -> &RemoteJournalState {
-        &store.get_remote_journal(1, 1).state
+        store.get_remote_journal(1, 1).state
     }
 
     fn create_journal(id: u32, notes: impl Into<String>) -> Journal {
