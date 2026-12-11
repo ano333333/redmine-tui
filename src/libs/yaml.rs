@@ -48,8 +48,9 @@ fn as_bool(yaml: &Yaml, key: &str) -> bool {
 
 fn as_local_datetime(yaml: &Yaml, key: &str) -> DateTime<Local> {
     let str = yaml[key].as_str().unwrap_or_else(|| panic!("no {}", key));
-    let naive_date = NaiveDate::parse_from_str(str, "%Y-%m-%d")
-        .unwrap_or_else(|_| panic!("failed to parse {} as naive datetime: {}", key, str));
+    let naive_date = NaiveDate::parse_from_str(str, "%Y-%m-%d").unwrap_or_else(|error| {
+        panic!("failed to parse {key} as naive datetime: {str}: {error:?}")
+    });
     let naive_datetime = naive_date.and_hms_opt(0, 0, 0).unwrap();
     Local.from_local_datetime(&naive_datetime).single().unwrap()
 }
@@ -66,8 +67,9 @@ fn as_f64_option(yaml: &Yaml, key: &str) -> Option<f64> {
 
 fn as_local_datetime_option(yaml: &Yaml, key: &str) -> Option<DateTime<Local>> {
     yaml[key].as_str().map(|s| {
-        let naive_date = NaiveDate::parse_from_str(s, "%Y-%m-%d")
-            .unwrap_or_else(|_| panic!("failed to parse {} as naive datetime: {}", key, s));
+        let naive_date = NaiveDate::parse_from_str(s, "%Y-%m-%d").unwrap_or_else(|error| {
+            panic!("failed to parse {key} as naive datetime: {s}: {error:?}")
+        });
         let naive_datetime = naive_date.and_hms_opt(0, 0, 0).unwrap();
         Local.from_local_datetime(&naive_datetime).single().unwrap()
     })
