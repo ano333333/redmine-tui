@@ -13,18 +13,25 @@ const POPUP_WIDTH: u16 = 31;
 const POPUP_HEIGHT_WITH_CALENDAR: u16 = 17;
 const POPUP_HEIGHT_WITHOUT_CALENDAR: u16 = 8;
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum DatePickerPopupFocus {
+    Year,
+    Month,
+    Day,
+    CalendarButton,
+    Cancel,
+    /// カレンダーはこのfocusの間だけ表示する。
+    Calendar {
+        focused_date: DateTime<Local>,
+    },
+}
+
 pub struct DatePickerPopupWidget<'a> {
     year_textarea: &'a TextArea<'a>,
     month_textarea: &'a TextArea<'a>,
     day_textarea: &'a TextArea<'a>,
-    year_textarea_focused: bool,
-    month_textarea_focused: bool,
-    day_textarea_focused: bool,
-    calendar_button_focused: bool,
-    cancel_button_focused: bool,
+    focus: DatePickerPopupFocus,
     display_start: DateTime<Local>,
-    /// Someの間だけカレンダーを表示する
-    focused_date: Option<DateTime<Local>>,
     selected_date: Option<DateTime<Local>>,
 }
 
@@ -33,26 +40,16 @@ impl<'a> DatePickerPopupWidget<'a> {
         year_textarea: &'a TextArea<'a>,
         month_textarea: &'a TextArea<'a>,
         day_textarea: &'a TextArea<'a>,
-        year_textarea_focused: bool,
-        month_textarea_focused: bool,
-        day_textarea_focused: bool,
-        calendar_button_focused: bool,
-        cancel_button_focused: bool,
+        focus: DatePickerPopupFocus,
         display_start: DateTime<Local>,
-        focused_date: Option<DateTime<Local>>,
         selected_date: Option<DateTime<Local>>,
     ) -> Self {
         Self {
             year_textarea,
             month_textarea,
             day_textarea,
-            year_textarea_focused,
-            month_textarea_focused,
-            day_textarea_focused,
-            calendar_button_focused,
-            cancel_button_focused,
+            focus,
             display_start,
-            focused_date,
             selected_date,
         }
     }
@@ -80,7 +77,11 @@ impl<'a> DatePickerPopupWidget<'a> {
 impl Widget for DatePickerPopupWidget<'_> {
     /// クライアント領域に対する描画(したがってClearの責務がある)
     fn render(self, area: Rect, buf: &mut Buffer) {
-        let calendar_visible = self.focused_date.is_some();
+        let focused_date = match self.focus {
+            DatePickerPopupFocus::Calendar { focused_date } => Some(focused_date),
+            _ => None,
+        };
+        let calendar_visible = focused_date.is_some();
         let area = Self::popup_area(area, calendar_visible);
         if area.width < 3 || area.height < 3 {
             return;
@@ -122,33 +123,33 @@ impl Widget for DatePickerPopupWidget<'_> {
             input_cols[0],
             buf,
             tr!("date-picker-year"),
-            self.year_textarea_focused,
+            self.focus == DatePickerPopupFocus::Year,
         );
         render_textarea(
             self.month_textarea,
             input_cols[1],
             buf,
             tr!("date-picker-month"),
-            self.month_textarea_focused,
+            self.focus == DatePickerPopupFocus::Month,
         );
         render_textarea(
             self.day_textarea,
             input_cols[2],
             buf,
             tr!("date-picker-day"),
-            self.day_textarea_focused,
+            self.focus == DatePickerPopupFocus::Day,
         );
 
         if calendar_visible {
-            MonthlyCalendarWidget::new(self.display_start, self.focused_date, self.selected_date)
+            MonthlyCalendarWidget::new(self.display_start, focused_date, self.selected_date)
                 .render(rows[2], buf);
         }
         render_buttons(
             rows[3],
             buf,
             !calendar_visible,
-            self.calendar_button_focused,
-            self.cancel_button_focused,
+            self.focus == DatePickerPopupFocus::CalendarButton,
+            self.focus == DatePickerPopupFocus::Cancel,
         );
     }
 }
@@ -243,12 +244,7 @@ mod tests {
         textarea
     }
 
-    fn render_popup_snapshot(
-        name: &str,
-        width: u16,
-        height: u16,
-        focused_date: Option<DateTime<Local>>,
-    ) {
+    fn render_popup_snapshot(name: &str, width: u16, height: u16, focus: DatePickerPopupFocus) {
         let year_textarea = textarea_with_value("2026");
         let month_textarea = textarea_with_value("02");
         let day_textarea = textarea_with_value("16");
@@ -263,13 +259,8 @@ mod tests {
                 &year_textarea,
                 &month_textarea,
                 &day_textarea,
-                false,
-                false,
-                false,
-                false,
-                false,
+                focus,
                 display_start,
-                focused_date,
                 Some(selected_date),
             ),
         );
@@ -277,14 +268,21 @@ mod tests {
 
     #[test]
     fn snapshot_date_picker_popup_renders_whole_widget_for_client_sizes() {
-        let focused_date = Some(local_datetime("2026-02-16T00:00:00+09:00"));
-        render_popup_snapshot("date_picker_popup_whole_widget_60x24", 60, 24, focused_date);
-        render_popup_snapshot("date_picker_popup_whole_widget_31x17", 31, 17, focused_date);
+        let focus = DatePickerPopupFocus::Calendar {
+            focused_date: local_datetime("2026-02-16T00:00:00+09:00"),
+        };
+        render_popup_snapshot("date_picker_popup_whole_widget_60x24", 60, 24, focus);
+        render_popup_snapshot("date_picker_popup_whole_widget_31x17", 31, 17, focus);
     }
 
     #[test]
     fn snapshot_date_picker_popup_hides_calendar_while_closed() {
-        render_popup_snapshot("date_picker_popup_calendar_closed_60x24", 60, 24, None);
+        render_popup_snapshot(
+            "date_picker_popup_calendar_closed_60x24",
+            60,
+            24,
+            DatePickerPopupFocus::CalendarButton,
+        );
     }
 
     #[test]
@@ -293,7 +291,6 @@ mod tests {
         let month_textarea = textarea_with_value("02");
         let day_textarea = textarea_with_value("16");
         let display_start = local_datetime("2026-02-01T00:00:00+09:00");
-        let focused_date = local_datetime("2026-02-16T00:00:00+09:00");
         let selected_date = local_datetime("2026-02-16T00:00:00+09:00");
         let mut terminal = Terminal::new(TestBackend::new(60, 24)).unwrap();
 
@@ -304,13 +301,8 @@ mod tests {
                         &year_textarea,
                         &month_textarea,
                         &day_textarea,
-                        false,
-                        true,
-                        false,
-                        false,
-                        false,
+                        DatePickerPopupFocus::Month,
                         display_start,
-                        Some(focused_date),
                         Some(selected_date),
                     ),
                     frame.area(),
@@ -319,7 +311,7 @@ mod tests {
             .unwrap();
 
         let buffer = terminal.backend().buffer();
-        let popup_area = DatePickerPopupWidget::popup_area(buffer.area, true);
+        let popup_area = DatePickerPopupWidget::popup_area(buffer.area, false);
         let input_y = popup_area.y + 1;
         let input_x = popup_area.x + 1;
 

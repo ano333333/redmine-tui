@@ -3,7 +3,7 @@ use ratatui_textarea::TextArea;
 
 use crate::platform::input::{InputEvent, KeyCode, KeyEvent};
 
-use super::widget::DatePickerPopupWidget;
+use super::widget::{DatePickerPopupFocus, DatePickerPopupWidget};
 
 pub enum EventProcessResult {
     Entered,
@@ -91,17 +91,17 @@ impl<'a> DatePickerPopupComponent<'a> {
             &self.year_textarea,
             &self.month_textarea,
             &self.day_textarea,
-            self.focused_field == FocusField::Date(DateField::Year),
-            self.focused_field == FocusField::Date(DateField::Month),
-            self.focused_field == FocusField::Date(DateField::Day),
-            self.focused_field == FocusField::CalendarButton,
-            self.focused_field == FocusField::Cancel,
-            self.display_start,
-            if self.focused_field == FocusField::Calendar {
-                Some(self.focused_date)
-            } else {
-                None
+            match self.focused_field {
+                FocusField::Date(DateField::Year) => DatePickerPopupFocus::Year,
+                FocusField::Date(DateField::Month) => DatePickerPopupFocus::Month,
+                FocusField::Date(DateField::Day) => DatePickerPopupFocus::Day,
+                FocusField::CalendarButton => DatePickerPopupFocus::CalendarButton,
+                FocusField::Cancel => DatePickerPopupFocus::Cancel,
+                FocusField::Calendar => DatePickerPopupFocus::Calendar {
+                    focused_date: self.focused_date,
+                },
             },
+            self.display_start,
             self.selected_date,
         )
     }
