@@ -8,6 +8,7 @@ use ratatui::{
 use super::detail::IssueDetailWidget;
 use crate::i18n::tr;
 
+#[expect(clippy::large_enum_variant, reason = "描画のたびに作ってすぐ捨てる")]
 pub(crate) enum IssueWidget<'a> {
     Fetching,
     FetchFailed { message: String },

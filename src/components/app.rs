@@ -134,6 +134,10 @@ enum AttachmentDestination {
     Draft(Rc<RefCell<NewIssueDraft>>),
 }
 
+#[expect(
+    clippy::large_enum_variant,
+    reason = "開いているpopupの数しか作らず、Rc<RefCell<_>>に置くためmoveもされない"
+)]
 enum PopupComponent<'a> {
     AttachmentInput {
         destination: AttachmentDestination,
@@ -156,6 +160,7 @@ enum PopupComponent<'a> {
 }
 
 /// popupの下に表示する画面。
+#[expect(clippy::large_enum_variant, reason = "AppComponentが1つだけ持つ")]
 enum MainComponent {
     Issue(IssueComponent),
     NewIssue(NewIssueComponent),
