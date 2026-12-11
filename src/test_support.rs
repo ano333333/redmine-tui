@@ -582,8 +582,10 @@ pub fn sample_categories() -> Vec<Category> {
 
 pub fn sample_time_entity_activities() -> Vec<TimeEntityActivity> {
     [(1, "設計", true), (2, "実装", false), (3, "検証", false)]
-        .map(|(id, name, is_default)| {
-            TimeEntityActivity::new(TimeEntityActivityId::new(id), name, is_default)
+        .map(|(id, name, is_default)| TimeEntityActivity {
+            id: TimeEntityActivityId::new(id),
+            name: name.to_string(),
+            is_default,
         })
         .into()
 }
