@@ -21,10 +21,9 @@ pub(super) struct RedmineJournal {
     pub(super) details: Vec<RedmineJournalDetail>,
 }
 
-/// Journalの`user`に含まれる`{ id, name }`形式をデシリアライズする。
+/// Journalの`user`から、表示に使う`name`だけをデシリアライズする。
 ///
-/// Journal変換ではユーザー名だけを取り出すため、複数のドメイン型への変換を担う
-/// `NamedRedmineEntity`とは独立したDTOとして扱う。
+/// 複数のドメイン型への変換を担う`NamedRedmineEntity`とは独立したDTOとして扱う。
 #[derive(Deserialize)]
 pub(super) struct RedmineJournalUser {
     pub(super) name: String,
