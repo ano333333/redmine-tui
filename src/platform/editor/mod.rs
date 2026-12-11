@@ -3,12 +3,6 @@ pub mod native;
 #[cfg(feature = "web-demo")]
 pub mod web;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum InteractionMode {
-    Application,
-    Editing,
-}
-
 pub struct EditorRequest {
     pub initial_text: String,
 }
