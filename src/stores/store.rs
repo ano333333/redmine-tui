@@ -202,10 +202,6 @@ impl Store {
         self.get_issue_children(issue_id).is_empty()
     }
 
-    pub fn get_issues(&self) -> impl Iterator<Item = (IssueView<'_>, IssueState)> {
-        self.issue_store.get_issues()
-    }
-
     pub fn get_project_issues_page_state(
         &self,
         project_id: impl Into<ProjectId>,

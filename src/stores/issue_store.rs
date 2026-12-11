@@ -930,12 +930,6 @@ impl IssueStore {
         }
     }
 
-    pub(super) fn get_issues(&self) -> impl Iterator<Item = (IssueView<'_>, IssueState)> {
-        self.entries
-            .values()
-            .filter_map(|entry| Self::loaded_view(Some(entry)))
-    }
-
     fn loaded_view(entry: Option<&IssueEntry>) -> Option<(IssueView<'_>, IssueState)> {
         match entry? {
             IssueEntry::Synced(IssueEntrySynced { loaded, .. }) => {

@@ -41,29 +41,6 @@ fn synced_issue(id: IssueId) -> IssueAggregate {
 }
 
 #[test]
-fn get_issues_lists_only_loaded_issues_and_excludes_unfetched_states() {
-    let mut store = Store::new();
-
-    sync_issue(&mut store, 1.into());
-    store.consume_action(
-        IssueAction::StartFetching {
-            id: IssueId::new(99),
-        }
-        .into(),
-    );
-    store.consume_action(
-        IssueAction::FetchFailed {
-            id: IssueId::new(99),
-            message: "network error".to_string(),
-        }
-        .into(),
-    );
-
-    let issue_ids: Vec<IssueId> = store.get_issues().map(|(issue, _)| issue.id()).collect();
-    assert_eq!(issue_ids, vec![IssueId::new(1)]);
-}
-
-#[test]
 fn update_issue_target_version_sets_selected_version() {
     let mut store = Store::new();
     sync_issue(&mut store, 2.into());
