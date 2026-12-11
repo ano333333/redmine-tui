@@ -22,13 +22,10 @@ impl NativeTextEditor {
             .filter(|value| !value.is_empty())
             .or_else(|| env::var("EDITOR").ok().filter(|value| !value.is_empty()))
             .unwrap_or_else(|| "nvim".to_string());
-        Self {
-            program,
-            temp_dir: env::temp_dir(),
-        }
+        Self::new(program, env::temp_dir())
     }
 
-    pub fn with_program(program: impl Into<String>, temp_dir: PathBuf) -> Self {
+    pub fn new(program: impl Into<String>, temp_dir: PathBuf) -> Self {
         Self {
             program: program.into(),
             temp_dir,
@@ -185,11 +182,11 @@ mod tests {
     #[test]
     fn submits_initial_text_and_removes_the_temporary_file() {
         let temp_dir = test_temp_dir("success");
-        let outcome = await_editor(
-            NativeTextEditor::with_program("true", temp_dir.clone()).edit(EditorRequest {
+        let outcome = await_editor(NativeTextEditor::new("true", temp_dir.clone()).edit(
+            EditorRequest {
                 initial_text: "initial text".to_string(),
-            }),
-        );
+            },
+        ));
 
         let Ok(EditorOutcome::Submitted { edited_text }) = outcome else {
             panic!("editor did not submit initial text")
@@ -204,7 +201,7 @@ mod tests {
         let temp_dir = test_temp_dir("nonzero");
         assert!(
             await_editor(
-                NativeTextEditor::with_program("false", temp_dir.clone()).edit(EditorRequest {
+                NativeTextEditor::new("false", temp_dir.clone()).edit(EditorRequest {
                     initial_text: String::new(),
                 })
             )
@@ -219,7 +216,7 @@ mod tests {
         let temp_dir = test_temp_dir("start-failure");
         assert!(
             await_editor(
-                NativeTextEditor::with_program(
+                NativeTextEditor::new(
                     "redmine-tui-editor-program-does-not-exist",
                     temp_dir.clone(),
                 )
@@ -237,7 +234,7 @@ mod tests {
     #[test]
     fn dropping_editor_session_kills_the_child_and_removes_the_temporary_file() {
         let temp_dir = test_temp_dir("drop");
-        let editor = NativeTextEditor::with_program("sh", temp_dir.clone());
+        let editor = NativeTextEditor::new("sh", temp_dir.clone());
         let mut future = Box::pin(editor.edit(EditorRequest {
             initial_text: "echo $$ > \"$(dirname \"$0\")/editor.pid\"\nexec sleep 30".to_string(),
         }));
