@@ -134,7 +134,8 @@ mod tests {
         let first =
             fetch_project_issues_page(dispatcher.clone(), client.clone(), PROJECT_ID, page(1));
         let first_request_id = consume_start_id(&dispatcher);
-        dispatcher.borrow_mut().dispatch(completion(first).await);
+        let action = completion(first).await;
+        dispatcher.borrow_mut().dispatch(action);
         dispatcher.borrow_mut().consume_action();
 
         let _second = fetch_project_issues_page(dispatcher.clone(), client, PROJECT_ID, page(1));
@@ -162,7 +163,8 @@ mod tests {
         let first =
             fetch_project_issues_page(dispatcher.clone(), failing_client, PROJECT_ID, page(1));
         let first_request_id = consume_start_id(&dispatcher);
-        dispatcher.borrow_mut().dispatch(completion(first).await);
+        let action = completion(first).await;
+        dispatcher.borrow_mut().dispatch(action);
         dispatcher.borrow_mut().consume_action();
 
         let _second = fetch_project_issues_page(
