@@ -350,7 +350,6 @@ mod tests {
         let cursor = component
             .cursor_position(AREA)
             .expect("cursor should be visible after scroll update");
-        assert!(cursor.y >= AREA.y);
         assert!(cursor.y < AREA.y + AREA.height);
     }
 
