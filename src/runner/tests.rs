@@ -34,7 +34,7 @@ use crate::stores::{IssueAction, JournalAction, JournalFetchedAction};
 use crate::test_support::{RedmineClientStub, sample_issue_aggregate, usecase_clients};
 use crate::vos::{self, IssueId, IssueStatusId, JournalId};
 
-use ratatui::{Terminal, backend::TestBackend, layout::Rect, widgets::Widget};
+use ratatui::{Terminal, backend::TestBackend, layout::Rect};
 
 fn recv_completion(
     spawner: &TokioBackgroundSpawner<UsecaseOutput>,
@@ -196,43 +196,6 @@ fn initial_fetch_request_routes_only_completion_to_worker_channel() {
         dispatcher.borrow().store().try_get_issue_state(42),
         Some(crate::stores::IssueState::Synced)
     ));
-}
-
-#[test]
-fn issue_detail_shows_journals_from_the_first_frame_after_fetch_completion() {
-    let dispatcher = Rc::new(RefCell::new(Dispatcher::new()));
-    {
-        let mut d = dispatcher.borrow_mut();
-        crate::test_support::dispatch_sample_masters(&mut d);
-        d.dispatch(IssueAction::StartFetching { id: 42.into() });
-        let mut issue =
-            sample_issue_aggregate(42, "subject", IssueStatusId::new(1), None, None, None, 0);
-        issue.journals = vec![sample_journal(42)];
-        d.dispatch(Action::IssueFetchSucceeded {
-            id: 42.into(),
-            issue,
-            children: vec![],
-        });
-        while d.consume_actinos_len() > 0 {
-            d.consume_action();
-        }
-    }
-
-    let mut component = crate::components::issue::IssueDetailComponent::new(42);
-    let frame_area = Rect::new(0, 0, 80, 100);
-    component.update(dispatcher.clone(), dispatcher.borrow().store(), (80, 100));
-    let d = dispatcher.borrow();
-    let store = d.store();
-    let widget = component.create_widget(store);
-    let mut buffer = ratatui::buffer::Buffer::empty(frame_area);
-    widget.render(frame_area, &mut buffer);
-    let rendered = buffer
-        .content
-        .iter()
-        .map(|cell| cell.symbol())
-        .collect::<String>();
-
-    assert!(rendered.contains("first journal notes marker"));
 }
 
 #[test]

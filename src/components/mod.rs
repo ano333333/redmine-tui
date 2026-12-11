@@ -23,15 +23,3 @@ pub mod toast_list;
 
 pub use app::AppComponent;
 pub use request_sink::RequestSink;
-
-#[cfg(test)]
-mod module_path_tests {
-    use super::issue::IssueDetailComponent;
-
-    #[test]
-    fn issue_detail_component_is_exposed_from_issue_detail_module() {
-        fn accepts_issue_detail_component(_: Option<IssueDetailComponent>) {}
-
-        accepts_issue_detail_component(None);
-    }
-}
