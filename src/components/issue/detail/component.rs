@@ -980,16 +980,16 @@ impl IssueDetailComponent {
     }
 
     pub fn create_widget<'a>(&'a self, store: &'a Store) -> IssueDetailWidget<'a> {
-        IssueDetailWidget::new(
-            self.header.create_widget(store),
-            self.property.create_widget(store),
-            self.custom_fields.create_widget(store),
-            self.body.create_widget(),
-            self.attachments_list.create_widget(store),
-            self.children_list.create_widget(store),
-            self.journals_list.create_widget(store),
-            &self.widget_state,
-        )
+        IssueDetailWidget {
+            header: self.header.create_widget(store),
+            property: self.property.create_widget(store),
+            custom_fields: self.custom_fields.create_widget(store),
+            body: self.body.create_widget(),
+            attachments_list: self.attachments_list.create_widget(store),
+            children_list: self.children_list.create_widget(store),
+            journals_list: self.journals_list.create_widget(store),
+            state: &self.widget_state,
+        }
     }
 
     pub fn calc_cursor_position(&self, store: &Store, frame_area: Rect) -> Position {
