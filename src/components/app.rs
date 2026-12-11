@@ -1664,7 +1664,7 @@ mod tests {
         assert!(app.process_event(key_event(KeyCode::Char('j')), dispatcher.clone(), &mut sink));
     }
 
-    /// 修飾キーとの組み合わせを含め、`InputEvent`として届きうるキーを列挙する。
+    /// 印字できるASCII文字と`あ`、文字以外の全KeyCodeを、修飾なし・Ctrl・Shiftのそれぞれと組み合わせて列挙する。
     fn every_key_event() -> Vec<InputEvent> {
         let codes = (' '..='~').chain(['あ']).map(KeyCode::Char).chain([
             KeyCode::Enter,
