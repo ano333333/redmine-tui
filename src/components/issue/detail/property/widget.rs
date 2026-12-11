@@ -9,7 +9,6 @@ use ratatui::widgets::{Paragraph, Widget};
 use unicode_width::UnicodeWidthStr;
 
 use crate::i18n::tr;
-use crate::vos::IssueId;
 use crate::widgets::gutter::{GUTTER_WIDTH, Gutter, indented_area};
 use crate::widgets::theme::{ACCENT, FOCUS_BG, MUTED};
 
@@ -27,7 +26,6 @@ const TWO_COLUMN_MIN_WIDTH: u16 = 64;
 pub(in crate::components::issue::detail) const GUTTER_TRAILING_LINES: u16 = 1;
 
 pub struct PropertyWidget<'a> {
-    id: IssueId,
     author: Cow<'a, str>,
     created_on: DateTime<Local>,
     updated_on: DateTime<Local>,
@@ -137,7 +135,6 @@ fn fill_background(buf: &mut Buffer, area: Rect) {
 impl<'a> PropertyWidget<'a> {
     #[allow(clippy::too_many_arguments)]
     pub fn new(
-        id: impl Into<IssueId>,
         author: impl Into<Cow<'a, str>>,
         created_on: DateTime<Local>,
         updated_on: DateTime<Local>,
@@ -156,7 +153,6 @@ impl<'a> PropertyWidget<'a> {
         focused_y: Option<u16>,
     ) -> Self {
         Self {
-            id: id.into(),
             author: author.into(),
             created_on,
             updated_on,
@@ -334,7 +330,6 @@ mod tests {
         let target_version = Some("2026 Spring".to_string());
         let category = "Admin UI".to_string();
         let widget = PropertyWidget::new(
-            1,
             "author",
             local_datetime("2026-01-10T00:00:00+09:00"),
             local_datetime("2026-01-15T00:00:00+09:00"),
@@ -372,7 +367,6 @@ mod tests {
             40,
             15,
             PropertyWidget::new(
-                1,
                 "author",
                 local_datetime("2026-01-10T00:00:00+09:00"),
                 local_datetime("2026-01-15T00:00:00+09:00"),
@@ -407,7 +401,6 @@ mod tests {
             22,
             17,
             PropertyWidget::new(
-                1,
                 "author",
                 local_datetime("2026-01-10T00:00:00+09:00"),
                 local_datetime("2026-01-15T00:00:00+09:00"),
@@ -438,7 +431,6 @@ mod tests {
         let target_version: Option<String> = None;
         let category = "Operations Integration".to_string();
         let widget = PropertyWidget::new(
-            1,
             "author",
             local_datetime("2026-01-10T00:00:00+09:00"),
             local_datetime("2026-01-15T00:00:00+09:00"),
@@ -471,7 +463,6 @@ mod tests {
         let target_version: Option<String> = None;
         let category = "Operations Integration".to_string();
         let widget = PropertyWidget::new(
-            1,
             "author",
             local_datetime("2026-01-10T00:00:00+09:00"),
             local_datetime("2026-01-15T00:00:00+09:00"),

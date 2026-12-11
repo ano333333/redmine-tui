@@ -4,10 +4,6 @@ use std::marker::PhantomData;
 
 pub trait EntityIdValue: Copy + Eq {
     fn get(self) -> u32;
-
-    fn same_as(self, other: Self) -> bool {
-        self == other
-    }
 }
 
 #[derive(Debug)]

@@ -1,9 +1,7 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use ratatui::Frame;
 use ratatui::layout::{Offset, Position, Rect};
-use ratatui::widgets::Widget;
 
 use crate::platform::input::{InputEvent, KeyCode};
 use crate::stores::{Dispatcher, IssueState, Store};
@@ -973,12 +971,6 @@ impl IssueDetailComponent {
         );
     }
 
-    /// Componentをframeのarea範囲内に描画する。
-    pub fn render(&self, store: &Store, frame: &mut Frame, frame_area: Rect) {
-        self.create_widget(store)
-            .render(frame_area, frame.buffer_mut());
-    }
-
     pub fn create_widget<'a>(&'a self, store: &'a Store) -> IssueDetailWidget<'a> {
         IssueDetailWidget {
             header: self.header.create_widget(store),
@@ -999,10 +991,6 @@ impl IssueDetailComponent {
             frame_area,
             header_height,
         )
-    }
-
-    pub fn issue_id(&self) -> IssueId {
-        self.id
     }
 
     /// IssueDetailComponentの全体を含む仮想バッファから見たカーソル位置を計算する(HeaderWidget含)
@@ -1040,8 +1028,6 @@ impl IssueDetailComponent {
         if self.focused_component == FocusedComponent::JournalsList {
             return self.journals_list.get_cursor_position(self.width) + offset;
         }
-        offset.y += self.journals_list.line_count(self.width) as i32 + 2;
-
         Position { x: 0, y: 0 }
     }
 }

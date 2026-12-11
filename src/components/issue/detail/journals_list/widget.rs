@@ -115,15 +115,10 @@ mod tests {
         vos::{IssueId, JournalId},
     };
 
-    fn view_of<'j>(
-        journal: &'j Journal,
-        notes: &'j str,
-        state_marker: &str,
-    ) -> RemoteJournalItemView<'j> {
+    fn view_of<'j>(journal: &'j Journal, state_marker: &str) -> RemoteJournalItemView<'j> {
         RemoteJournalItemView {
             user: &journal.user,
             updated_on: journal.updated_on.as_ref(),
-            notes,
             state_marker: state_marker.to_string(),
         }
     }
@@ -164,7 +159,7 @@ mod tests {
         let mut state = JournalItemWidgetState::new();
         state.update(24, &user, Some(&updated_on), &notes);
         let journal = create_journal(user, updated_on, &notes);
-        let view = view_of(&journal, &notes, "");
+        let view = view_of(&journal, "");
         let journals = vec![JournalItemWidget::new(
             view,
             vec![assigned_to_detail()],
@@ -172,7 +167,7 @@ mod tests {
             true,
         )];
         let line_count = JournalsListWidget::new(journals, false, true).line_count(24);
-        let view = view_of(&journal, &notes, "");
+        let view = view_of(&journal, "");
         let journals = vec![JournalItemWidget::new(
             view,
             vec![assigned_to_detail()],
@@ -197,7 +192,7 @@ mod tests {
         let mut state = JournalItemWidgetState::new();
         state.update(24, &user, Some(&updated_on), &notes);
         let journal = create_journal(user, updated_on, &notes);
-        let view = view_of(&journal, &notes, "");
+        let view = view_of(&journal, "");
         let journals = vec![JournalItemWidget::new(
             view,
             vec![assigned_to_detail()],
@@ -222,7 +217,7 @@ mod tests {
         let mut state = JournalItemWidgetState::new();
         state.update(24, &user, Some(&updated_on), &notes);
         let journal = create_journal(user, updated_on, &notes);
-        let view = view_of(&journal, &notes, "");
+        let view = view_of(&journal, "");
         let journals = vec![JournalItemWidget::new(
             view,
             vec![assigned_to_detail()],
@@ -246,7 +241,7 @@ mod tests {
             let mut state = JournalItemWidgetState::new();
             state.update(32, &user, Some(&updated_on), &short_notes);
             let journal = create_journal(user.clone(), updated_on, &short_notes);
-            let view = view_of(&journal, &short_notes, "");
+            let view = view_of(&journal, "");
             let journals = vec![JournalItemWidget::new(
                 view,
                 vec![assigned_to_detail()],
@@ -260,7 +255,7 @@ mod tests {
             let mut state = JournalItemWidgetState::new();
             state.update(18, &user, Some(&updated_on), &short_notes);
             let journal = create_journal(user.clone(), updated_on, &short_notes);
-            let view = view_of(&journal, &short_notes, "");
+            let view = view_of(&journal, "");
             let journals = vec![JournalItemWidget::new(
                 view,
                 vec![assigned_to_detail()],
@@ -274,7 +269,7 @@ mod tests {
             let mut state = JournalItemWidgetState::new();
             state.update(18, &user, Some(&updated_on), &long_notes);
             let journal = create_journal(user.clone(), updated_on, &long_notes);
-            let view = view_of(&journal, &long_notes, "");
+            let view = view_of(&journal, "");
             let journals = vec![JournalItemWidget::new(
                 view,
                 vec![assigned_to_detail()],
@@ -296,7 +291,7 @@ mod tests {
 
         let journal = create_journal(user, updated_on, "");
         let state = JournalItemWidgetState::new();
-        let view = view_of(&journal, &journal.notes, "");
+        let view = view_of(&journal, "");
         let widget = JournalItemWidget::new(view, details, &state, false);
         assert_eq!(widget.line_count(20), 6);
     }

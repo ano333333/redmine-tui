@@ -320,7 +320,6 @@ mod tests {
 
         fn property_widget(&self) -> PropertyWidget<'_> {
             PropertyWidget::new(
-                42,
                 "author",
                 local_datetime("2026-01-10T00:00:00+09:00"),
                 local_datetime("2026-01-15T00:00:00+09:00"),
@@ -378,7 +377,6 @@ mod tests {
             let view = RemoteJournalItemView {
                 user: &self.journal.user,
                 updated_on: self.journal.updated_on.as_ref(),
-                notes: &self.journal.notes,
                 state_marker: String::new(),
             };
             JournalsListWidget::new(

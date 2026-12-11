@@ -395,10 +395,6 @@ impl Store {
         &self.time_entity_activities
     }
 
-    pub fn projects(&self) -> &HashMap<ProjectId, Project> {
-        &self.projects
-    }
-
     /// 保存処理で検出した競合について、比較時点のサーバー Issue と差分を返す。
     pub fn try_get_issue_upload_conflict(
         &self,

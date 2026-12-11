@@ -27,7 +27,6 @@ pub(super) struct RedmineJournal {
 /// `NamedRedmineEntity`とは独立したDTOとして扱う。
 #[derive(Deserialize)]
 pub(super) struct RedmineJournalUser {
-    pub(super) id: u32,
     pub(super) name: String,
 }
 

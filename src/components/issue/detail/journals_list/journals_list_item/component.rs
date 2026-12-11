@@ -306,7 +306,6 @@ impl JournalsListItemComponent {
         let view = RemoteJournalItemView {
             user: &entry.journal.user,
             updated_on: entry.journal.updated_on.as_ref(),
-            notes: &self.notes,
             state_marker: state_marker(entry.state),
         };
         JournalItemWidget::new(
