@@ -95,9 +95,9 @@ fn area_from_terminal_size(width: u16, height: u16) -> Rect {
     Rect::new(0, 0, width, height)
 }
 
-fn run_terminal_operations(
-    operations: &mut [&mut dyn FnMut() -> io::Result<()>],
-) -> io::Result<()> {
+type TerminalOperation<'a> = &'a mut dyn FnMut() -> io::Result<()>;
+
+fn run_terminal_operations(operations: &mut [TerminalOperation<'_>]) -> io::Result<()> {
     // 途中の失敗後もraw modeを戻せるよう、後続のterminal復帰操作はすべて試みる。
     let mut first_error = None;
     for operation in operations {
@@ -111,10 +111,7 @@ fn run_terminal_operations(
 }
 
 fn run_terminal_operations_with_rollback(
-    operations: &mut [(
-        &mut dyn FnMut() -> io::Result<()>,
-        &mut dyn FnMut() -> io::Result<()>,
-    )],
+    operations: &mut [(TerminalOperation<'_>, TerminalOperation<'_>)],
 ) -> io::Result<()> {
     for completed in 0..operations.len() {
         let (operation, _) = &mut operations[completed];

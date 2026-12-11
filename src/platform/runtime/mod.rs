@@ -98,8 +98,10 @@ mod tests {
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::task::{Context, Poll, Waker};
 
+    type FakeTask = Pin<Box<dyn Future<Output = &'static str> + Send>>;
+
     struct FakeSpawner {
-        tasks: RefCell<Vec<Pin<Box<dyn Future<Output = &'static str> + Send>>>>,
+        tasks: RefCell<Vec<FakeTask>>,
         completions: RefCell<VecDeque<BackgroundCompletion<&'static str>>>,
     }
 
