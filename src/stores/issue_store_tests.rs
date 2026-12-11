@@ -1317,9 +1317,13 @@ macro_rules! get_issue_without_a_loaded_body_panics {
     };
 }
 
+#[test]
+#[should_panic(expected = "cannot get issue 99 while it is Unregistered")]
+fn get_issue_while_unregistered_panics() {
+    Store::new().get_issue(IssueId::new(99));
+}
+
 get_issue_without_a_loaded_body_panics! {
-    get_issue_while_unregistered_panics:
-        "cannot get issue 99 while it is Unregistered" => [],
     get_issue_while_fetching_panics:
         "cannot get issue 99 while it is Fetching" => [
             IssueAction::StartFetching { id: IssueId::new(99) },
