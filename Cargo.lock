@@ -4960,7 +4960,10 @@ version = "0.1.0"
 dependencies = [
  "fixture-data",
  "fluent-syntax",
+ "proc-macro2",
  "sha2 0.11.1",
+ "syn 2.0.114",
+ "walkdir",
 ]
 
 [[package]]

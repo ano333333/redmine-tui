@@ -9,6 +9,7 @@ use std::process::{Command, Stdio};
 use fixture_data::{AttachmentRecord, CustomizedType, Fixtures, IssueRecord, Value};
 use sha2::{Digest, Sha256};
 
+pub(crate) const FIXTURE_DIR: &str = "datas";
 const REDMINE_FILES_DIR: &str = "/usr/src/redmine/files";
 const REDMINE_TUI_TEST_API_USER_ID: u32 = 1;
 /// Redmineが作成する組み込みrole（Non member、Anonymous）のIDと重ならない値にする。
@@ -18,7 +19,7 @@ pub(crate) const REDMINE_TUI_TEST_API_KEY: &str = "0123456789abcdef0123456789abc
 
 pub(crate) fn seed_redmine(args: Vec<String>) -> Result<(), String> {
     let mut dry_run = false;
-    let mut datas_dir = PathBuf::from("datas");
+    let mut datas_dir = PathBuf::from(FIXTURE_DIR);
     let mut reset_sql_path = PathBuf::from("docker/redmine/fresh_test_data.sql");
     let mut compose_file = PathBuf::from("compose.redmine.yml");
     let mut project_name = None;
