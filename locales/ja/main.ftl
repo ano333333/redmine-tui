@@ -174,6 +174,7 @@ toast-attachment-read-failed = Issue #{ $issue_id }へ添付するファイル�
 toast-attachment-upload-failed = Issue #{ $issue_id }へ添付するファイルの送信に失敗しました: { $reason }
 toast-attachment-attach-failed = Issue #{ $issue_id }へのファイルの添付に失敗しました: { $reason }
 toast-attachment-attach-unconfirmed = Issue #{ $issue_id }にファイルを添付しましたが、確認の取得に失敗しました。もう一度追加すると二重に添付されます: { $reason }
+toast-attachment-image-load-failed = 添付ファイル #{ $attachment_id }の画像を表示できませんでした: { $reason }
 toast-editor-failed = エディタによる編集に失敗しました: { $error }
 toast-image-display-unavailable = terminalのピクセル単位の大きさを取得できないため、画像を表示しません: { $reason }
 toast-new-issue-subject-required = 題名を入力してから作成してください

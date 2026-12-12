@@ -39,7 +39,7 @@ pub fn resolve_attachment_image(
     match state {
         Some(ImageState::Ready(image)) => AttachmentImageView::Ready(image.clone()),
         Some(ImageState::Loading | ImageState::Preparing { .. }) => AttachmentImageView::Loading,
-        Some(ImageState::Failed { .. }) => AttachmentImageView::Failed,
+        Some(ImageState::Failed) => AttachmentImageView::Failed,
         None => AttachmentImageView::Unavailable,
     }
 }
@@ -127,13 +127,7 @@ mod tests {
     fn failed_image_is_failed() {
         let mut store = Store::new();
         start(&mut store, 1);
-        store.consume_action(
-            ImageAction::Fail {
-                key: original(1),
-                reason: "not found".to_string(),
-            }
-            .into(),
-        );
+        store.consume_action(ImageAction::Fail { key: original(1) }.into());
 
         assert!(matches!(
             resolve_attachment_image(&store, &[named(1, "a.png")], "a.png"),

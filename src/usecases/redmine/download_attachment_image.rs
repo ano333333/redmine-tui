@@ -63,9 +63,7 @@ where
         matches!(store.get_image_display(), ImageDisplay::Enabled { .. })
             && store
                 .try_get_attachment_image_key(attachment_id)
-                .is_none_or(|key| {
-                    matches!(store.try_get_image(key), Some(ImageState::Failed { .. }))
-                })
+                .is_none_or(|key| matches!(store.try_get_image(key), Some(ImageState::Failed)))
     };
     if !can_start {
         return None;
@@ -92,14 +90,9 @@ where
             .await
         {
             Ok(content) => write_image(clients.local_file.as_ref(), key, content).await,
-            Err(error) => UsecaseOutput {
-                actions: vec![
-                    AttachmentImageAction::FallBackToOriginal {
-                        attachment_id,
-                        reason: error.to_string(),
-                    }
-                    .into(),
-                ],
+            // 原画像の取得へ切り替えるので、サムネイルの失敗は知らせない。
+            Err(_) => UsecaseOutput {
+                actions: vec![AttachmentImageAction::FallBackToOriginal { attachment_id }.into()],
                 requests: vec![UsecaseRequest::DownloadAttachmentOriginal { attachment_id }],
                 events: Vec::new(),
             },
@@ -115,6 +108,7 @@ mod tests {
 
     use crate::stores::{Action, ImageAction};
     use crate::test_support::{run_usecases, sample_attachment, sample_issue_aggregate};
+    use crate::usecases::{UsecaseEvent, UsecaseFailure};
 
     use super::super::image_test_support::{
         ImageStubClient, StubTempFileClient, TEMP_DIR, image_enabled_dispatcher, offline,
@@ -233,9 +227,10 @@ mod tests {
         assert!(clients.local_file.writes.lock().unwrap().is_empty());
         assert!(matches!(
             output.actions.as_slice(),
-            [Action::AttachmentImage(AttachmentImageAction::FallBackToOriginal { attachment_id, reason })]
-                if *attachment_id == ATTACHMENT_ID && reason == "network error: offline"
+            [Action::AttachmentImage(AttachmentImageAction::FallBackToOriginal { attachment_id })]
+                if *attachment_id == ATTACHMENT_ID
         ));
+        assert!(output.events.is_empty());
         assert_eq!(
             output.requests,
             vec![UsecaseRequest::DownloadAttachmentOriginal {
@@ -258,7 +253,11 @@ mod tests {
         assert!(output.requests.is_empty());
         assert!(matches!(
             output.actions.as_slice(),
-            [Action::Image(ImageAction::Fail { key, .. })] if *key == THUMBNAIL
+            [Action::Image(ImageAction::Fail { key })] if *key == THUMBNAIL
+        ));
+        assert!(matches!(
+            output.events.as_slice(),
+            [UsecaseEvent::Failure(UsecaseFailure::ImageLoad { key, .. })] if *key == THUMBNAIL
         ));
     }
 

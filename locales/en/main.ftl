@@ -174,6 +174,7 @@ toast-attachment-read-failed = Could not read the file to attach to issue #{ $is
 toast-attachment-upload-failed = Failed to send the file to attach to issue #{ $issue_id }: { $reason }
 toast-attachment-attach-failed = Failed to attach the file to issue #{ $issue_id }: { $reason }
 toast-attachment-attach-unconfirmed = Attached the file to issue #{ $issue_id }, but failed to fetch it for confirmation. Adding it again will attach it twice: { $reason }
+toast-attachment-image-load-failed = Could not display the image of attachment #{ $attachment_id }: { $reason }
 toast-editor-failed = Failed to edit with the editor: { $error }
 toast-image-display-unavailable = Images are not shown because the terminal size in pixels is unavailable: { $reason }
 toast-new-issue-subject-required = Enter a subject before creating the issue

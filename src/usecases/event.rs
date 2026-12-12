@@ -1,3 +1,4 @@
+use crate::stores::ImageKey;
 use crate::usecases::IssueCreationId;
 use crate::vos::{IssueId, JournalId};
 
@@ -88,6 +89,11 @@ pub enum UsecaseFailure {
     /// 添付は成功し、確認の取得だけが失敗した。
     AttachmentAttachConfirm {
         issue_id: IssueId,
+        reason: String,
+    },
+    /// 画像の取得、一時ファイルへの書き込み・読み込み、前処理のいずれかに失敗した。
+    ImageLoad {
+        key: ImageKey,
         reason: String,
     },
 }

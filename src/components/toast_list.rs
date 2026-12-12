@@ -1,4 +1,5 @@
 use crate::i18n::tr;
+use crate::stores::ImageKey;
 use crate::usecases::{IssueCreateFailure, UsecaseFailure};
 use crate::vos::IssueId;
 use crate::widgets::ToastWidget;
@@ -118,6 +119,15 @@ impl ToastListComponent {
                 issue_id = issue_id.to_string(),
                 reason = reason.as_str()
             ),
+            UsecaseFailure::ImageLoad { key, reason } => match key {
+                ImageKey::AttachmentThumbnail { id, .. } | ImageKey::AttachmentOriginal { id } => {
+                    tr!(
+                        "toast-attachment-image-load-failed",
+                        attachment_id = id.to_string(),
+                        reason = reason.as_str()
+                    )
+                }
+            },
         };
         self.push(message);
     }
@@ -173,7 +183,7 @@ impl ToastListComponent {
 mod tests {
     use super::*;
     use crate::test_support::render_snapshot;
-    use crate::vos::JournalId;
+    use crate::vos::{AttachmentId, JournalId};
 
     fn messages(toast_list: &ToastListComponent) -> Vec<String> {
         toast_list.create_widget().messages
@@ -422,6 +432,19 @@ mod tests {
         });
 
         render_toast_snapshot("toast_list_attachment_attach_confirm_failure", &toast_list);
+    }
+
+    #[test]
+    fn snapshot_attachment_image_load_failure() {
+        let mut toast_list = ToastListComponent::default();
+        toast_list.push_failure(&UsecaseFailure::ImageLoad {
+            key: ImageKey::AttachmentOriginal {
+                id: AttachmentId::new(7),
+            },
+            reason: "network error: offline".to_string(),
+        });
+
+        render_toast_snapshot("toast_list_attachment_image_load_failure", &toast_list);
     }
 
     #[test]

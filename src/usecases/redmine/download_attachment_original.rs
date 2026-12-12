@@ -4,7 +4,7 @@ use std::rc::Rc;
 use crate::clients::local_file::LocalFileClient;
 use crate::clients::redmine::RedmineClient;
 use crate::stores::{Dispatcher, ImageAction, ImageKey, ImageState};
-use crate::usecases::image::IMAGE_FILE_MAX_BYTES;
+use crate::usecases::image::{IMAGE_FILE_MAX_BYTES, fail_image};
 use crate::usecases::{UsecaseClients, UsecaseOutput, UsecaseRequest, UsecaseTask};
 use crate::vos::AttachmentId;
 
@@ -57,14 +57,7 @@ where
         .await
     {
         Ok(content) => write_image(clients.local_file.as_ref(), key, content).await,
-        Err(error) => vec![
-            ImageAction::Fail {
-                key,
-                reason: error.to_string(),
-            }
-            .into(),
-        ]
-        .into(),
+        Err(error) => fail_image(key, error.to_string()),
     }
 }
 
@@ -89,14 +82,10 @@ pub(super) async fn write_image<F: LocalFileClient>(
             requests: vec![UsecaseRequest::PrepareImage { key, path }],
             events: Vec::new(),
         },
-        Err(error) => vec![
-            ImageAction::Fail {
-                key,
-                reason: format!("failed to write {}: {}", error.path.display(), error.reason),
-            }
-            .into(),
-        ]
-        .into(),
+        Err(error) => fail_image(
+            key,
+            format!("failed to write {}: {}", error.path.display(), error.reason),
+        ),
     }
 }
 
@@ -114,6 +103,7 @@ mod tests {
     use std::sync::Arc;
 
     use crate::stores::{Action, AttachmentImageAction};
+    use crate::usecases::{UsecaseEvent, UsecaseFailure};
 
     use super::super::image_test_support::{
         ImageStubClient, StubTempFileClient, TEMP_DIR, image_enabled_dispatcher, offline,
@@ -146,7 +136,6 @@ mod tests {
         });
         dispatcher.dispatch(AttachmentImageAction::FallBackToOriginal {
             attachment_id: ATTACHMENT_ID,
-            reason: "not found".to_string(),
         });
         dispatcher.consume_action();
         dispatcher.consume_action();
@@ -198,7 +187,11 @@ mod tests {
         assert!(clients.local_file.writes.lock().unwrap().is_empty());
         assert!(matches!(
             output.actions.as_slice(),
-            [Action::Image(ImageAction::Fail { key, reason })]
+            [Action::Image(ImageAction::Fail { key })] if *key == ORIGINAL
+        ));
+        assert!(matches!(
+            output.events.as_slice(),
+            [UsecaseEvent::Failure(UsecaseFailure::ImageLoad { key, reason })]
                 if *key == ORIGINAL && reason == "network error: offline"
         ));
     }
@@ -216,7 +209,11 @@ mod tests {
 
         assert!(matches!(
             output.actions.as_slice(),
-            [Action::Image(ImageAction::Fail { key, reason })]
+            [Action::Image(ImageAction::Fail { key })] if *key == ORIGINAL
+        ));
+        assert!(matches!(
+            output.events.as_slice(),
+            [UsecaseEvent::Failure(UsecaseFailure::ImageLoad { key, reason })]
                 if *key == ORIGINAL
                     && reason == "failed to write /tmp/redmine-tui-test/attachment-1-original: disk full"
         ));

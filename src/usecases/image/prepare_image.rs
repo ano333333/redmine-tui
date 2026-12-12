@@ -5,6 +5,7 @@ use std::rc::Rc;
 use crate::clients::local_file::LocalFileClient;
 use crate::clients::redmine::RedmineClient;
 use crate::stores::{Dispatcher, ImageAction, ImageDisplay, ImageKey, ImageState};
+use crate::usecases::image::fail_image;
 use crate::usecases::{UsecaseClients, UsecaseTask};
 
 /// 前処理した画像の長辺の上限。これを超える画像は縮小し、前処理の時間とメモリを一定の範囲に収める。
@@ -42,21 +43,17 @@ where
         encoder.clone()
     };
     Some(Box::pin(async move {
-        let action = match clients
+        match clients
             .local_file
             .read_file(&path, IMAGE_FILE_MAX_BYTES)
             .await
         {
             Ok(content) => match encoder.prepare(&content, IMAGE_MAX_SIDE) {
-                Ok(image) => ImageAction::Prepared { key, image },
-                Err(reason) => ImageAction::Fail { key, reason },
+                Ok(image) => vec![ImageAction::Prepared { key, image }.into()].into(),
+                Err(reason) => fail_image(key, reason),
             },
-            Err(error) => ImageAction::Fail {
-                key,
-                reason: error.to_string(),
-            },
-        };
-        vec![action.into()].into()
+            Err(error) => fail_image(key, error.to_string()),
+        }
     }))
 }
 
@@ -71,6 +68,7 @@ mod tests {
     use crate::clients::local_file::LocalFileError;
     use crate::stores::{Action, SettingsAction};
     use crate::test_support::{UnusedRedmineClient, sample_png, test_image_encoder};
+    use crate::usecases::{UsecaseEvent, UsecaseFailure, UsecaseOutput};
 
     const KEY: ImageKey = ImageKey::AttachmentOriginal {
         id: crate::vos::AttachmentId::new(1),
@@ -125,7 +123,9 @@ mod tests {
         }
     }
 
-    async fn prepare(clients: &UsecaseClients<UnusedRedmineClient, StubFileClient>) -> Vec<Action> {
+    async fn prepare(
+        clients: &UsecaseClients<UnusedRedmineClient, StubFileClient>,
+    ) -> UsecaseOutput {
         prepare_image(
             preparing_dispatcher(),
             clients.clone(),
@@ -134,14 +134,13 @@ mod tests {
         )
         .expect("preparing should start")
         .await
-        .actions
     }
 
     #[tokio::test]
     async fn small_image_is_prepared_at_its_original_size() {
         let clients = clients(Ok(sample_png(16, 32)));
 
-        let actions = prepare(&clients).await;
+        let output = prepare(&clients).await;
 
         assert_eq!(
             *clients.local_file.reads.lock().unwrap(),
@@ -149,7 +148,7 @@ mod tests {
         );
         // テスト用のencoderのフォントは10x20pxのため、16x32pxは2x2セルになる。
         assert!(matches!(
-            actions.as_slice(),
+            output.actions.as_slice(),
             [Action::Image(ImageAction::Prepared { key, image })]
                 if *key == KEY && image.size() == Size::new(2, 2)
         ));
@@ -159,11 +158,11 @@ mod tests {
     async fn image_longer_than_the_limit_is_shrunk() {
         let clients = clients(Ok(sample_png(1600, 400)));
 
-        let actions = prepare(&clients).await;
+        let output = prepare(&clients).await;
 
         // 800x200pxに縮み、テスト用のencoderのフォントは10x20pxのため80x10セルになる。
         assert!(matches!(
-            actions.as_slice(),
+            output.actions.as_slice(),
             [Action::Image(ImageAction::Prepared { image, .. })]
                 if image.size() == Size::new(80, 10)
         ));
@@ -173,11 +172,15 @@ mod tests {
     async fn undecodable_file_fails_the_image() {
         let clients = clients(Ok(b"not an image".to_vec()));
 
-        let actions = prepare(&clients).await;
+        let output = prepare(&clients).await;
 
         assert!(matches!(
-            actions.as_slice(),
-            [Action::Image(ImageAction::Fail { key, .. })] if *key == KEY
+            output.actions.as_slice(),
+            [Action::Image(ImageAction::Fail { key })] if *key == KEY
+        ));
+        assert!(matches!(
+            output.events.as_slice(),
+            [UsecaseEvent::Failure(UsecaseFailure::ImageLoad { key, .. })] if *key == KEY
         ));
     }
 
@@ -188,11 +191,15 @@ mod tests {
             reason: "missing".to_string(),
         }));
 
-        let actions = prepare(&clients).await;
+        let output = prepare(&clients).await;
 
         assert!(matches!(
-            actions.as_slice(),
-            [Action::Image(ImageAction::Fail { key, reason })]
+            output.actions.as_slice(),
+            [Action::Image(ImageAction::Fail { key })] if *key == KEY
+        ));
+        assert!(matches!(
+            output.events.as_slice(),
+            [UsecaseEvent::Failure(UsecaseFailure::ImageLoad { key, reason })]
                 if *key == KEY
                     && reason == "failed to read /tmp/redmine-tui-test/attachment-1-original: missing"
         ));

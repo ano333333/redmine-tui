@@ -33,14 +33,8 @@ fn start(store: &mut Store, key: ImageKey) {
     );
 }
 
-fn fail(store: &mut Store, key: ImageKey, reason: &str) {
-    consume(
-        store,
-        ImageAction::Fail {
-            key,
-            reason: reason.to_string(),
-        },
-    );
+fn fail(store: &mut Store, key: ImageKey) {
+    consume(store, ImageAction::Fail { key });
 }
 
 #[test]
@@ -86,14 +80,14 @@ fn image_proceeds_from_loading_to_ready() {
 }
 
 #[test]
-fn failure_keeps_the_reason_and_allows_starting_again() {
+fn failure_allows_starting_again() {
     let mut store = Store::new();
     consume(&mut store, ImageAction::Start { key: THUMBNAIL });
 
-    fail(&mut store, THUMBNAIL, "write failed");
+    fail(&mut store, THUMBNAIL);
     assert!(matches!(
         store.try_get_image(THUMBNAIL),
-        Some(ImageState::Failed { reason }) if reason == "write failed"
+        Some(ImageState::Failed)
     ));
 
     consume(&mut store, ImageAction::Start { key: THUMBNAIL });
@@ -128,7 +122,6 @@ fn fall_back_fails_the_thumbnail_and_loads_the_original() {
         &mut store,
         AttachmentImageAction::FallBackToOriginal {
             attachment_id: ATTACHMENT_ID,
-            reason: "not found".to_string(),
         },
     );
 
@@ -138,7 +131,7 @@ fn fall_back_fails_the_thumbnail_and_loads_the_original() {
     );
     assert!(matches!(
         store.try_get_image(THUMBNAIL),
-        Some(ImageState::Failed { reason }) if reason == "not found"
+        Some(ImageState::Failed)
     ));
     assert!(matches!(
         store.try_get_image(ORIGINAL),
@@ -154,10 +147,9 @@ fn attachment_with_a_failed_image_starts_from_the_thumbnail_again() {
         &mut store,
         AttachmentImageAction::FallBackToOriginal {
             attachment_id: ATTACHMENT_ID,
-            reason: "not found".to_string(),
         },
     );
-    fail(&mut store, ORIGINAL, "too large");
+    fail(&mut store, ORIGINAL);
 
     start(&mut store, THUMBNAIL);
 
@@ -214,7 +206,6 @@ fn falling_back_from_the_original_panics() {
         &mut store,
         AttachmentImageAction::FallBackToOriginal {
             attachment_id: ATTACHMENT_ID,
-            reason: "not found".to_string(),
         },
     );
 }
