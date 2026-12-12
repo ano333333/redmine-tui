@@ -8,8 +8,8 @@ use crate::platform::input::InputEvent;
 use crate::vos::IssueId;
 
 pub enum EventProcessResult {
-    CursorLeavedFromBelow { x: u16 },
-    CursorLeavedFromAbove { x: u16 },
+    CursorLeavedFromBelow,
+    CursorLeavedFromAbove,
     EditRequested { id: IssueId, body: String },
     Handled,
 }
@@ -35,11 +35,11 @@ impl BodyComponent {
         self.focus_state
             .process_event(event)
             .map(|result| match result {
-                focus_state::EventProcessResult::CursorLeavedFromBelow { x } => {
-                    EventProcessResult::CursorLeavedFromBelow { x }
+                focus_state::EventProcessResult::CursorLeavedFromBelow => {
+                    EventProcessResult::CursorLeavedFromBelow
                 }
-                focus_state::EventProcessResult::CursorLeavedFromAbove { x } => {
-                    EventProcessResult::CursorLeavedFromAbove { x }
+                focus_state::EventProcessResult::CursorLeavedFromAbove => {
+                    EventProcessResult::CursorLeavedFromAbove
                 }
                 focus_state::EventProcessResult::Edit => EventProcessResult::EditRequested {
                     id: self.id,
@@ -110,6 +110,20 @@ mod tests {
         "# Updated\n\nA different issue body is now rendered and used for editing."
     }
 
+    fn move_right(component: &mut BodyComponent, columns: u16) {
+        for _ in 0..columns {
+            component.process_event(key_event(KeyCode::Char('l')));
+        }
+    }
+
+    fn focus_at(component: &mut BodyComponent, x: u16, y: u16) {
+        component.focus_event(FocusEvent::CursorEnteredFromAbove);
+        move_right(component, x);
+        for _ in 0..y {
+            component.process_event(key_event(KeyCode::Char('j')));
+        }
+    }
+
     fn updated_component(width: u16, body: &str) -> BodyComponent {
         let mut component = BodyComponent::new(ISSUE_ID);
         component.update(body, width, &MarkdownImages::none());
@@ -140,9 +154,7 @@ mod tests {
     fn focus_event_position_after_update_is_reflected_in_widget_and_cursor() {
         let mut component = updated_component(WIDE_WIDTH, wrapping_body());
 
-        component.focus_event(FocusEvent::Focused {
-            position: Position::new(6, 2),
-        });
+        focus_at(&mut component, 6, 2);
 
         assert_layout_contract(&component, WIDE_WIDTH, WIDE_LINE_COUNT, Position::new(6, 2));
         render_snapshot(
@@ -156,9 +168,7 @@ mod tests {
     #[test]
     fn process_event_j_moves_cursor_down_and_keeps_widget_focused() {
         let mut component = updated_component(WIDE_WIDTH, wrapping_body());
-        component.focus_event(FocusEvent::Focused {
-            position: Position::new(6, 1),
-        });
+        focus_at(&mut component, 6, 1);
 
         let result = component.process_event(key_event(KeyCode::Char('j')));
 
@@ -175,16 +185,15 @@ mod tests {
     #[test]
     fn process_event_j_on_bottom_line_returns_leave_from_below_and_keeps_state() {
         let mut component = updated_component(WIDE_WIDTH, wrapping_body());
-        component.focus_event(FocusEvent::CursorEnteredFromBelow { x: 6 });
+        component.focus_event(FocusEvent::CursorEnteredFromBelow);
+        move_right(&mut component, 6);
 
         let result = component.process_event(key_event(KeyCode::Char('j')));
 
-        match result {
-            Some(EventProcessResult::CursorLeavedFromBelow { x }) => {
-                assert_eq!(x, 6);
-            }
-            _ => panic!("expected cursor leave from below"),
-        }
+        assert!(matches!(
+            result,
+            Some(EventProcessResult::CursorLeavedFromBelow)
+        ));
         assert_layout_contract(
             &component,
             WIDE_WIDTH,
@@ -202,16 +211,15 @@ mod tests {
     #[test]
     fn process_event_k_on_top_line_returns_leave_from_above_and_keeps_state() {
         let mut component = updated_component(WIDE_WIDTH, wrapping_body());
-        component.focus_event(FocusEvent::CursorEnteredFromAbove { x: 6 });
+        component.focus_event(FocusEvent::CursorEnteredFromAbove);
+        move_right(&mut component, 6);
 
         let result = component.process_event(key_event(KeyCode::Char('k')));
 
-        match result {
-            Some(EventProcessResult::CursorLeavedFromAbove { x }) => {
-                assert_eq!(x, 6);
-            }
-            _ => panic!("expected cursor leave from above"),
-        }
+        assert!(matches!(
+            result,
+            Some(EventProcessResult::CursorLeavedFromAbove)
+        ));
         assert_layout_contract(&component, WIDE_WIDTH, WIDE_LINE_COUNT, Position::new(6, 0));
         render_snapshot(
             "body_component_process_k_on_top_line",
@@ -225,9 +233,7 @@ mod tests {
     fn process_event_e_returns_current_issue_body_without_moving_cursor() {
         let body = wrapping_body();
         let mut component = updated_component(WIDE_WIDTH, body);
-        component.focus_event(FocusEvent::Focused {
-            position: Position::new(5, 1),
-        });
+        focus_at(&mut component, 5, 1);
 
         let result = component.process_event(key_event(KeyCode::Char('e')));
 
@@ -254,9 +260,7 @@ mod tests {
     fn update_to_narrower_width_tracks_line_count_and_current_cursor_clamp() {
         let mut component = BodyComponent::new(ISSUE_ID);
         component.update(wrapping_body(), WIDE_WIDTH, &MarkdownImages::none());
-        component.focus_event(FocusEvent::Focused {
-            position: Position::new(31, WIDE_LAST_LINE),
-        });
+        focus_at(&mut component, 31, WIDE_LAST_LINE);
 
         component.update(wrapping_body(), NARROW_WIDTH, &MarkdownImages::none());
 
@@ -277,9 +281,7 @@ mod tests {
     #[test]
     fn update_to_different_issue_body_changes_widget_and_edit_body() {
         let mut component = updated_component(WIDE_WIDTH, wrapping_body());
-        component.focus_event(FocusEvent::Focused {
-            position: Position::new(6, 2),
-        });
+        focus_at(&mut component, 6, 2);
 
         component.update(edited_body(), WIDE_WIDTH, &MarkdownImages::none());
         let result = component.process_event(key_event(KeyCode::Char('e')));

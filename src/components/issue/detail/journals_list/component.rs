@@ -27,8 +27,7 @@ enum JournalItemIdentity {
 
 pub enum FocusEvent {
     Unfocused,
-    CursorEnteredFromAbove { x: u16 },
-    CursorEnteredFromBelow { x: u16 },
+    CursorEnteredFromAbove,
 }
 
 pub enum EventProcessResult {
@@ -208,18 +207,13 @@ impl JournalsListComponent {
             FocusEvent::Unfocused => {
                 self.focused_item = None;
             }
-            FocusEvent::CursorEnteredFromAbove { x } => {
+            FocusEvent::CursorEnteredFromAbove => {
                 let Some(item) = self.item_identity_at(0) else {
                     self.create_button_focused = true;
                     return;
                 };
                 self.focused_item = Some(item);
-                self.focus_item(item, ChildFocusEvent::CursorEnteredFromAbove { x });
-            }
-            FocusEvent::CursorEnteredFromBelow { x } => {
-                self.create_button_focused = true;
-                // 作成buttonのcursor位置は固定なので、遷移元の横位置は引き継がない。
-                let _ = x;
+                self.focus_item(item, ChildFocusEvent::CursorEnteredFromAbove { x: 0 });
             }
         }
     }
@@ -520,6 +514,19 @@ mod tests {
         store.get_remote_journal(journal.issue_id, journal.id)
     }
 
+    fn move_right(component: &mut JournalsListComponent, columns: u16) {
+        for _ in 0..columns {
+            component.process_event(key_event(KeyCode::Char('l')));
+        }
+    }
+
+    fn focus_create_button(component: &mut JournalsListComponent) {
+        component.focus_event(FocusEvent::CursorEnteredFromAbove);
+        while !component.create_button_focused {
+            component.process_event(key_event(KeyCode::Char('j')));
+        }
+    }
+
     fn local_entry(notes: impl Into<String>) -> LocalJournalEntry {
         LocalJournalEntry {
             journal: LocalJournal {
@@ -541,7 +548,7 @@ mod tests {
             None,
             WIDE_WIDTH,
         );
-        component.focus_event(FocusEvent::CursorEnteredFromAbove { x: 0 });
+        component.focus_event(FocusEvent::CursorEnteredFromAbove);
 
         let result = component.process_event(key_event(KeyCode::Char('e')));
 
@@ -559,7 +566,7 @@ mod tests {
         let local_entry = local_entry("local notes");
         let mut component = JournalsListComponent::new(IssueId::new(1));
         component.update(&[], &[], Some(&local_entry), WIDE_WIDTH);
-        component.focus_event(FocusEvent::CursorEnteredFromAbove { x: 0 });
+        component.focus_event(FocusEvent::CursorEnteredFromAbove);
 
         let result = component.process_event(key_event(KeyCode::Char('e')));
 
@@ -575,7 +582,7 @@ mod tests {
     fn process_event_enter_on_enabled_create_button_returns_create_requested() {
         let mut component = JournalsListComponent::new(IssueId::new(1));
         component.update(&[], &[], None, WIDE_WIDTH);
-        component.focus_event(FocusEvent::CursorEnteredFromAbove { x: 0 });
+        component.focus_event(FocusEvent::CursorEnteredFromAbove);
 
         assert!(matches!(
             component.process_event(key_event(KeyCode::Enter)),
@@ -588,7 +595,7 @@ mod tests {
         let local_entry = local_entry("local notes");
         let mut component = JournalsListComponent::new(IssueId::new(1));
         component.update(&[], &[], Some(&local_entry), WIDE_WIDTH);
-        component.focus_event(FocusEvent::CursorEnteredFromBelow { x: 0 });
+        focus_create_button(&mut component);
 
         assert!(matches!(
             component.process_event(key_event(KeyCode::Enter)),
@@ -608,7 +615,7 @@ mod tests {
             None,
             WIDE_WIDTH,
         );
-        component.focus_event(FocusEvent::CursorEnteredFromAbove { x: 0 });
+        component.focus_event(FocusEvent::CursorEnteredFromAbove);
         store.consume_action(Action::Journal(JournalAction::EditRemoteNotes {
             issue_id: journal.issue_id,
             journal_id: journal.id,
@@ -647,7 +654,7 @@ mod tests {
             None,
             WIDE_WIDTH,
         );
-        component.focus_event(FocusEvent::CursorEnteredFromAbove { x: 0 });
+        component.focus_event(FocusEvent::CursorEnteredFromAbove);
 
         let result = component.process_event(ctrl_s_event());
 
@@ -676,7 +683,8 @@ mod tests {
             Some(&local_entry),
             WIDE_WIDTH,
         );
-        component.focus_event(FocusEvent::CursorEnteredFromAbove { x: 3 });
+        component.focus_event(FocusEvent::CursorEnteredFromAbove);
+        move_right(&mut component, 3);
 
         assert!(matches!(
             component.process_event(key_event(KeyCode::Char('j'))),
@@ -713,7 +721,7 @@ mod tests {
             Some(&local_entry),
             WIDE_WIDTH,
         );
-        component.focus_event(FocusEvent::CursorEnteredFromBelow { x: 4 });
+        focus_create_button(&mut component);
 
         assert!(matches!(
             component.process_event(key_event(KeyCode::Char('k'))),
@@ -736,19 +744,11 @@ mod tests {
     }
 
     #[test]
-    fn empty_list_focuses_create_button_from_above_and_below() {
+    fn empty_list_focuses_create_button_from_above() {
         let mut component = JournalsListComponent::new(IssueId::new(1));
         component.update(&[], &[], None, WIDE_WIDTH);
 
-        component.focus_event(FocusEvent::CursorEnteredFromAbove { x: 5 });
-        assert!(component.create_button_focused);
-        assert_eq!(
-            component.get_cursor_position(WIDE_WIDTH),
-            Position::new(2, 0)
-        );
-
-        component.focus_event(FocusEvent::Unfocused);
-        component.focus_event(FocusEvent::CursorEnteredFromBelow { x: 5 });
+        component.focus_event(FocusEvent::CursorEnteredFromAbove);
         assert!(component.create_button_focused);
         assert_eq!(
             component.get_cursor_position(WIDE_WIDTH),
@@ -760,7 +760,7 @@ mod tests {
     fn empty_list_button_leaves_above_and_below() {
         let mut component = JournalsListComponent::new(IssueId::new(1));
         component.update(&[], &[], None, WIDE_WIDTH);
-        component.focus_event(FocusEvent::CursorEnteredFromAbove { x: 0 });
+        component.focus_event(FocusEvent::CursorEnteredFromAbove);
 
         assert!(matches!(
             component.process_event(key_event(KeyCode::Char('k'))),
@@ -777,7 +777,7 @@ mod tests {
         let local_entry = local_entry("local notes");
         let mut component = JournalsListComponent::new(IssueId::new(1));
         component.update(&[], &[], Some(&local_entry), WIDE_WIDTH);
-        component.focus_event(FocusEvent::CursorEnteredFromAbove { x: 2 });
+        component.focus_event(FocusEvent::CursorEnteredFromAbove);
 
         component.focus_event(FocusEvent::Unfocused);
 
@@ -798,7 +798,8 @@ mod tests {
         let mut local_entry = local_entry("local notes");
         let mut component = JournalsListComponent::new(IssueId::new(1));
         component.update(&[], &[], Some(&local_entry), WIDE_WIDTH);
-        component.focus_event(FocusEvent::CursorEnteredFromAbove { x: 2 });
+        component.focus_event(FocusEvent::CursorEnteredFromAbove);
+        move_right(&mut component, 2);
         local_entry.journal.notes = "updated local notes".to_string();
 
         component.update(&[], &[], Some(&local_entry), WIDE_WIDTH);
@@ -816,7 +817,7 @@ mod tests {
         let local_entry = local_entry("focused local notes");
         let mut component = JournalsListComponent::new(IssueId::new(1));
         component.update(&[], &[], Some(&local_entry), WIDE_WIDTH);
-        component.focus_event(FocusEvent::CursorEnteredFromAbove { x: 0 });
+        component.focus_event(FocusEvent::CursorEnteredFromAbove);
         let widget = component.create_widget(&store);
         let line_count = widget.line_count(WIDE_WIDTH);
 
@@ -833,7 +834,7 @@ mod tests {
         let local_entry = local_entry("local notes");
         let mut component = JournalsListComponent::new(IssueId::new(1));
         component.update(&[], &[], Some(&local_entry), WIDE_WIDTH);
-        component.focus_event(FocusEvent::CursorEnteredFromAbove { x: 0 });
+        component.focus_event(FocusEvent::CursorEnteredFromAbove);
 
         let result = component.process_event(ctrl_s_event());
 
@@ -853,7 +854,7 @@ mod tests {
         };
         let mut component = JournalsListComponent::new(IssueId::new(1));
         component.update(&[], &[], Some(&local_entry), WIDE_WIDTH);
-        component.focus_event(FocusEvent::CursorEnteredFromAbove { x: 0 });
+        component.focus_event(FocusEvent::CursorEnteredFromAbove);
 
         assert!(matches!(
             component.process_event(ctrl_s_event()),
@@ -871,7 +872,7 @@ mod tests {
         };
         let mut component = JournalsListComponent::new(IssueId::new(1));
         component.update(&[], &[], Some(&local_entry), WIDE_WIDTH);
-        component.focus_event(FocusEvent::CursorEnteredFromAbove { x: 0 });
+        component.focus_event(FocusEvent::CursorEnteredFromAbove);
 
         assert!(matches!(
             component.process_event(key_event(KeyCode::Char('e'))),
@@ -917,7 +918,7 @@ mod tests {
         let mut store = store_with_loaded_issue();
         let remotes = vec![create_journal(1, "first"), create_journal(2, "second")];
         let mut component = uploading_local_component(&mut store, &remotes);
-        component.focus_event(FocusEvent::CursorEnteredFromAbove { x: 0 });
+        component.focus_event(FocusEvent::CursorEnteredFromAbove);
         component.process_event(key_event(KeyCode::Char('j')));
         assert_eq!(
             component.focused_item,
@@ -950,7 +951,7 @@ mod tests {
         let mut store = store_with_loaded_issue();
         let remotes = vec![create_journal(1, "first")];
         let mut component = uploading_local_component(&mut store, &remotes);
-        component.focus_event(FocusEvent::CursorEnteredFromBelow { x: 0 });
+        focus_create_button(&mut component);
         component.process_event(key_event(KeyCode::Char('k')));
         assert_eq!(component.focused_item, Some(JournalItemIdentity::Local));
 
@@ -974,7 +975,7 @@ mod tests {
      {
         let mut store = store_with_loaded_issue();
         let mut component = uploading_local_component(&mut store, &[]);
-        component.focus_event(FocusEvent::CursorEnteredFromAbove { x: 0 });
+        component.focus_event(FocusEvent::CursorEnteredFromAbove);
         assert_eq!(component.focused_item, Some(JournalItemIdentity::Local));
 
         complete_local_upload(&mut store, vec![]);
@@ -1002,7 +1003,7 @@ mod tests {
             Some(&local_entry),
             WIDE_WIDTH,
         );
-        component.focus_event(FocusEvent::CursorEnteredFromBelow { x: 0 });
+        focus_create_button(&mut component);
         component.process_event(key_event(KeyCode::Char('k')));
 
         component.update(
@@ -1075,7 +1076,7 @@ mod tests {
         let store = Store::new();
         let mut component = JournalsListComponent::new(IssueId::new(1));
         component.update(&[], &[], None, WIDE_WIDTH);
-        component.focus_event(FocusEvent::CursorEnteredFromAbove { x: 0 });
+        component.focus_event(FocusEvent::CursorEnteredFromAbove);
 
         render_snapshot(
             "journals_list_empty_with_focused_create_button",
@@ -1091,7 +1092,7 @@ mod tests {
         let local_entry = local_entry("local notes");
         let mut component = JournalsListComponent::new(IssueId::new(1));
         component.update(&[], &[], Some(&local_entry), WIDE_WIDTH);
-        component.focus_event(FocusEvent::CursorEnteredFromBelow { x: 0 });
+        focus_create_button(&mut component);
 
         render_snapshot(
             "journals_list_local_item_disables_focused_create_button",
@@ -1113,7 +1114,7 @@ mod tests {
             None,
             WIDE_WIDTH,
         );
-        component.focus_event(FocusEvent::CursorEnteredFromBelow { x: 0 });
+        focus_create_button(&mut component);
         let height = component.line_count(WIDE_WIDTH) - 1;
 
         render_snapshot(
@@ -1167,7 +1168,7 @@ mod tests {
                 Some(JournalItemIdentity::Local),
             ]
         );
-        component.focus_event(FocusEvent::CursorEnteredFromBelow { x: 0 });
+        focus_create_button(&mut component);
         component.process_event(key_event(KeyCode::Char('k')));
         component.process_event(key_event(KeyCode::Char('k')));
         assert_eq!(
@@ -1180,7 +1181,7 @@ mod tests {
     fn a_focused_deleted_item_requests_edit_save_and_discard_with_its_original_id() {
         let mut store = store_with_loaded_issue();
         let mut component = list_with_deleted_items(&mut store);
-        component.focus_event(FocusEvent::CursorEnteredFromBelow { x: 0 });
+        focus_create_button(&mut component);
         component.process_event(key_event(KeyCode::Char('k')));
         component.process_event(key_event(KeyCode::Char('k')));
 
@@ -1206,13 +1207,13 @@ mod tests {
         let mut store = store_with_loaded_issue();
         let mut component = list_with_deleted_items(&mut store);
 
-        component.focus_event(FocusEvent::CursorEnteredFromAbove { x: 0 });
+        component.focus_event(FocusEvent::CursorEnteredFromAbove);
         assert!(
             component
                 .process_event(key_event(KeyCode::Char('d')))
                 .is_none()
         );
-        component.focus_event(FocusEvent::CursorEnteredFromBelow { x: 0 });
+        focus_create_button(&mut component);
         component.process_event(key_event(KeyCode::Char('k')));
         assert_eq!(component.focused_item, Some(JournalItemIdentity::Local));
         assert!(

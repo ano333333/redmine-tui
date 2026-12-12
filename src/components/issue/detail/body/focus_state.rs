@@ -1,19 +1,17 @@
 use ratatui::layout::Position;
-use std::cmp::min;
 
 use crate::platform::input::{InputEvent, KeyCode};
 use crate::widgets::gutter::GUTTER_WIDTH;
 
 pub enum FocusEvent {
-    Focused { position: Position },
     Unfocused,
-    CursorEnteredFromAbove { x: u16 },
-    CursorEnteredFromBelow { x: u16 },
+    CursorEnteredFromAbove,
+    CursorEnteredFromBelow,
 }
 
 pub enum EventProcessResult {
-    CursorLeavedFromBelow { x: u16 },
-    CursorLeavedFromAbove { x: u16 },
+    CursorLeavedFromBelow,
+    CursorLeavedFromAbove,
     Edit,
     Handled,
 }
@@ -51,26 +49,15 @@ impl FocusState {
 
     pub fn focus_event(&mut self, event: FocusEvent) {
         match event {
-            FocusEvent::Focused {
-                position: Position { x, y },
-            } => {
-                self.cursor_position = Some(Position {
-                    x: min(x, self.width.saturating_sub(1)),
-                    y: min(y, self.height.saturating_sub(1)),
-                });
-            }
             FocusEvent::Unfocused => {
                 self.cursor_position = None;
             }
-            FocusEvent::CursorEnteredFromAbove { x } => {
-                self.cursor_position = Some(Position {
-                    x: min(x, self.width.saturating_sub(1)),
-                    y: 0,
-                });
+            FocusEvent::CursorEnteredFromAbove => {
+                self.cursor_position = Some(Position { x: 0, y: 0 });
             }
-            FocusEvent::CursorEnteredFromBelow { x } => {
+            FocusEvent::CursorEnteredFromBelow => {
                 self.cursor_position = Some(Position {
-                    x: min(x, self.width.saturating_sub(1)),
+                    x: 0,
                     y: self.height.saturating_sub(1),
                 });
             }
@@ -136,7 +123,7 @@ impl FocusState {
             }
             Action::MoveDown => {
                 if cursor.y + 1 >= self.height {
-                    return Some(EventProcessResult::CursorLeavedFromBelow { x: cursor.x });
+                    return Some(EventProcessResult::CursorLeavedFromBelow);
                 }
                 self.cursor_position = Some(Position {
                     x: cursor.x,
@@ -146,7 +133,7 @@ impl FocusState {
             }
             Action::MoveUp => {
                 if cursor.y == 0 {
-                    return Some(EventProcessResult::CursorLeavedFromAbove { x: cursor.x });
+                    return Some(EventProcessResult::CursorLeavedFromAbove);
                 }
                 self.cursor_position = Some(Position {
                     x: cursor.x,
@@ -172,6 +159,16 @@ mod tests {
         Position::new(x + GUTTER_WIDTH, y)
     }
 
+    fn focus_at(state: &mut FocusState, x: u16, y: u16) {
+        state.focus_event(FocusEvent::CursorEnteredFromAbove);
+        for _ in 0..x {
+            state.process_event(key_event(KeyCode::Char('l')));
+        }
+        for _ in 0..y {
+            state.process_event(key_event(KeyCode::Char('j')));
+        }
+    }
+
     #[test]
     fn process_event_ignores_key_when_unfocused() {
         let mut state = FocusState::new();
@@ -188,9 +185,7 @@ mod tests {
     fn process_event_h_moves_cursor_left() {
         let mut state = FocusState::new();
         state.update(10, 5);
-        state.focus_event(FocusEvent::Focused {
-            position: Position::new(3, 2),
-        });
+        focus_at(&mut state, 3, 2);
 
         let result = state.process_event(key_event(KeyCode::Char('h')));
 
@@ -202,9 +197,7 @@ mod tests {
     fn process_event_l_moves_cursor_right_within_width() {
         let mut state = FocusState::new();
         state.update(10, 5);
-        state.focus_event(FocusEvent::Focused {
-            position: Position::new(3, 2),
-        });
+        focus_at(&mut state, 3, 2);
 
         let result = state.process_event(key_event(KeyCode::Char('l')));
 
@@ -216,9 +209,7 @@ mod tests {
     fn process_event_j_moves_cursor_down() {
         let mut state = FocusState::new();
         state.update(10, 5);
-        state.focus_event(FocusEvent::Focused {
-            position: Position::new(3, 2),
-        });
+        focus_at(&mut state, 3, 2);
 
         let result = state.process_event(key_event(KeyCode::Char('j')));
 
@@ -230,9 +221,7 @@ mod tests {
     fn process_event_k_moves_cursor_up() {
         let mut state = FocusState::new();
         state.update(10, 5);
-        state.focus_event(FocusEvent::Focused {
-            position: Position::new(3, 2),
-        });
+        focus_at(&mut state, 3, 2);
 
         let result = state.process_event(key_event(KeyCode::Char('k')));
 
@@ -244,39 +233,37 @@ mod tests {
     fn process_event_j_on_last_line_returns_leave_from_below() {
         let mut state = FocusState::new();
         state.update(10, 5);
-        state.focus_event(FocusEvent::CursorEnteredFromBelow { x: 4 });
+        state.focus_event(FocusEvent::CursorEnteredFromBelow);
 
         let result = state.process_event(key_event(KeyCode::Char('j')));
 
         assert!(matches!(
             result,
-            Some(EventProcessResult::CursorLeavedFromBelow { x: 4 })
+            Some(EventProcessResult::CursorLeavedFromBelow)
         ));
-        assert_eq!(state.get_cursor_position(), gutter_indented_position(4, 4));
+        assert_eq!(state.get_cursor_position(), gutter_indented_position(0, 4));
     }
 
     #[test]
     fn process_event_k_on_first_line_returns_leave_from_above() {
         let mut state = FocusState::new();
         state.update(10, 5);
-        state.focus_event(FocusEvent::CursorEnteredFromAbove { x: 4 });
+        state.focus_event(FocusEvent::CursorEnteredFromAbove);
 
         let result = state.process_event(key_event(KeyCode::Char('k')));
 
         assert!(matches!(
             result,
-            Some(EventProcessResult::CursorLeavedFromAbove { x: 4 })
+            Some(EventProcessResult::CursorLeavedFromAbove)
         ));
-        assert_eq!(state.get_cursor_position(), gutter_indented_position(4, 0));
+        assert_eq!(state.get_cursor_position(), gutter_indented_position(0, 0));
     }
 
     #[test]
     fn process_event_e_returns_edit() {
         let mut state = FocusState::new();
         state.update(10, 5);
-        state.focus_event(FocusEvent::Focused {
-            position: Position::new(3, 2),
-        });
+        focus_at(&mut state, 3, 2);
 
         let result = state.process_event(key_event(KeyCode::Char('e')));
 
@@ -285,25 +272,10 @@ mod tests {
     }
 
     #[test]
-    fn focus_event_clamps_position_to_bounds() {
-        let mut state = FocusState::new();
-        state.update(10, 5);
-
-        state.focus_event(FocusEvent::Focused {
-            position: Position::new(20, 9),
-        });
-
-        assert_eq!(state.get_cursor_position(), gutter_indented_position(9, 4));
-        assert!(state.is_focused());
-    }
-
-    #[test]
     fn update_clamps_existing_cursor_to_new_size() {
         let mut state = FocusState::new();
         state.update(10, 5);
-        state.focus_event(FocusEvent::Focused {
-            position: Position::new(8, 4),
-        });
+        focus_at(&mut state, 8, 4);
 
         state.update(4, 3);
 
@@ -314,9 +286,7 @@ mod tests {
     fn focus_event_unfocused_clears_focus() {
         let mut state = FocusState::new();
         state.update(10, 5);
-        state.focus_event(FocusEvent::Focused {
-            position: Position::new(3, 2),
-        });
+        focus_at(&mut state, 3, 2);
 
         state.focus_event(FocusEvent::Unfocused);
 
