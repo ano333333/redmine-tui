@@ -1139,17 +1139,19 @@ impl<'a> AppComponent<'a> {
         self.toast_list.push_image_display_unavailable(reason);
     }
 
-    /// editorの失敗を通知し、editor contextを解放する。
-    pub fn handle_editor_failure(&mut self, error: &dyn std::fmt::Display) {
-        self.handle_editor_response(EditorOutcome::Failed);
-        self.toast_list.push_editor_failure(error);
-    }
-
-    pub fn handle_editor_response(&mut self, outcome: EditorOutcome) {
-        // CancelledやFailedを含むすべての完了経路で通常入力へ戻し、editor contextを解放する。
+    /// 成否にかかわらずeditor contextを解放し、通常入力へ戻す。
+    pub fn handle_editor_completion(
+        &mut self,
+        result: Result<EditorOutcome, &dyn std::fmt::Display>,
+    ) {
         let context = self.pending_editor_context.take();
-        let EditorOutcome::Submitted { edited_text } = outcome else {
-            return;
+        let edited_text = match result {
+            Ok(EditorOutcome::Submitted { edited_text }) => edited_text,
+            Ok(EditorOutcome::Cancelled) => return,
+            Err(error) => {
+                self.toast_list.push_editor_failure(error);
+                return;
+            }
         };
         match context {
             Some(PendingEditorContext::IssueBody { id }) => {
@@ -1387,9 +1389,9 @@ mod tests {
         );
         app.pending_editor_context = Some(PendingEditorContext::IssueBody { id: 3.into() });
 
-        app.handle_editor_response(EditorOutcome::Submitted {
+        app.handle_editor_completion(Ok(EditorOutcome::Submitted {
             edited_text: String::new(),
-        });
+        }));
 
         assert!(app.pending_editor_context.is_none());
         dispatcher.borrow_mut().consume_action();
@@ -1416,12 +1418,12 @@ mod tests {
                 PendingEditorContext::LocalJournal { issue_id: 3.into() },
             ] {
                 app.pending_editor_context = Some(context);
-                let outcome = if failed {
-                    EditorOutcome::Failed
+                let result = if failed {
+                    Err(&"boom" as &dyn std::fmt::Display)
                 } else {
-                    EditorOutcome::Cancelled
+                    Ok(EditorOutcome::Cancelled)
                 };
-                app.handle_editor_response(outcome);
+                app.handle_editor_completion(result);
                 assert!(app.pending_editor_context.is_none());
             }
         }
@@ -1739,22 +1741,19 @@ mod tests {
 
     #[test]
     fn closing_the_editor_lets_every_key_act_as_if_it_had_never_opened() {
-        let closings: [(&str, CloseEditor); 4] = [
+        let closings: [(&str, CloseEditor); 3] = [
             ("cancelled", |app| {
-                app.handle_editor_response(EditorOutcome::Cancelled)
-            }),
-            ("failed", |app| {
-                app.handle_editor_response(EditorOutcome::Failed)
+                app.handle_editor_completion(Ok(EditorOutcome::Cancelled))
             }),
             // 件名の初期値は空なので、そのまま送り返しても下書きは変わらない。
             ("submitted unchanged", |app| {
-                app.handle_editor_response(EditorOutcome::Submitted {
+                app.handle_editor_completion(Ok(EditorOutcome::Submitted {
                     edited_text: String::new(),
-                })
+                }))
             }),
-            // editorを起動できなかったときのtoastは、表示期間の5秒が過ぎてから比べる。
-            ("could not run", |app| {
-                app.handle_editor_failure(&"boom");
+            // editorが失敗したときのtoastは、表示期間の5秒が過ぎてから比べる。
+            ("failed", |app| {
+                app.handle_editor_completion(Err(&"boom"));
                 app.tick(chrono::Duration::seconds(5));
             }),
         ];
@@ -2107,9 +2106,9 @@ mod tests {
             sink.take_editor().map(|request| request.initial_text),
             Some(String::new())
         );
-        app.handle_editor_response(EditorOutcome::Submitted {
+        app.handle_editor_completion(Ok(EditorOutcome::Submitted {
             edited_text: "  ログイン\n画面の  不具合\n".to_string(),
-        });
+        }));
 
         let draft = new_issue_component(&app).unwrap().draft();
         assert_eq!(draft.borrow().subject, "ログイン 画面の 不具合");
@@ -2133,9 +2132,9 @@ mod tests {
             sink.take_editor().map(|request| request.initial_text),
             Some("before".to_string())
         );
-        app.handle_editor_response(EditorOutcome::Submitted {
+        app.handle_editor_completion(Ok(EditorOutcome::Submitted {
             edited_text: "1行目\n2行目\n".to_string(),
-        });
+        }));
 
         let draft = new_issue_component(&app).unwrap().draft();
         assert_eq!(draft.borrow().description, "1行目\n2行目\n");

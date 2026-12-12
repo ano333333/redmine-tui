@@ -96,7 +96,7 @@ where
             editor_session = None;
             match host.resume_after_editor() {
                 Ok(()) => match outcome {
-                    Ok(outcome) => app_component.handle_editor_response(outcome),
+                    Ok(outcome) => app_component.handle_editor_completion(Ok(outcome)),
                     Err(error) => {
                         handle_editor_failure(&mut app_component, &error, "editor failed");
                     }

@@ -124,7 +124,7 @@ pub(crate) fn handle_editor_failure(
     message: &'static str,
 ) {
     tracing::event!(target: module_path!(), tracing::Level::ERROR, error = %error, "{message}");
-    app_component.handle_editor_failure(error);
+    app_component.handle_editor_completion(Err(error));
 }
 
 /// `requests`を先頭から1件ずつ起動し、起動するたびにupdateする。
