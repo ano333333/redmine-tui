@@ -8,7 +8,7 @@ use crate::{
     clients::{local_file::LocalFileClient, redmine::RedmineClient},
     components::{AppComponent, RequestSink},
     platform::{
-        editor::{EditorOutcome, EditorRequest, TextEditor},
+        editor::{EditorRequest, TextEditor},
         host::{HostEvent, PlatformHost},
         runtime::{BackgroundSpawner, LocalTask},
     },
@@ -18,7 +18,7 @@ use crate::{
 
 use super::lifecycle::{handle_host_event, update};
 
-pub(crate) type EditorSession<'a> = LocalTask<'a, io::Result<EditorOutcome>>;
+pub(crate) type EditorSession<'a> = LocalTask<'a, io::Result<String>>;
 
 /// Componentが`sink`に書いた要求を処理する。Usecaseの要求をすべて起動した後にeditorを起動する。
 #[allow(clippy::too_many_arguments)]
@@ -124,7 +124,7 @@ pub(crate) fn handle_editor_failure(
     message: &'static str,
 ) {
     tracing::event!(target: module_path!(), tracing::Level::ERROR, error = %error, "{message}");
-    app_component.handle_editor_failure(error);
+    app_component.handle_editor_completion(Err(error));
 }
 
 /// `requests`を先頭から1件ずつ起動し、起動するたびにupdateする。

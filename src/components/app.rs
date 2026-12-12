@@ -22,7 +22,7 @@ use crate::components::remote_journal_conflict_popup::{
     EventProcessResult as RemoteJournalConflictEventProcessResult, RemoteJournalConflictComponent,
 };
 use crate::i18n::tr;
-use crate::platform::editor::{EditorOutcome, EditorRequest};
+use crate::platform::editor::EditorRequest;
 use crate::platform::host::CursorRendering;
 use crate::platform::input::{InputEvent, KeyCode};
 use crate::stores::{
@@ -1139,17 +1139,15 @@ impl<'a> AppComponent<'a> {
         self.toast_list.push_image_display_unavailable(reason);
     }
 
-    /// editorの失敗を通知し、editor contextを解放する。
-    pub fn handle_editor_failure(&mut self, error: &dyn std::fmt::Display) {
-        self.handle_editor_response(EditorOutcome::Failed);
-        self.toast_list.push_editor_failure(error);
-    }
-
-    pub fn handle_editor_response(&mut self, outcome: EditorOutcome) {
-        // CancelledやFailedを含むすべての完了経路で通常入力へ戻し、editor contextを解放する。
+    /// 成否にかかわらずeditor contextを解放し、通常入力へ戻す。
+    pub fn handle_editor_completion(&mut self, result: Result<String, &dyn std::fmt::Display>) {
         let context = self.pending_editor_context.take();
-        let EditorOutcome::Submitted { edited_text } = outcome else {
-            return;
+        let edited_text = match result {
+            Ok(edited_text) => edited_text,
+            Err(error) => {
+                self.toast_list.push_editor_failure(error);
+                return;
+            }
         };
         match context {
             Some(PendingEditorContext::IssueBody { id }) => {
@@ -1387,9 +1385,7 @@ mod tests {
         );
         app.pending_editor_context = Some(PendingEditorContext::IssueBody { id: 3.into() });
 
-        app.handle_editor_response(EditorOutcome::Submitted {
-            edited_text: String::new(),
-        });
+        app.handle_editor_completion(Ok(String::new()));
 
         assert!(app.pending_editor_context.is_none());
         dispatcher.borrow_mut().consume_action();
@@ -1397,7 +1393,7 @@ mod tests {
     }
 
     #[test]
-    fn cancelled_or_failed_editor_releases_context_without_dispatching_for_each_context() {
+    fn failed_editor_releases_context_without_dispatching_for_each_context() {
         let mut sink = RequestSink::default();
         let dispatcher = loaded_dispatcher();
         let mut app = AppComponent::new(
@@ -1406,24 +1402,17 @@ mod tests {
             CursorRendering::Terminal,
             &mut sink,
         );
-        for failed in [false, true] {
-            for context in [
-                PendingEditorContext::IssueBody { id: 3.into() },
-                PendingEditorContext::RemoteJournal {
-                    issue_id: 3.into(),
-                    journal_id: 1.into(),
-                },
-                PendingEditorContext::LocalJournal { issue_id: 3.into() },
-            ] {
-                app.pending_editor_context = Some(context);
-                let outcome = if failed {
-                    EditorOutcome::Failed
-                } else {
-                    EditorOutcome::Cancelled
-                };
-                app.handle_editor_response(outcome);
-                assert!(app.pending_editor_context.is_none());
-            }
+        for context in [
+            PendingEditorContext::IssueBody { id: 3.into() },
+            PendingEditorContext::RemoteJournal {
+                issue_id: 3.into(),
+                journal_id: 1.into(),
+            },
+            PendingEditorContext::LocalJournal { issue_id: 3.into() },
+        ] {
+            app.pending_editor_context = Some(context);
+            app.handle_editor_completion(Err(&"boom"));
+            assert!(app.pending_editor_context.is_none());
         }
         assert_eq!(dispatcher.borrow().consume_actinos_len(), 0);
     }
@@ -1739,22 +1728,14 @@ mod tests {
 
     #[test]
     fn closing_the_editor_lets_every_key_act_as_if_it_had_never_opened() {
-        let closings: [(&str, CloseEditor); 4] = [
-            ("cancelled", |app| {
-                app.handle_editor_response(EditorOutcome::Cancelled)
-            }),
-            ("failed", |app| {
-                app.handle_editor_response(EditorOutcome::Failed)
-            }),
+        let closings: [(&str, CloseEditor); 2] = [
             // 件名の初期値は空なので、そのまま送り返しても下書きは変わらない。
             ("submitted unchanged", |app| {
-                app.handle_editor_response(EditorOutcome::Submitted {
-                    edited_text: String::new(),
-                })
+                app.handle_editor_completion(Ok(String::new()))
             }),
-            // editorを起動できなかったときのtoastは、表示期間の5秒が過ぎてから比べる。
-            ("could not run", |app| {
-                app.handle_editor_failure(&"boom");
+            // editorが失敗したときのtoastは、表示期間の5秒が過ぎてから比べる。
+            ("failed", |app| {
+                app.handle_editor_completion(Err(&"boom"));
                 app.tick(chrono::Duration::seconds(5));
             }),
         ];
@@ -2107,9 +2088,7 @@ mod tests {
             sink.take_editor().map(|request| request.initial_text),
             Some(String::new())
         );
-        app.handle_editor_response(EditorOutcome::Submitted {
-            edited_text: "  ログイン\n画面の  不具合\n".to_string(),
-        });
+        app.handle_editor_completion(Ok("  ログイン\n画面の  不具合\n".to_string()));
 
         let draft = new_issue_component(&app).unwrap().draft();
         assert_eq!(draft.borrow().subject, "ログイン 画面の 不具合");
@@ -2133,9 +2112,7 @@ mod tests {
             sink.take_editor().map(|request| request.initial_text),
             Some("before".to_string())
         );
-        app.handle_editor_response(EditorOutcome::Submitted {
-            edited_text: "1行目\n2行目\n".to_string(),
-        });
+        app.handle_editor_completion(Ok("1行目\n2行目\n".to_string()));
 
         let draft = new_issue_component(&app).unwrap().draft();
         assert_eq!(draft.borrow().description, "1行目\n2行目\n");

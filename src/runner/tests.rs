@@ -1,6 +1,6 @@
 use crate::components::AppComponent;
 use crate::components::RequestSink;
-use crate::platform::editor::{EditorOutcome, EditorRequest, TextEditor};
+use crate::platform::editor::{EditorRequest, TextEditor};
 use crate::platform::host::{CursorRendering, HostEvent, PlatformHost};
 use crate::platform::input::{InputEvent, KeyCode, KeyEvent, KeyModifiers};
 use crate::platform::runtime::tokio_spawner::TokioBackgroundSpawner;
@@ -1207,8 +1207,8 @@ impl RedmineClientStub for FailingClient {
 struct RunnerEditor;
 
 impl TextEditor for RunnerEditor {
-    async fn edit(&self, _: EditorRequest) -> io::Result<EditorOutcome> {
-        Ok(EditorOutcome::Cancelled)
+    async fn edit(&self, request: EditorRequest) -> io::Result<String> {
+        Ok(request.initial_text)
     }
 }
 
