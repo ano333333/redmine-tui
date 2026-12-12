@@ -5,12 +5,6 @@ use crate::vos::{
 };
 
 #[derive(Clone, Debug, PartialEq)]
-pub struct IssueSubjectDiff {
-    pub before: String,
-    pub after: String,
-}
-
-#[derive(Clone, Debug, PartialEq)]
 pub struct IssueProjectIdDiff {
     pub before: ProjectId,
     pub after: ProjectId,
@@ -84,7 +78,6 @@ pub struct IssueDescriptionDiff {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum IssuePropertyDiff {
-    Subject(IssueSubjectDiff),
     ProjectId(IssueProjectIdDiff),
     TrackerId(IssueTrackerIdDiff),
     StatusId(IssueStatusIdDiff),
@@ -101,7 +94,6 @@ pub enum IssuePropertyDiff {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum IssueProperty {
-    Subject,
     ProjectId,
     TrackerId,
     StatusId,
@@ -137,7 +129,6 @@ pub fn fold_property_diffs(diffs: &[IssuePropertyDiff]) -> Vec<IssuePropertyDiff
 
 fn property_of(diff: &IssuePropertyDiff) -> IssueProperty {
     match diff {
-        IssuePropertyDiff::Subject(_) => IssueProperty::Subject,
         IssuePropertyDiff::ProjectId(_) => IssueProperty::ProjectId,
         IssuePropertyDiff::TrackerId(_) => IssueProperty::TrackerId,
         IssuePropertyDiff::StatusId(_) => IssueProperty::StatusId,
@@ -161,7 +152,6 @@ pub fn same_issue_property(left: &IssuePropertyDiff, right: &IssuePropertyDiff) 
 macro_rules! match_same_diff {
     ($left:expr, $right:expr, |$a:ident, $b:ident| $body:expr) => {
         match ($left, $right) {
-            (IssuePropertyDiff::Subject($a), IssuePropertyDiff::Subject($b)) => $body,
             (IssuePropertyDiff::ProjectId($a), IssuePropertyDiff::ProjectId($b)) => $body,
             (IssuePropertyDiff::TrackerId($a), IssuePropertyDiff::TrackerId($b)) => $body,
             (IssuePropertyDiff::StatusId($a), IssuePropertyDiff::StatusId($b)) => $body,

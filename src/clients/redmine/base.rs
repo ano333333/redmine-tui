@@ -239,7 +239,6 @@ impl IssueUpdate {
         let mut update = Self::default();
         for diff in fold_property_diffs(diffs) {
             match diff {
-                IssuePropertyDiff::Subject(diff) => update.subject = Some(diff.after),
                 IssuePropertyDiff::Description(diff) => update.description = Some(diff.after),
                 IssuePropertyDiff::ProjectId(diff) => update.project_id = Some(diff.after),
                 IssuePropertyDiff::TrackerId(diff) => update.tracker_id = Some(diff.after),
