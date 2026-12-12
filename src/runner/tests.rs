@@ -903,7 +903,7 @@ fn accept_completion(
 }
 
 #[test]
-fn issue_upload_failure_routes_worker_actions_to_store_and_retry_clears_failure() {
+fn issue_upload_failure_routes_worker_actions_to_store_and_retry_starts_upload() {
     let spawner = TokioBackgroundSpawner::new().unwrap();
     let (initial_dispatcher, server_issue) = edited_issue_dispatcher();
     let dispatcher = Rc::new(RefCell::new(initial_dispatcher));
@@ -926,10 +926,6 @@ fn issue_upload_failure_routes_worker_actions_to_store_and_retry_clears_failure(
         Some(crate::stores::IssueState::Edited)
     ));
     assert_eq!(store.store().get_issue_property_diffs(id).len(), 1);
-    assert_eq!(
-        store.store().try_get_issue_upload_failure(id),
-        Some("network error: offline")
-    );
     drop(store);
 
     let Ok([request @ UsecaseRequest::StartIssueUpload { id }]) =
@@ -940,8 +936,8 @@ fn issue_upload_failure_routes_worker_actions_to_store_and_retry_clears_failure(
     start_request(request, dispatcher.clone(), &spawner, client);
     update(dispatcher.clone(), &mut app, Rect::new(0, 0, 80, 24));
     assert_eq!(
-        dispatcher.borrow().store().try_get_issue_upload_failure(id),
-        None
+        dispatcher.borrow().store().try_get_issue_state(id),
+        Some(crate::stores::IssueState::Uploading)
     );
     assert_eq!(
         dispatcher

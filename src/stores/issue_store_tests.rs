@@ -849,13 +849,7 @@ fn synced_issue_fail_upload_panics() {
     let mut store = Store::new();
     sync_issue(&mut store, 1.into());
 
-    store.consume_action(
-        IssueAction::FailUpload {
-            id: 1.into(),
-            message: "upload failed".to_string(),
-        }
-        .into(),
-    );
+    store.consume_action(IssueAction::FailUpload { id: 1.into() }.into());
 }
 
 #[test]
@@ -871,13 +865,7 @@ fn edited_issue_fail_upload_panics() {
         .into(),
     );
 
-    store.consume_action(
-        IssueAction::FailUpload {
-            id: 1.into(),
-            message: "upload failed".to_string(),
-        }
-        .into(),
-    );
+    store.consume_action(IssueAction::FailUpload { id: 1.into() }.into());
 }
 
 #[test]
@@ -901,7 +889,7 @@ fn cancel_issue_upload_returns_issue_to_edited_and_retains_diffs() {
 }
 
 #[test]
-fn fail_issue_upload_returns_issue_to_edited_and_retains_diffs_and_message() {
+fn fail_issue_upload_returns_issue_to_edited_and_retains_diffs() {
     let mut store = Store::new();
     sync_issue(&mut store, 1.into());
     store.consume_action(
@@ -913,29 +901,15 @@ fn fail_issue_upload_returns_issue_to_edited_and_retains_diffs_and_message() {
     );
     store.consume_action(IssueAction::StartUpload { id: 1.into() }.into());
 
-    store.consume_action(
-        IssueAction::FailUpload {
-            id: 1.into(),
-            message: "upload failed".to_string(),
-        }
-        .into(),
-    );
+    store.consume_action(IssueAction::FailUpload { id: 1.into() }.into());
 
     let (_, state) = store.get_issue(1);
     assert_eq!(state, IssueState::Edited);
     assert_eq!(store.get_issue_property_diffs(IssueId::new(1)).len(), 1);
-    assert_eq!(
-        store.try_get_issue_upload_failure(1.into()),
-        Some("upload failed")
-    );
-
-    store.consume_action(IssueAction::StartUpload { id: 1.into() }.into());
-
-    assert_eq!(store.try_get_issue_upload_failure(1.into()), None);
 }
 
 #[test]
-fn update_after_failed_upload_appends_diff_and_retains_failure() {
+fn update_after_failed_upload_appends_diff() {
     let mut store = Store::new();
     sync_issue(&mut store, 1.into());
     store.consume_action(
@@ -946,13 +920,7 @@ fn update_after_failed_upload_appends_diff_and_retains_failure() {
         .into(),
     );
     store.consume_action(IssueAction::StartUpload { id: 1.into() }.into());
-    store.consume_action(
-        IssueAction::FailUpload {
-            id: 1.into(),
-            message: "temporary failure".to_string(),
-        }
-        .into(),
-    );
+    store.consume_action(IssueAction::FailUpload { id: 1.into() }.into());
     store.consume_action(
         IssueAction::UpdateStatus {
             id: 1.into(),
@@ -979,10 +947,6 @@ fn update_after_failed_upload_appends_diff_and_retains_failure() {
             before: 3.into(),
             after: 2.into(),
         })
-    );
-    assert_eq!(
-        store.try_get_issue_upload_failure(1.into()),
-        Some("temporary failure")
     );
 }
 

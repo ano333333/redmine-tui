@@ -65,7 +65,6 @@ struct IssueEntrySynced {
 struct IssueEntryEdited {
     loaded: LoadedIssue,
     diffs: Vec<IssuePropertyDiff>,
-    failure: Option<String>,
 }
 
 #[derive(Debug)]
@@ -179,7 +178,6 @@ pub enum IssueAction {
     },
     FailUpload {
         id: IssueId,
-        message: String,
     },
     /// 保存前の取得でIssue属性の競合を検出した結果を保持する。
     ///
@@ -360,11 +358,7 @@ impl IssueStore {
                         loaded,
                         phase:
                             UploadPhase::Preflighting { diffs } | UploadPhase::Conflicted { diffs, .. },
-                    }) => Ok(IssueEntry::Edited(IssueEntryEdited {
-                        loaded,
-                        diffs,
-                        failure: None,
-                    })),
+                    }) => Ok(IssueEntry::Edited(IssueEntryEdited { loaded, diffs })),
                     entry => Err(Box::new(entry)),
                 });
             }
@@ -380,16 +374,12 @@ impl IssueStore {
                     entry => Err(Box::new(entry)),
                 });
             }
-            IssueAction::FailUpload { id, message } => {
+            IssueAction::FailUpload { id } => {
                 self.transition(id, "fail issue upload", |entry| match entry {
                     IssueEntry::Uploading(IssueEntryUploading {
                         loaded,
                         phase: UploadPhase::Preflighting { diffs } | UploadPhase::Putting { diffs },
-                    }) => Ok(IssueEntry::Edited(IssueEntryEdited {
-                        loaded,
-                        diffs,
-                        failure: Some(message),
-                    })),
+                    }) => Ok(IssueEntry::Edited(IssueEntryEdited { loaded, diffs })),
                     entry => Err(Box::new(entry)),
                 });
             }
@@ -970,16 +960,6 @@ impl IssueStore {
         }
     }
 
-    pub(super) fn try_get_issue_upload_failure(&self, id: IssueId) -> Option<&str> {
-        match self.entries.get(&id) {
-            Some(IssueEntry::Edited(IssueEntryEdited {
-                failure: Some(failure),
-                ..
-            })) => Some(failure.as_str()),
-            _ => None,
-        }
-    }
-
     pub(super) fn try_get_issue_confirmation_failure(&self, id: IssueId) -> Option<&str> {
         match self.entries.get(&id) {
             Some(IssueEntry::Synced(IssueEntrySynced {
@@ -1137,13 +1117,9 @@ impl IssueStore {
         edit: impl FnOnce(IssueView<'_>) -> Vec<IssuePropertyDiff>,
     ) {
         self.transition(id, "update issue", |entry| {
-            let (loaded, mut diffs, failure) = match entry {
-                IssueEntry::Synced(IssueEntrySynced { loaded, .. }) => (loaded, Vec::new(), None),
-                IssueEntry::Edited(IssueEntryEdited {
-                    loaded,
-                    diffs,
-                    failure,
-                }) => (loaded, diffs, failure),
+            let (loaded, mut diffs) = match entry {
+                IssueEntry::Synced(IssueEntrySynced { loaded, .. }) => (loaded, Vec::new()),
+                IssueEntry::Edited(IssueEntryEdited { loaded, diffs }) => (loaded, diffs),
                 entry => return Err(Box::new(entry)),
             };
             let edited = edit(IssueView::new(&loaded.issue, &diffs));
@@ -1155,11 +1131,7 @@ impl IssueStore {
                     confirmation_failure: None,
                 })
             } else {
-                IssueEntry::Edited(IssueEntryEdited {
-                    loaded,
-                    diffs,
-                    failure,
-                })
+                IssueEntry::Edited(IssueEntryEdited { loaded, diffs })
             })
         });
     }

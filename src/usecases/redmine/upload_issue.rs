@@ -229,13 +229,7 @@ pub(super) async fn fetch_issue_for_upload(
 
 fn issue_upload_failure_output(id: IssueId, message: String) -> UsecaseOutput {
     UsecaseOutput {
-        actions: vec![
-            IssueAction::FailUpload {
-                id,
-                message: message.clone(),
-            }
-            .into(),
-        ],
+        actions: vec![IssueAction::FailUpload { id }.into()],
         requests: Vec::new(),
         events: vec![UsecaseEvent::Failure(UsecaseFailure::IssueUpload {
             id,
@@ -491,12 +485,10 @@ mod tests {
 
         let output = preflight_issue_upload(client.clone(), ISSUE_ID, description_diff()).await;
 
-        let [Action::Issue(IssueAction::FailUpload { id, message })] = output.actions.as_slice()
-        else {
+        let [Action::Issue(IssueAction::FailUpload { id })] = output.actions.as_slice() else {
             panic!("expected FailUpload");
         };
         assert_eq!(*id, ISSUE_ID);
-        assert_eq!(message, "requested issue 1 but Redmine returned issue 99");
         assert!(output.requests.is_empty());
         assert_eq!(
             output.events,
