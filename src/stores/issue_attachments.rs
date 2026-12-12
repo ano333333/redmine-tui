@@ -76,8 +76,5 @@ pub enum AttachmentImageAction {
     /// サムネイルを読み込めなかったため、そのサムネイルを`Failed`にし、原画像の読み込みへ切り替える。
     ///
     /// 対応する画像がLoading中のサムネイルでない場合はpanicする。
-    FallBackToOriginal {
-        attachment_id: AttachmentId,
-        reason: String,
-    },
+    FallBackToOriginal { attachment_id: AttachmentId },
 }

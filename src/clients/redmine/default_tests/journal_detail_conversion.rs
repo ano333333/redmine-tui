@@ -4,7 +4,7 @@ use super::super::journal_detail_conversion::{RedmineJournalDetail, try_into_dom
 use super::expect_error;
 use crate::clients::redmine::RedmineClientError;
 use crate::vos::{
-    AttachmentId, CategoryId, CustomFieldId, IssueId, IssueStatusId, JournalDetail,
+    CategoryId, CustomFieldId, IssueId, IssueStatusId, JournalDetail,
     JournalDetailAttachmentChange, JournalDetailAttr, JournalDetailCustomField, PriorityId,
     ProjectId, TargetVersionId, TrackerId, UserId,
 };
@@ -87,20 +87,14 @@ fn subject_attr_is_converted_with_missing_value_as_empty_string() {
 }
 
 #[test]
-fn description_attr_is_converted_with_missing_values_as_empty_strings() {
+fn description_attr_is_converted() {
     let actual =
         try_into_domain(detail("description", None, None)).expect("description conversion failed");
     let Some(JournalDetail::Attr(attr)) = actual else {
         panic!("description attr was skipped");
     };
 
-    match attr {
-        JournalDetailAttr::Description { old, new } => {
-            assert_eq!(old, "");
-            assert_eq!(new, "");
-        }
-        _ => panic!("unexpected attr variant"),
-    }
+    assert!(matches!(attr, JournalDetailAttr::Description));
 }
 
 #[test]
@@ -165,7 +159,6 @@ fn added_attachment_is_converted() {
         panic!("attachment detail was not converted");
     };
 
-    assert_eq!(attachment.id, AttachmentId::new(12));
     assert_eq!(
         attachment.change,
         JournalDetailAttachmentChange::Added {
@@ -195,16 +188,6 @@ fn attachment_detail_with_both_filenames_maps_to_client_error() {
     let actual_error = expect_error(
         try_into_domain(attachment_detail("12", Some("old.png"), Some("new.png"))),
         "attachment detail with both filenames was accepted",
-    );
-
-    assert!(matches!(actual_error, RedmineClientError::Client { .. }));
-}
-
-#[test]
-fn non_numeric_attachment_id_maps_to_client_error() {
-    let actual_error = expect_error(
-        try_into_domain(attachment_detail("sample.png", None, Some("sample.png"))),
-        "non-numeric attachment id was accepted",
     );
 
     assert!(matches!(actual_error, RedmineClientError::Client { .. }));

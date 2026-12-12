@@ -39,13 +39,14 @@ pub fn resolve_attachment_image(
     match state {
         Some(ImageState::Ready(image)) => AttachmentImageView::Ready(image.clone()),
         Some(ImageState::Loading | ImageState::Preparing { .. }) => AttachmentImageView::Loading,
-        Some(ImageState::Failed { .. }) => AttachmentImageView::Failed,
+        Some(ImageState::Failed) => AttachmentImageView::Failed,
         None => AttachmentImageView::Unavailable,
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use ratatui::layout::Size;
     use std::path::PathBuf;
 
     use super::*;
@@ -93,7 +94,7 @@ mod tests {
         store.consume_action(
             ImageAction::Prepared {
                 key: original(1),
-                image: sample_prepared_image(10, 20),
+                image: sample_prepared_image(30, 40),
             }
             .into(),
         );
@@ -101,7 +102,8 @@ mod tests {
         let view = resolve_attachment_image(&store, &[named(1, "Sample.PNG")], "sample.png");
 
         assert!(
-            matches!(view, AttachmentImageView::Ready(image) if image.pixel_size() == (10, 20))
+            // テスト用のencoderのフォントは10x20pxのため、30x40pxは3x2セルになる。
+            matches!(view, AttachmentImageView::Ready(image) if image.size() == Size::new(3, 2))
         );
     }
 
@@ -125,13 +127,7 @@ mod tests {
     fn failed_image_is_failed() {
         let mut store = Store::new();
         start(&mut store, 1);
-        store.consume_action(
-            ImageAction::Fail {
-                key: original(1),
-                reason: "not found".to_string(),
-            }
-            .into(),
-        );
+        store.consume_action(ImageAction::Fail { key: original(1) }.into());
 
         assert!(matches!(
             resolve_attachment_image(&store, &[named(1, "a.png")], "a.png"),

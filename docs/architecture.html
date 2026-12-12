@@ -258,7 +258,7 @@
 <p>StoreとUsecaseは、失敗やActionの不受理に見える分岐を次のように区別する。</p>
 <ul>
 <li>異常系: 自プロセスの状態機械違反。<code>panic!</code>で止める。dispatchとconsumeの時点が離れていて、<code>Result</code>を返す先がないためである。</li>
-<li>準異常系: 外部起因の復帰可能な失敗。messageをActionに載せて状態を戻し、<code>UsecaseEvent</code>を通じてtoastで知らせる。</li>
+<li>準異常系: 外部起因の復帰可能な失敗。失敗のActionで再試行できる状態へ戻し、理由は<code>UsecaseEvent</code>を通じてtoastで知らせる。Actionがmessageを運ぶのは、画面が状態として表示する場合だけである。</li>
 <li>stale completion: 重複を許した非同期要求の追い越し。request IDの一致で判定して捨てる。</li>
 <li>マージ戦略: サーバーのデータを取り込むとき、ローカルの編集を守るために意図して適用しないこと。</li>
 <li>冪等no-op: Action自体が冪等であるための正常なno-op。</li>

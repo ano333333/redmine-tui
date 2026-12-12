@@ -61,7 +61,6 @@ impl IssueAggregate {
 
     fn set_after(&mut self, diff: &IssuePropertyDiff) {
         match diff {
-            IssuePropertyDiff::Subject(diff) => self.issue.subject = diff.after.clone(),
             IssuePropertyDiff::ProjectId(diff) => self.issue.project_id = diff.after,
             IssuePropertyDiff::TrackerId(diff) => self.tracker_id = diff.after,
             IssuePropertyDiff::StatusId(diff) => self.issue.status_id = diff.after,
@@ -86,7 +85,6 @@ impl IssueAggregate {
         }
 
         match diff {
-            IssuePropertyDiff::Subject(diff) => conflict!(self.issue.subject, diff),
             IssuePropertyDiff::ProjectId(diff) => conflict!(self.issue.project_id, diff),
             IssuePropertyDiff::TrackerId(diff) => conflict!(self.tracker_id, diff),
             IssuePropertyDiff::StatusId(diff) => conflict!(self.issue.status_id, diff),
@@ -106,7 +104,6 @@ impl IssueAggregate {
     pub fn with_value_as_before(&self, diff: &IssuePropertyDiff) -> IssuePropertyDiff {
         let mut resolved = diff.clone();
         match &mut resolved {
-            IssuePropertyDiff::Subject(diff) => diff.before = self.issue.subject.clone(),
             IssuePropertyDiff::ProjectId(diff) => diff.before = self.issue.project_id,
             IssuePropertyDiff::TrackerId(diff) => diff.before = self.tracker_id,
             IssuePropertyDiff::StatusId(diff) => diff.before = self.issue.status_id,
@@ -127,7 +124,6 @@ impl IssueAggregate {
     pub fn with_value_as_after(&self, diff: &IssuePropertyDiff) -> IssuePropertyDiff {
         let mut resolved = diff.clone();
         match &mut resolved {
-            IssuePropertyDiff::Subject(diff) => diff.after = self.issue.subject.clone(),
             IssuePropertyDiff::ProjectId(diff) => diff.after = self.issue.project_id,
             IssuePropertyDiff::TrackerId(diff) => diff.after = self.tracker_id,
             IssuePropertyDiff::StatusId(diff) => diff.after = self.issue.status_id,

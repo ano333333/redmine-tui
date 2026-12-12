@@ -28,10 +28,6 @@ impl<'a> SelectBoxPopupWidget<'a> {
             height: area.height / 2,
         }
     }
-
-    pub fn line_count(&self, _: u16) -> usize {
-        self.items.len().saturating_add(2)
-    }
 }
 
 impl Widget for SelectBoxPopupWidget<'_> {
@@ -120,16 +116,5 @@ mod tests {
             12,
             SelectBoxPopupWidget::new(&items, 2),
         );
-    }
-
-    #[test]
-    fn line_count_includes_borders() {
-        let items = vec![
-            (Some(1), "A".to_string()),
-            (Some(2), "B".to_string()),
-            (Some(3), "C".to_string()),
-        ];
-        let widget = SelectBoxPopupWidget::new(&items, 0);
-        assert_eq!(widget.line_count(10), 5);
     }
 }

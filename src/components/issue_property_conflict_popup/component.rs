@@ -159,9 +159,6 @@ struct DiffValueText {
 // FIXME: priorityなどIDで参照するpropertyを名前ではなくIDのまま表示している。マスターデータから名前を解決する。
 fn diff_value_text(server_issue: &IssueAggregate, diff: &IssuePropertyDiff) -> DiffValueText {
     match diff {
-        IssuePropertyDiff::Subject(diff) => {
-            diff_text(&diff.before, &diff.after, &server_issue.issue.subject)
-        }
         IssuePropertyDiff::ProjectId(diff) => {
             id_diff_text(diff.before, diff.after, server_issue.issue.project_id)
         }
@@ -261,7 +258,6 @@ fn option_text<T: ToString>(value: &Option<T>) -> String {
 
 fn property_name(diff: &IssuePropertyDiff) -> String {
     tr!(match diff {
-        IssuePropertyDiff::Subject(_) => "property-subject",
         IssuePropertyDiff::ProjectId(_) => "property-project",
         IssuePropertyDiff::TrackerId(_) => "property-tracker",
         IssuePropertyDiff::StatusId(_) => "property-status",

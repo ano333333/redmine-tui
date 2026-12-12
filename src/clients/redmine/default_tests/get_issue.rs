@@ -3,7 +3,7 @@ use crate::clients::redmine::{DefaultRedmineClient, RedmineClient, RedmineClient
 use crate::entities::{CustomValue, IssueCustomValue};
 use crate::vos::{
     AttachmentId, CustomFieldId, IssueId, JournalDetail, JournalDetailAttachment,
-    JournalDetailAttr, JournalId, UserId,
+    JournalDetailAttachmentChange, JournalDetailAttr, JournalId, UserId,
 };
 
 #[test]
@@ -190,7 +190,9 @@ fn get_issue_converts_ids_above_u16_range() {
     ));
     assert!(matches!(
         journal.details[1],
-        JournalDetail::Attachment(JournalDetailAttachment { id, .. }) if id == AttachmentId::new(70003)
+        JournalDetail::Attachment(JournalDetailAttachment {
+            change: JournalDetailAttachmentChange::Added { ref filename },
+        }) if filename == "first.png"
     ));
 }
 

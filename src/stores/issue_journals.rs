@@ -474,7 +474,6 @@ impl IssueJournalStates {
                 }
                 self.local = Some(LocalJournalEntry {
                     journal: LocalJournal {
-                        issue_id,
                         notes: String::new(),
                     },
                     state: LocalJournalState::LocalOnly { failure: None },

@@ -717,7 +717,7 @@ impl IssueDetailComponent {
                             .focus_event(PropertyFocusTransitionEvent::Unfocused);
                         self.focused_component = FocusedComponent::Body;
                         self.body
-                            .focus_event(BodyFocusEvent::CursorEnteredFromAbove { x: 0 });
+                            .focus_event(BodyFocusEvent::CursorEnteredFromAbove);
                         return Some(EventProcessResult::Handled);
                     }
                     Some(PropertyEventProcessResult::OpenIssueStatusPopup) => {
@@ -772,14 +772,14 @@ impl IssueDetailComponent {
                 // FIXME: widthの受け渡し方、StoreにIssueDetailCompnent用の子Storeを作成？
                 let result = self.body.process_event(event);
                 match result {
-                    Some(BodyEventProcessResult::CursorLeavedFromAbove { .. }) => {
+                    Some(BodyEventProcessResult::CursorLeavedFromAbove) => {
                         self.body.focus_event(BodyFocusEvent::Unfocused);
                         self.focused_component = FocusedComponent::Property;
                         self.property
                             .focus_event(PropertyFocusTransitionEvent::CursorEnteredFromBelow);
                         return Some(EventProcessResult::Handled);
                     }
-                    Some(BodyEventProcessResult::CursorLeavedFromBelow { .. }) => {
+                    Some(BodyEventProcessResult::CursorLeavedFromBelow) => {
                         self.body.focus_event(BodyFocusEvent::Unfocused);
                         self.focused_component = FocusedComponent::AttachmentsList;
                         self.attachments_list
@@ -803,7 +803,7 @@ impl IssueDetailComponent {
                             .focus_event(AttachmentsListFocusEvent::Unfocused);
                         self.focused_component = FocusedComponent::Body;
                         self.body
-                            .focus_event(BodyFocusEvent::CursorEnteredFromBelow { x: 0 });
+                            .focus_event(BodyFocusEvent::CursorEnteredFromBelow);
                         return Some(EventProcessResult::Handled);
                     }
                     Some(AttachmentsListEventProcessResult::CursorLeavedFromBelow) => {
@@ -845,7 +845,7 @@ impl IssueDetailComponent {
                             .focus_event(ChildrenListFocusEvent::Unfocused);
                         self.focused_component = FocusedComponent::JournalsList;
                         self.journals_list
-                            .focus_event(JournalsListFocusEvent::CursorEnteredFromAbove { x: 0 });
+                            .focus_event(JournalsListFocusEvent::CursorEnteredFromAbove);
                         return Some(EventProcessResult::Handled);
                     }
                     Some(ChildrenListEventProcessResult::OpenRequested { id }) => {

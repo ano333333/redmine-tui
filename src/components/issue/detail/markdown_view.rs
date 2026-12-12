@@ -406,13 +406,7 @@ mod tests {
     #[test]
     fn failed_image_is_shown_as_text_with_its_state() {
         let mut actions = loading_actions();
-        actions.push(
-            ImageAction::Fail {
-                key: KEY,
-                reason: "not found".to_string(),
-            }
-            .into(),
-        );
+        actions.push(ImageAction::Fail { key: KEY }.into());
         let store = store_with(actions);
         let attachments = attachments();
         let mut view = MarkdownView::new();

@@ -1,8 +1,8 @@
 use chrono::{DateTime, Local};
 
 use crate::vos::id::{
-    AttachmentId, CategoryId, CustomFieldId, IssueId, IssueStatusId, PriorityId, ProjectId,
-    TargetVersionId, TrackerId, UserId,
+    CategoryId, CustomFieldId, IssueId, IssueStatusId, PriorityId, ProjectId, TargetVersionId,
+    TrackerId, UserId,
 };
 
 #[derive(Clone, Debug)]
@@ -23,10 +23,8 @@ pub enum JournalDetailAttr {
         old: String,
         new: String,
     },
-    Description {
-        old: String,
-        new: String,
-    },
+    /// 変更前後の本文は持たず、変更があったことだけを表す。
+    Description,
     CategoryId {
         old: Option<CategoryId>,
         new: Option<CategoryId>,
@@ -87,7 +85,6 @@ pub enum JournalDetailAttachmentChange {
 
 #[derive(Clone, Debug)]
 pub struct JournalDetailAttachment {
-    pub id: AttachmentId,
     pub change: JournalDetailAttachmentChange,
 }
 

@@ -29,9 +29,7 @@ pub enum ImageState {
         path: PathBuf,
     },
     Ready(PreparedImage),
-    Failed {
-        reason: String,
-    },
+    Failed,
 }
 
 pub enum ImageAction {
@@ -42,7 +40,7 @@ pub enum ImageAction {
     /// Preparing以外の場合はpanicする。
     Prepared { key: ImageKey, image: PreparedImage },
     /// LoadingとPreparing以外の場合はpanicする。
-    Fail { key: ImageKey, reason: String },
+    Fail { key: ImageKey },
 }
 
 pub(super) struct ImageStore {
@@ -82,13 +80,13 @@ impl ImageStore {
                 );
                 *state = ImageState::Ready(image);
             }
-            ImageAction::Fail { key, reason } => {
+            ImageAction::Fail { key } => {
                 let state = self.state_mut(key, "fail");
                 assert!(
                     matches!(state, ImageState::Loading | ImageState::Preparing { .. }),
                     "cannot fail image {key:?} at {state:?}"
                 );
-                *state = ImageState::Failed { reason };
+                *state = ImageState::Failed;
             }
         }
     }
@@ -98,10 +96,7 @@ impl ImageStore {
     }
 
     pub(super) fn can_start(&self, key: ImageKey) -> bool {
-        matches!(
-            self.states.get(&key),
-            None | Some(ImageState::Failed { .. })
-        )
+        matches!(self.states.get(&key), None | Some(ImageState::Failed))
     }
 
     fn state_mut(&mut self, key: ImageKey, operation: &str) -> &mut ImageState {

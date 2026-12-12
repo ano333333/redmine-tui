@@ -38,8 +38,7 @@ impl<'a> IssueView<'a> {
     }
 
     pub fn subject(&self) -> &'a str {
-        let base = self.base;
-        last_after!(self, Subject, base.issue.subject)
+        &self.base.issue.subject
     }
 
     pub fn description(&self) -> &'a str {

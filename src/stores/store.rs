@@ -399,10 +399,6 @@ impl Store {
         self.issue_store.try_get_issue_upload_conflict(id)
     }
 
-    pub fn try_get_issue_upload_failure(&self, id: IssueId) -> Option<&str> {
-        self.issue_store.try_get_issue_upload_failure(id)
-    }
-
     /// PUT後の確認の取得に失敗したSyncedのIssueでだけ、失敗の理由を返す。
     pub fn try_get_issue_confirmation_failure(&self, id: IssueId) -> Option<&str> {
         self.issue_store.try_get_issue_confirmation_failure(id)
@@ -429,7 +425,7 @@ impl Store {
                 {
                     let state = self.image_store.try_get(current);
                     assert!(
-                        matches!(state, Some(ImageState::Failed { .. })),
+                        matches!(state, Some(ImageState::Failed)),
                         "cannot start loading an image of attachment {attachment_id} while {current:?} is {state:?}"
                     );
                 }
@@ -437,10 +433,7 @@ impl Store {
                 self.issue_store
                     .set_attachment_image_key(attachment_id, key);
             }
-            AttachmentImageAction::FallBackToOriginal {
-                attachment_id,
-                reason,
-            } => {
+            AttachmentImageAction::FallBackToOriginal { attachment_id } => {
                 let current = self.issue_store.try_get_attachment_image_key(attachment_id);
                 let state = current.and_then(|key| self.image_store.try_get(key));
                 let Some(thumbnail @ ImageKey::AttachmentThumbnail { .. }) = current else {
@@ -453,10 +446,8 @@ impl Store {
                     "cannot fall back to the original image of attachment {attachment_id} while {thumbnail:?} is {state:?}"
                 );
                 let original = ImageKey::AttachmentOriginal { id: attachment_id };
-                self.image_store.consume_action(ImageAction::Fail {
-                    key: thumbnail,
-                    reason,
-                });
+                self.image_store
+                    .consume_action(ImageAction::Fail { key: thumbnail });
                 self.image_store
                     .consume_action(ImageAction::Start { key: original });
                 self.issue_store

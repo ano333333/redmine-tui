@@ -115,7 +115,6 @@ mod tests {
     use super::*;
     use crate::entities::LocalJournal;
     use crate::stores::LocalJournalState;
-    use crate::vos::IssueId;
 
     fn key_event(code: KeyCode, modifiers: KeyModifiers) -> InputEvent {
         InputEvent::Key(KeyEvent::new(code, modifiers))
@@ -125,7 +124,6 @@ mod tests {
     fn process_event_e_on_focused_local_item_returns_edit_requested() {
         let entry = LocalJournalEntry {
             journal: LocalJournal {
-                issue_id: IssueId::new(1),
                 notes: "local notes".to_string(),
             },
             state: LocalJournalState::LocalOnly { failure: None },
@@ -144,7 +142,6 @@ mod tests {
     fn process_event_ctrl_s_on_focused_local_only_item_returns_save_requested() {
         let entry = LocalJournalEntry {
             journal: LocalJournal {
-                issue_id: IssueId::new(1),
                 notes: "local notes".to_string(),
             },
             state: LocalJournalState::LocalOnly { failure: None },
@@ -163,7 +160,6 @@ mod tests {
     fn process_event_e_and_ctrl_s_on_uploading_local_item_return_handled() {
         let entry = LocalJournalEntry {
             journal: LocalJournal {
-                issue_id: IssueId::new(1),
                 notes: "local notes".to_string(),
             },
             state: LocalJournalState::Uploading,
