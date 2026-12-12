@@ -16,13 +16,6 @@ impl VerticalScrollWidgetState {
         Self { offset_y: 0 }
     }
 
-    /// 現在の縦スクロール量を返す。
-    /// FIXME: テストでprivateを見るためのメソッドの必要性、スナップショットでの判定で十分か？
-    #[cfg(test)]
-    pub fn offset_y(&self) -> u16 {
-        self.offset_y
-    }
-
     /// `VerticalScrollWidget`の`render`毎に`VerticalScrollWidgetState`を更新すること
     ///
     /// # Arguments
@@ -270,7 +263,6 @@ mod tests {
         let mut state = VerticalScrollWidgetState::new();
         state.update(Position { x: 2, y: 4 }, 3);
 
-        assert_eq!(state.offset_y(), 2);
         assert_eq!(
             state.calc_cursor_area_position(Position { x: 2, y: 4 }, Rect::new(10, 20, 30, 3)),
             Position { x: 12, y: 22 }
@@ -283,7 +275,6 @@ mod tests {
         state.update(Position { x: 0, y: 5 }, 3);
         state.update(Position { x: 0, y: 1 }, 3);
 
-        assert_eq!(state.offset_y(), 1);
         assert_eq!(
             state.calc_cursor_area_position(Position { x: 0, y: 1 }, Rect::new(10, 20, 30, 3)),
             Position { x: 10, y: 20 }
@@ -296,7 +287,10 @@ mod tests {
         state.update(Position { x: 0, y: 5 }, 3);
         state.update(Position { x: 0, y: 4 }, 3);
 
-        assert_eq!(state.offset_y(), 3);
+        assert_eq!(
+            state.calc_cursor_area_position(Position { x: 0, y: 4 }, Rect::new(10, 20, 30, 3)),
+            Position { x: 10, y: 21 }
+        );
     }
 
     #[test]
@@ -322,7 +316,6 @@ mod tests {
         let mut state = VerticalScrollWidgetState::new();
         state.update(Position { x: 0, y: 0 }, 3);
         state.update(Position { x: 0, y: 4 }, 3);
-        assert_eq!(state.offset_y(), 2);
 
         let widget = build_scroll_widget(&state, 3);
         render_snapshot(
@@ -338,7 +331,6 @@ mod tests {
         let mut state = VerticalScrollWidgetState::new();
         state.update(Position { x: 0, y: 4 }, 3);
         state.update(Position { x: 0, y: 1 }, 3);
-        assert_eq!(state.offset_y(), 1);
 
         let widget = build_scroll_widget(&state, 3);
         render_snapshot(
@@ -354,10 +346,8 @@ mod tests {
         let mut state = VerticalScrollWidgetState::new();
         state.update(Position { x: 0, y: 4 }, 3);
         state.update(Position { x: 0, y: 1 }, 3);
-        assert_eq!(state.offset_y(), 1);
 
         state.update(Position { x: 0, y: 2 }, 3);
-        assert_eq!(state.offset_y(), 1);
 
         let widget = build_scroll_widget(&state, 3);
         render_snapshot(
@@ -372,10 +362,8 @@ mod tests {
     fn snapshot_vertical_scroll_when_cursor_moves_up_inside_visible_area() {
         let mut state = VerticalScrollWidgetState::new();
         state.update(Position { x: 0, y: 4 }, 3);
-        assert_eq!(state.offset_y(), 2);
 
         state.update(Position { x: 0, y: 2 }, 3);
-        assert_eq!(state.offset_y(), 2);
 
         let widget = build_scroll_widget(&state, 3);
         render_snapshot(
@@ -412,7 +400,6 @@ mod tests {
     fn snapshot_vertical_scroll_draws_the_bottom_of_an_image_cut_at_the_top() {
         let mut state = VerticalScrollWidgetState::new();
         state.update(Position { x: 0, y: 4 }, 2);
-        assert_eq!(state.offset_y(), 3);
 
         let widget = build_scroll_widget_with_image(&state, 2);
         render_snapshot(
@@ -462,7 +449,6 @@ mod tests {
     fn snapshot_vertical_scroll_skips_an_image_above_the_visible_area() {
         let mut state = VerticalScrollWidgetState::new();
         state.update(Position { x: 0, y: 4 }, 1);
-        assert_eq!(state.offset_y(), 4);
 
         let widget = build_scroll_widget_with_image(&state, 1);
         render_snapshot(
