@@ -101,7 +101,7 @@ fn resolve_attr(attr: &JournalDetailAttr, store: &Store) -> ResolvedJournalDetai
                 .map_or(unknown_display(), |v| v.name.clone()),
         ),
         JournalDetailAttr::Subject { old, new } => ("property-subject", old.clone(), new.clone()),
-        JournalDetailAttr::Description { .. } => (
+        JournalDetailAttr::Description => (
             "property-description",
             tr!("value-changed"),
             tr!("value-changed"),

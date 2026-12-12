@@ -164,7 +164,6 @@ pub fn parse_journal_detail_yaml(yaml: &yaml_rust::Yaml) -> JournalDetail {
     match as_string(yaml, "type").as_str() {
         "attr" => JournalDetail::Attr(parse_journal_detail_attr_yaml(yaml)),
         "attachment" => JournalDetail::Attachment(JournalDetailAttachment {
-            id: AttachmentId::new(as_integer::<u32>(yaml, "name")),
             // Redmineの変換と同じく、空文字のファイル名は値がないものとして扱う。
             change: match (
                 yaml["old"].as_str().filter(|filename| !filename.is_empty()),
@@ -217,10 +216,7 @@ pub fn parse_journal_detail_attr_yaml(yaml: &yaml_rust::Yaml) -> JournalDetailAt
             old: as_string(yaml, "old"),
             new: as_string(yaml, "new"),
         },
-        "description" => JournalDetailAttr::Description {
-            old: as_string(yaml, "old"),
-            new: as_string(yaml, "new"),
-        },
+        "description" => JournalDetailAttr::Description,
         "category_id" => JournalDetailAttr::CategoryId {
             old: as_u32_option(yaml, "old").map(CategoryId::new),
             new: as_u32_option(yaml, "new").map(CategoryId::new),
@@ -533,8 +529,8 @@ mod tests {
     };
     use crate::vos::TrackerId;
     use crate::vos::{
-        AttachmentId, CustomFieldId, IssueId, IssueStatusId, JournalDetail,
-        JournalDetailAttachmentChange, JournalDetailAttr, JournalDetailCustomField, JournalId,
+        CustomFieldId, IssueId, IssueStatusId, JournalDetail, JournalDetailAttachmentChange,
+        JournalDetailAttr, JournalDetailCustomField, JournalId,
     };
     use std::collections::BTreeMap;
 
@@ -798,7 +794,6 @@ description: \"\"
         let JournalDetail::Attachment(attachment) = parse_journal_detail_yaml(&yaml) else {
             panic!("attachment detail was not parsed");
         };
-        assert_eq!(attachment.id, AttachmentId::new(1));
         assert_eq!(
             attachment.change,
             JournalDetailAttachmentChange::Added {

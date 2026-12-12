@@ -466,7 +466,6 @@ impl RedmineClient for DemoRedmineClient {
                     user,
                     updated_on: Some(now),
                     details: vec![JournalDetail::Attachment(JournalDetailAttachment {
-                        id: upload.id,
                         change: JournalDetailAttachmentChange::Added {
                             filename: filename.to_string(),
                         },
@@ -812,11 +811,10 @@ mod tests {
         assert!(matches!(
             journal.details.as_slice(),
             [JournalDetail::Attachment(detail)]
-                if detail.id == AttachmentId::new(2)
-                    && detail.change
-                        == JournalDetailAttachmentChange::Added {
-                            filename: "note.png".to_string()
-                        }
+                if detail.change
+                    == JournalDetailAttachmentChange::Added {
+                        filename: "note.png".to_string()
+                    }
         ));
     }
 

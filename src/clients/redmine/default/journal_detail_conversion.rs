@@ -7,7 +7,7 @@ use serde::Deserialize;
 
 use crate::clients::redmine::RedmineClientError;
 use crate::vos::{
-    AttachmentId, CustomFieldId, IssueStatusId, JournalDetail, JournalDetailAttachment,
+    CustomFieldId, IssueStatusId, JournalDetail, JournalDetailAttachment,
     JournalDetailAttachmentChange, JournalDetailAttr, JournalDetailCustomField, PriorityId,
     ProjectId, TrackerId, UserId,
 };
@@ -45,13 +45,11 @@ pub(super) fn try_into_domain(
 
 /// Redmineは追加を変更後だけに、削除を変更前だけにファイル名を持つdetailで表す。
 ///
-/// 添付ファイルIDが数値でない場合と、ファイル名が変更前と変更後の両方にあるか
-/// どちらにもない場合は[`RedmineClientError::Client`]を返す。空文字のファイル名は
-/// 値がないものとして扱う。
+/// ファイル名が変更前と変更後の両方にあるかどちらにもない場合は
+/// [`RedmineClientError::Client`]を返す。空文字のファイル名は値がないものとして扱う。
 fn convert_attachment(
     detail: RedmineJournalDetail,
 ) -> Result<JournalDetailAttachment, RedmineClientError> {
-    let id = AttachmentId::new(parse_integer_value(&detail.name, &detail.name)?);
     let old = detail.old_value.filter(|filename| !filename.is_empty());
     let new = detail.new_value.filter(|filename| !filename.is_empty());
     let change = match (old, new) {
@@ -66,7 +64,7 @@ fn convert_attachment(
             });
         }
     };
-    Ok(JournalDetailAttachment { id, change })
+    Ok(JournalDetailAttachment { change })
 }
 
 /// カスタムフィールドIDが数値でない場合は[`RedmineClientError::Client`]を返す。
@@ -105,10 +103,7 @@ fn convert_attr(detail: RedmineJournalDetail) -> Result<JournalDetailAttr, Redmi
             old: old_value,
             new: new_value,
         },
-        "description" => JournalDetailAttr::Description {
-            old: old_value,
-            new: new_value,
-        },
+        "description" => JournalDetailAttr::Description,
         "priority_id" => JournalDetailAttr::PriorityId {
             old: PriorityId::new(parse_integer_value(&detail.name, &old_value)?),
             new: PriorityId::new(parse_integer_value(&detail.name, &new_value)?),
