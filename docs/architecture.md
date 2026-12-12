@@ -153,7 +153,7 @@ flowchart LR
 StoreとUsecaseは、失敗やActionの不受理に見える分岐を次のように区別する。
 
 - 異常系: 自プロセスの状態機械違反。`panic!`で止める。dispatchとconsumeの時点が離れていて、`Result`を返す先がないためである。
-- 準異常系: 外部起因の復帰可能な失敗。messageをActionに載せて状態を戻し、`UsecaseEvent`を通じてtoastで知らせる。
+- 準異常系: 外部起因の復帰可能な失敗。失敗のActionで再試行できる状態へ戻し、理由は`UsecaseEvent`を通じてtoastで知らせる。Actionがmessageを運ぶのは、画面が状態として表示する場合だけである。
 - stale completion: 重複を許した非同期要求の追い越し。request IDの一致で判定して捨てる。
 - マージ戦略: サーバーのデータを取り込むとき、ローカルの編集を守るために意図して適用しないこと。
 - 冪等no-op: Action自体が冪等であるための正常なno-op。
