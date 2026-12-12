@@ -119,11 +119,6 @@ pub struct PreparedImage {
 
 #[cfg(feature = "native")]
 impl PreparedImage {
-    /// 前処理後の画像のピクセル数を`(幅, 高さ)`で返す。
-    pub fn pixel_size(&self) -> (u32, u32) {
-        (self.image.width(), self.image.height())
-    }
-
     /// 表示したときのセル数を返す。
     pub fn size(&self) -> Size {
         self.protocol.size()
@@ -165,10 +160,6 @@ pub enum PreparedImage {}
 
 #[cfg(not(feature = "native"))]
 impl PreparedImage {
-    pub fn pixel_size(&self) -> (u32, u32) {
-        match *self {}
-    }
-
     pub fn size(&self) -> Size {
         match *self {}
     }
@@ -197,7 +188,6 @@ mod tests {
         let fitted = test_image_encoder().fit_width(&image, 10).unwrap();
 
         assert_eq!(fitted.size(), Size::new(10, 2));
-        assert_eq!(fitted.pixel_size(), (100, 40));
     }
 
     #[test]
@@ -206,7 +196,6 @@ mod tests {
 
         let fitted = test_image_encoder().fit_width(&image, 5).unwrap();
 
-        assert_eq!(fitted.pixel_size(), (50, 20));
         assert_eq!(fitted.size(), Size::new(5, 1));
     }
 }

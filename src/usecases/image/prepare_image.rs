@@ -151,7 +151,7 @@ mod tests {
         assert!(matches!(
             actions.as_slice(),
             [Action::Image(ImageAction::Prepared { key, image })]
-                if *key == KEY && image.pixel_size() == (16, 32) && image.size() == Size::new(2, 2)
+                if *key == KEY && image.size() == Size::new(2, 2)
         ));
     }
 
@@ -161,10 +161,11 @@ mod tests {
 
         let actions = prepare(&clients).await;
 
+        // 800x200pxに縮み、テスト用のencoderのフォントは10x20pxのため80x10セルになる。
         assert!(matches!(
             actions.as_slice(),
             [Action::Image(ImageAction::Prepared { image, .. })]
-                if image.pixel_size() == (800, 200)
+                if image.size() == Size::new(80, 10)
         ));
     }
 

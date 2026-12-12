@@ -109,6 +109,7 @@ where
 
 #[cfg(test)]
 mod tests {
+    use ratatui::layout::Size;
     use std::path::Path;
     use std::sync::Arc;
 
@@ -304,9 +305,10 @@ mod tests {
             store.try_get_attachment_image_key(ATTACHMENT_ID),
             Some(ORIGINAL)
         );
+        // テスト用のencoderのフォントは10x20pxのため、16x16pxは2x1セルになる。
         assert!(matches!(
             store.try_get_image(ORIGINAL),
-            Some(ImageState::Ready(image)) if image.pixel_size() == (16, 16)
+            Some(ImageState::Ready(image)) if image.size() == Size::new(2, 1)
         ));
     }
 

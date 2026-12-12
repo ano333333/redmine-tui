@@ -46,6 +46,7 @@ pub fn resolve_attachment_image(
 
 #[cfg(test)]
 mod tests {
+    use ratatui::layout::Size;
     use std::path::PathBuf;
 
     use super::*;
@@ -93,7 +94,7 @@ mod tests {
         store.consume_action(
             ImageAction::Prepared {
                 key: original(1),
-                image: sample_prepared_image(10, 20),
+                image: sample_prepared_image(30, 40),
             }
             .into(),
         );
@@ -101,7 +102,8 @@ mod tests {
         let view = resolve_attachment_image(&store, &[named(1, "Sample.PNG")], "sample.png");
 
         assert!(
-            matches!(view, AttachmentImageView::Ready(image) if image.pixel_size() == (10, 20))
+            // テスト用のencoderのフォントは10x20pxのため、30x40pxは3x2セルになる。
+            matches!(view, AttachmentImageView::Ready(image) if image.size() == Size::new(3, 2))
         );
     }
 
