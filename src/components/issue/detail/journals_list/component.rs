@@ -523,7 +523,6 @@ mod tests {
     fn local_entry(notes: impl Into<String>) -> LocalJournalEntry {
         LocalJournalEntry {
             journal: LocalJournal {
-                issue_id: IssueId::new(1),
                 notes: notes.into(),
             },
             state: LocalJournalState::LocalOnly { failure: None },
@@ -848,7 +847,6 @@ mod tests {
     fn process_event_ctrl_s_on_uploading_local_item_returns_handled() {
         let local_entry = LocalJournalEntry {
             journal: LocalJournal {
-                issue_id: IssueId::new(1),
                 notes: "local notes".to_string(),
             },
             state: LocalJournalState::Uploading,
@@ -867,7 +865,6 @@ mod tests {
     fn process_event_e_on_uploading_local_item_returns_handled() {
         let local_entry = LocalJournalEntry {
             journal: LocalJournal {
-                issue_id: IssueId::new(1),
                 notes: "local notes".to_string(),
             },
             state: LocalJournalState::Uploading,
@@ -1056,7 +1053,6 @@ mod tests {
         let store = Store::new();
         let local_entry = LocalJournalEntry {
             journal: LocalJournal {
-                issue_id: IssueId::new(1),
                 notes: "uploading local notes".to_string(),
             },
             state: LocalJournalState::Uploading,

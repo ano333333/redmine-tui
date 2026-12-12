@@ -208,14 +208,6 @@ impl<'a> IssueSelectPopupWidget<'a> {
             .height
             .saturating_sub(2)
     }
-
-    pub fn line_count(&self, _: u16) -> usize {
-        self.projects
-            .len()
-            .max(self.issues.len())
-            .max(2)
-            .saturating_add(3)
-    }
 }
 
 impl Widget for IssueSelectPopupWidget<'_> {
@@ -672,28 +664,6 @@ mod tests {
                 IssueSelectPopupIssueColumnState::Unloaded,
             ),
         );
-    }
-
-    #[test]
-    fn line_count_includes_header_item_rows_and_borders() {
-        let projects = vec![IssueSelectPopupProject::new(1, "redmine-tui")];
-        let issues = vec![
-            IssueSelectPopupIssue::new(2, 201, "Displayed issue 1", ""),
-            IssueSelectPopupIssue::new(2, 202, "Displayed issue 2", ""),
-            IssueSelectPopupIssue::new(2, 203, "Displayed issue 3", ""),
-        ];
-        let state = IssueSelectPopupWidgetState::new();
-        let widget = IssueSelectPopupWidget::new(
-            &projects,
-            &issues,
-            0,
-            0,
-            IssueSelectPopupFocusColumn::Project,
-            &state,
-            IssueSelectPopupIssueColumnState::Loaded,
-        );
-
-        assert_eq!(widget.line_count(80), 6);
     }
 
     #[test]

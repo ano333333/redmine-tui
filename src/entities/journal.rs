@@ -19,6 +19,5 @@ pub struct Journal {
 /// 確認の取得の成否にかかわらず削除する。
 #[derive(Clone, Debug)]
 pub struct LocalJournal {
-    pub issue_id: IssueId,
     pub notes: String,
 }

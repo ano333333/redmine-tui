@@ -787,7 +787,6 @@ fn create_local_registers_an_empty_local_only_journal() {
     create_local(&mut store);
 
     let local = store.get_local_journal(ISSUE_ID);
-    assert_eq!(local.journal.issue_id, IssueId::new(ISSUE_ID));
     assert_eq!(local.journal.notes, "");
     assert_eq!(local.state, LocalJournalState::LocalOnly { failure: None });
 }

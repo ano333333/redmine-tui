@@ -9,14 +9,12 @@ mod store;
 mod terminal_image;
 
 pub use image_store::{ImageAction, ImageKey, ImageState};
-pub use issue_attachments::{
-    AttachmentAction, AttachmentImageAction, AttachmentUpload, AttachmentUploadStage,
-};
+pub use issue_attachments::{AttachmentAction, AttachmentImageAction, AttachmentUploadStage};
 pub use issue_journals::{JournalAction, JournalFetchedAction};
 pub use issue_store::{IssueAction, IssueFetchState, IssueState};
 pub use journal_state::{
-    DeletedJournalEntry, DeletedJournalState, JournalUploadFailure, LocalJournalEntry,
-    LocalJournalState, RemoteJournalState, RemoteJournalUploadConflict, RemoteJournalView,
+    DeletedJournalEntry, DeletedJournalState, LocalJournalEntry, LocalJournalState,
+    RemoteJournalState, RemoteJournalView,
 };
 pub use project_issues_store::{
     ProjectIssuesAction, ProjectIssuesPageState, ProjectIssuesRequestId,
@@ -24,6 +22,12 @@ pub use project_issues_store::{
 pub use settings_store::{ImageDisplay, SettingsAction};
 pub use store::{Action, Dispatcher, Store};
 pub use terminal_image::{PreparedImage, TerminalImageEncoder};
+
+// 状態の中に入っている型で、アプリ側のコードは名前で参照しない。テストは期待値を組み立てるために参照する。
+#[cfg(test)]
+pub use issue_attachments::AttachmentUpload;
+#[cfg(test)]
+pub use journal_state::{JournalUploadFailure, RemoteJournalUploadConflict};
 
 #[cfg(test)]
 mod image_store_tests;
