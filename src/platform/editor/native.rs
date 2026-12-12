@@ -8,7 +8,7 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
-use super::{EditorOutcome, EditorRequest, TextEditor};
+use super::{EditorRequest, TextEditor};
 
 pub struct NativeTextEditor {
     program: String,
@@ -35,10 +35,7 @@ impl NativeTextEditor {
 
 impl TextEditor for NativeTextEditor {
     /// 返すFutureはwakerを登録しないため、完了まで定期的にpollするrunnerでのみ使用する。
-    fn edit(
-        &self,
-        request: EditorRequest,
-    ) -> impl std::future::Future<Output = Result<EditorOutcome>> {
+    fn edit(&self, request: EditorRequest) -> impl std::future::Future<Output = Result<String>> {
         let path = editor_path(&self.temp_dir);
         let (child, start_error) = match start_editor(&self.program, &path, request.initial_text) {
             Ok(child) => (Some(child), None),
@@ -69,7 +66,7 @@ struct NativeEditorSession {
 }
 
 impl Future for NativeEditorSession {
-    type Output = Result<EditorOutcome>;
+    type Output = Result<String>;
 
     fn poll(
         mut self: std::pin::Pin<&mut Self>,
@@ -88,10 +85,7 @@ impl Future for NativeEditorSession {
                 if let Err(error) = ensure_editor_exit_status(status) {
                     return Poll::Ready(Err(error));
                 }
-                Poll::Ready(
-                    fs::read_to_string(&self.temp_file.path)
-                        .map(|edited_text| EditorOutcome::Submitted { edited_text }),
-                )
+                Poll::Ready(fs::read_to_string(&self.temp_file.path))
             }
             Ok(None) => Poll::Pending,
             Err(error) => Poll::Ready(Err(error)),
@@ -163,7 +157,7 @@ mod tests {
         path
     }
 
-    fn await_editor(future: impl Future<Output = Result<EditorOutcome>>) -> Result<EditorOutcome> {
+    fn await_editor(future: impl Future<Output = Result<String>>) -> Result<String> {
         let mut future = Box::pin(future);
         let deadline = Instant::now() + Duration::from_secs(2);
         let waker = Waker::noop();
@@ -182,16 +176,13 @@ mod tests {
     #[test]
     fn submits_initial_text_and_removes_the_temporary_file() {
         let temp_dir = test_temp_dir("success");
-        let outcome = await_editor(NativeTextEditor::new("true", temp_dir.clone()).edit(
+        let edited_text = await_editor(NativeTextEditor::new("true", temp_dir.clone()).edit(
             EditorRequest {
                 initial_text: "initial text".to_string(),
             },
         ));
 
-        let Ok(EditorOutcome::Submitted { edited_text }) = outcome else {
-            panic!("editor did not submit initial text")
-        };
-        assert_eq!(edited_text, "initial text");
+        assert_eq!(edited_text.unwrap(), "initial text");
         assert!(fs::read_dir(&temp_dir).unwrap().next().is_none());
         fs::remove_dir(temp_dir).unwrap();
     }

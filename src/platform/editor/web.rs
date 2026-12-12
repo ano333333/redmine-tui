@@ -10,7 +10,7 @@ use std::{
 use ratzilla::web_sys;
 use wasm_bindgen::{JsCast, closure::Closure};
 
-use super::{EditorOutcome, EditorRequest, TextEditor};
+use super::{EditorRequest, TextEditor};
 
 /// Web editor の入力欄と表示領域を DOM 上で管理する。
 struct TextareaOverlay {
@@ -96,11 +96,12 @@ impl TextareaOverlay {
 pub struct WebTextEditor;
 
 impl TextEditor for WebTextEditor {
-    async fn edit(&self, request: EditorRequest) -> io::Result<EditorOutcome> {
+    async fn edit(&self, request: EditorRequest) -> io::Result<String> {
         let overlay = TextareaOverlay::attach(&request.initial_text);
         let completion = EditorCompletion::default();
         let listener_completion = completion.clone();
         let listener_textarea = overlay.textarea.clone();
+        let initial_text = request.initial_text;
         let listener = Closure::wrap(Box::new(move |event: web_sys::KeyboardEvent| {
             // document の listener に届くと、編集中に runner が読まない InputQueue に溜まり、
             // editor 終了後に Component へ流れ込むため、全キーの伝播を止める。
@@ -115,29 +116,26 @@ impl TextEditor for WebTextEditor {
                 event.prevent_default();
                 return;
             }
-            let outcome = match event.key().as_str() {
-                // 本文を空にする編集も、キャンセルと区別して確定する。
-                "Enter" if event.ctrl_key() || event.meta_key() => EditorOutcome::Submitted {
-                    edited_text: listener_textarea.value(),
-                },
-                "Escape" => EditorOutcome::Cancelled,
+            let edited_text = match event.key().as_str() {
+                "Enter" if event.ctrl_key() || event.meta_key() => listener_textarea.value(),
+                "Escape" => initial_text.clone(),
                 _ => return,
             };
             event.prevent_default();
-            listener_completion.resolve(outcome);
+            listener_completion.resolve(edited_text);
         }) as Box<dyn FnMut(web_sys::KeyboardEvent)>);
         overlay
             .textarea
             .add_event_listener_with_callback("keydown", listener.as_ref().unchecked_ref())
             .expect("failed to register editor key listener");
-        let outcome = completion.await;
+        let edited_text = completion.await;
         overlay
             .textarea
             .remove_event_listener_with_callback("keydown", listener.as_ref().unchecked_ref())
             .expect("failed to remove editor key listener");
         drop(listener);
         overlay.remove();
-        Ok(outcome)
+        Ok(edited_text)
     }
 }
 
@@ -147,20 +145,20 @@ struct EditorCompletion(Rc<RefCell<CompletionState>>);
 
 #[derive(Default)]
 struct CompletionState {
-    // outcome を取り出した後も、後続イベントによる再完了を拒否する。
+    // 編集結果を取り出した後も、後続イベントによる再完了を拒否する。
     resolved: bool,
-    outcome: Option<EditorOutcome>,
+    edited_text: Option<String>,
     waker: Option<Waker>,
 }
 
 impl EditorCompletion {
-    fn resolve(&self, outcome: EditorOutcome) {
+    fn resolve(&self, edited_text: String) {
         let mut state = self.0.borrow_mut();
         if state.resolved {
             return;
         }
         state.resolved = true;
-        state.outcome = Some(outcome);
+        state.edited_text = Some(edited_text);
         let waker = state.waker.take();
         drop(state);
         if let Some(waker) = waker {
@@ -170,12 +168,12 @@ impl EditorCompletion {
 }
 
 impl Future for EditorCompletion {
-    type Output = EditorOutcome;
+    type Output = String;
 
     fn poll(self: Pin<&mut Self>, context: &mut Context<'_>) -> Poll<Self::Output> {
         let mut state = self.0.borrow_mut();
-        if let Some(outcome) = state.outcome.take() {
-            Poll::Ready(outcome)
+        if let Some(edited_text) = state.edited_text.take() {
+            Poll::Ready(edited_text)
         } else {
             state.waker = Some(context.waker().clone());
             Poll::Pending
