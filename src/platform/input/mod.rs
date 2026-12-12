@@ -46,12 +46,15 @@ impl KeyModifiers {
             shift: false,
         }
     }
+    // 入力adapterはfieldを直接組み立てるので、今はテストだけが使う。
+    #[cfg(test)]
     pub const fn control() -> Self {
         Self {
             control: true,
             shift: false,
         }
     }
+    #[cfg(test)]
     pub const fn shift() -> Self {
         Self {
             control: false,
