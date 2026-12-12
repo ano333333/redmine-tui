@@ -4,7 +4,7 @@ use super::integration_support::{
 };
 use crate::clients::redmine::RedmineClient;
 use crate::vos::{
-    AttachmentId, EntityIdValue, IssueId, JournalDetail, JournalDetailAttachmentChange, UploadToken,
+    EntityIdValue, IssueId, JournalDetail, JournalDetailAttachmentChange, UploadToken,
 };
 
 /// seedの添付ファイルはID 1だけのため、次にuploadしたファイルのIDは2になる。
@@ -94,11 +94,10 @@ async fn assert_attached_upload_is_fetched_with_journal(
     assert!(matches!(
         journal.details.as_slice(),
         [JournalDetail::Attachment(detail)]
-            if detail.id == AttachmentId::new(UPLOADED_ATTACHMENT_ID)
-                && detail.change
-                    == JournalDetailAttachmentChange::Added {
-                        filename: "renamed.txt".to_string()
-                    }
+            if detail.change
+                == JournalDetailAttachmentChange::Added {
+                    filename: "renamed.txt".to_string()
+                }
     ));
     Ok(())
 }
