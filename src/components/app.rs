@@ -22,7 +22,7 @@ use crate::components::remote_journal_conflict_popup::{
     EventProcessResult as RemoteJournalConflictEventProcessResult, RemoteJournalConflictComponent,
 };
 use crate::i18n::tr;
-use crate::platform::editor::{EditorOutcome, EditorRequest, InteractionMode};
+use crate::platform::editor::{EditorOutcome, EditorRequest};
 use crate::platform::host::CursorRendering;
 use crate::platform::input::{InputEvent, KeyCode};
 use crate::stores::{
@@ -86,12 +86,8 @@ enum PendingEditorContext {
 /// Storeの状態遷移違反とeditor sessionの二重起動を防ぐため、editorの起動を要求できる状態かを最終確認する。
 ///
 /// 各Componentの操作可否判定はUIイベントを抑制する責務として残し、この境界でも検査する。
-fn can_start_editing(
-    context: &PendingEditorContext,
-    interaction_mode: InteractionMode,
-    store: &Store,
-) -> bool {
-    if interaction_mode == InteractionMode::Editing {
+fn can_start_editing(context: &PendingEditorContext, editor_open: bool, store: &Store) -> bool {
+    if editor_open {
         return false;
     }
     match context {
@@ -171,8 +167,8 @@ pub struct AppComponent<'a> {
     // popup追加の際は末尾に追加する、先頭要素が最奥に表示される
     popup_components: VecDeque<Rc<RefCell<PopupComponent<'a>>>>,
     dispatcher: Rc<RefCell<Dispatcher>>,
+    /// editorを開いている間だけ`Some`になる。
     pending_editor_context: Option<PendingEditorContext>,
-    interaction_mode: InteractionMode,
     cursor_rendering: CursorRendering,
     toast_list: ToastListComponent,
 }
@@ -189,7 +185,6 @@ impl<'a> AppComponent<'a> {
             popup_components: VecDeque::new(),
             dispatcher,
             pending_editor_context: None,
-            interaction_mode: InteractionMode::Application,
             cursor_rendering,
             toast_list: ToastListComponent::default(),
         };
@@ -209,7 +204,7 @@ impl<'a> AppComponent<'a> {
         sink: &mut RequestSink,
     ) -> bool {
         // editor session中の入力はeditorが占有するため、Componentの状態を変更しない。
-        if self.interaction_mode == InteractionMode::Editing {
+        if self.pending_editor_context.is_some() {
             return false;
         }
         if self.popup_components.back().is_some() {
@@ -528,10 +523,13 @@ impl<'a> AppComponent<'a> {
                 IssueDetailEventProcessResult::EditIssueBodyRequested { id, body },
             ) => {
                 let context = PendingEditorContext::IssueBody { id };
-                if can_start_editing(&context, self.interaction_mode, dispatcher.borrow().store()) {
+                if can_start_editing(
+                    &context,
+                    self.pending_editor_context.is_some(),
+                    dispatcher.borrow().store(),
+                ) {
                     self.pending_editor_context = Some(context);
                     sink.request_editor(EditorRequest { initial_text: body });
-                    self.interaction_mode = InteractionMode::Editing;
                 }
             }
             IssueEventProcessResult::Detail(
@@ -759,12 +757,15 @@ impl<'a> AppComponent<'a> {
                     issue_id,
                     original_id,
                 };
-                if can_start_editing(&context, self.interaction_mode, dispatcher.borrow().store()) {
+                if can_start_editing(
+                    &context,
+                    self.pending_editor_context.is_some(),
+                    dispatcher.borrow().store(),
+                ) {
                     self.pending_editor_context = Some(context);
                     sink.request_editor(EditorRequest {
                         initial_text: notes,
                     });
-                    self.interaction_mode = InteractionMode::Editing;
                 }
             }
             IssueEventProcessResult::Detail(
@@ -778,30 +779,36 @@ impl<'a> AppComponent<'a> {
                     issue_id,
                     journal_id: id,
                 };
-                if can_start_editing(&context, self.interaction_mode, dispatcher.borrow().store()) {
+                if can_start_editing(
+                    &context,
+                    self.pending_editor_context.is_some(),
+                    dispatcher.borrow().store(),
+                ) {
                     self.pending_editor_context = Some(context);
                     sink.request_editor(EditorRequest {
                         initial_text: notes,
                     });
-                    self.interaction_mode = InteractionMode::Editing;
                 }
             }
             IssueEventProcessResult::Detail(
                 IssueDetailEventProcessResult::EditLocalJournalRequested { issue_id, notes },
             ) => {
                 let context = PendingEditorContext::LocalJournal { issue_id };
-                if can_start_editing(&context, self.interaction_mode, dispatcher.borrow().store()) {
+                if can_start_editing(
+                    &context,
+                    self.pending_editor_context.is_some(),
+                    dispatcher.borrow().store(),
+                ) {
                     self.pending_editor_context = Some(context);
                     sink.request_editor(EditorRequest {
                         initial_text: notes,
                     });
-                    self.interaction_mode = InteractionMode::Editing;
                 }
             }
             IssueEventProcessResult::Detail(
                 IssueDetailEventProcessResult::CreateLocalJournalRequested { issue_id },
             ) => {
-                if self.interaction_mode == InteractionMode::Application {
+                if self.pending_editor_context.is_none() {
                     self.dispatcher
                         .borrow_mut()
                         .dispatch(Action::Journal(JournalAction::CreateLocal { issue_id }));
@@ -810,7 +817,6 @@ impl<'a> AppComponent<'a> {
                     sink.request_editor(EditorRequest {
                         initial_text: String::new(),
                     });
-                    self.interaction_mode = InteractionMode::Editing;
                 }
             }
             IssueEventProcessResult::Detail(
@@ -868,12 +874,11 @@ impl<'a> AppComponent<'a> {
     ) {
         if can_start_editing(
             &context,
-            self.interaction_mode,
+            self.pending_editor_context.is_some(),
             self.dispatcher.borrow().store(),
         ) {
             self.pending_editor_context = Some(context);
             sink.request_editor(EditorRequest { initial_text });
-            self.interaction_mode = InteractionMode::Editing;
         }
     }
 
@@ -1087,10 +1092,6 @@ impl<'a> AppComponent<'a> {
         }
     }
 
-    pub fn interaction_mode(&self) -> InteractionMode {
-        self.interaction_mode
-    }
-
     /// 表示経過時間を進める。
     pub fn tick(&mut self, elapsed: chrono::Duration) {
         self.toast_list.tick(elapsed);
@@ -1146,7 +1147,6 @@ impl<'a> AppComponent<'a> {
 
     pub fn handle_editor_response(&mut self, outcome: EditorOutcome) {
         // CancelledやFailedを含むすべての完了経路で通常入力へ戻し、editor contextを解放する。
-        self.interaction_mode = InteractionMode::Application;
         let context = self.pending_editor_context.take();
         let EditorOutcome::Submitted { edited_text } = outcome else {
             return;
@@ -1341,22 +1341,6 @@ mod tests {
         height: 24,
     };
 
-    #[test]
-    fn handle_editor_failure_returns_to_application_mode() {
-        let dispatcher = Rc::new(RefCell::new(Dispatcher::new()));
-        let mut app = AppComponent::new(
-            dispatcher.clone(),
-            None,
-            CursorRendering::Terminal,
-            &mut RequestSink::default(),
-        );
-        app.interaction_mode = InteractionMode::Editing;
-
-        app.handle_editor_failure(&"boom");
-
-        assert_eq!(app.interaction_mode(), InteractionMode::Application);
-    }
-
     fn assert_no_requests(sink: &mut RequestSink) {
         assert_eq!(sink.take_usecases(), []);
         assert!(sink.take_editor().is_none());
@@ -1377,11 +1361,7 @@ mod tests {
         let mut store = Store::new();
         crate::test_support::load_issue(&mut store, crate::test_support::sample_parent_issue());
 
-        assert!(can_start_editing(
-            &context,
-            InteractionMode::Application,
-            &store
-        ));
+        assert!(can_start_editing(&context, false, &store));
 
         store.consume_action(
             IssueAction::UpdateDescription {
@@ -1392,11 +1372,7 @@ mod tests {
         );
         store.consume_action(IssueAction::StartUpload { id }.into());
 
-        assert!(!can_start_editing(
-            &context,
-            InteractionMode::Application,
-            &store
-        ));
+        assert!(!can_start_editing(&context, false, &store));
     }
 
     #[test]
@@ -1416,7 +1392,6 @@ mod tests {
         });
 
         assert!(app.pending_editor_context.is_none());
-        assert_eq!(app.interaction_mode(), InteractionMode::Application);
         dispatcher.borrow_mut().consume_action();
         assert_eq!(dispatcher.borrow().store().get_issue(3).0.description(), "");
     }
@@ -1441,7 +1416,6 @@ mod tests {
                 PendingEditorContext::LocalJournal { issue_id: 3.into() },
             ] {
                 app.pending_editor_context = Some(context);
-                app.interaction_mode = InteractionMode::Editing;
                 let outcome = if failed {
                     EditorOutcome::Failed
                 } else {
@@ -1449,7 +1423,6 @@ mod tests {
                 };
                 app.handle_editor_response(outcome);
                 assert!(app.pending_editor_context.is_none());
-                assert_eq!(app.interaction_mode(), InteractionMode::Application);
             }
         }
         assert_eq!(dispatcher.borrow().consume_actinos_len(), 0);
@@ -1468,11 +1441,7 @@ mod tests {
         issue.journals = vec![crate::test_support::sample_parent_issue_journals().remove(0)];
         crate::test_support::load_issue(&mut store, issue);
 
-        assert!(can_start_editing(
-            &context,
-            InteractionMode::Application,
-            &store
-        ));
+        assert!(can_start_editing(&context, false, &store));
 
         store.consume_action(
             JournalAction::EditRemoteNotes {
@@ -1483,11 +1452,7 @@ mod tests {
             .into(),
         );
 
-        assert!(can_start_editing(
-            &context,
-            InteractionMode::Application,
-            &store
-        ));
+        assert!(can_start_editing(&context, false, &store));
 
         store.consume_action(
             JournalAction::StartRemoteUpload {
@@ -1497,11 +1462,7 @@ mod tests {
             .into(),
         );
 
-        assert!(!can_start_editing(
-            &context,
-            InteractionMode::Application,
-            &store
-        ));
+        assert!(!can_start_editing(&context, false, &store));
     }
 
     #[test]
@@ -1511,27 +1472,15 @@ mod tests {
         let mut store = Store::new();
         crate::test_support::load_issue(&mut store, crate::test_support::sample_parent_issue());
 
-        assert!(!can_start_editing(
-            &context,
-            InteractionMode::Application,
-            &store
-        ));
+        assert!(!can_start_editing(&context, false, &store));
 
         store.consume_action(JournalAction::CreateLocal { issue_id }.into());
 
-        assert!(can_start_editing(
-            &context,
-            InteractionMode::Application,
-            &store
-        ));
+        assert!(can_start_editing(&context, false, &store));
 
         store.consume_action(JournalAction::StartLocalUpload { issue_id }.into());
 
-        assert!(!can_start_editing(
-            &context,
-            InteractionMode::Application,
-            &store
-        ));
+        assert!(!can_start_editing(&context, false, &store));
     }
 
     fn loaded_dispatcher() -> Rc<RefCell<Dispatcher>> {
@@ -1691,7 +1640,6 @@ mod tests {
         );
 
         assert_eq!(app.issue_component().unwrap().issue_id(), IssueId::new(3));
-        assert_eq!(app.interaction_mode(), InteractionMode::Application);
         assert_eq!(
             sink.take_usecases(),
             [UsecaseRequest::FetchIssue {
@@ -1716,24 +1664,126 @@ mod tests {
         assert!(app.process_event(key_event(KeyCode::Char('j')), dispatcher.clone(), &mut sink));
     }
 
+    /// 印字できるASCII文字と`あ`、文字以外の全KeyCodeを、修飾なし・Ctrl・Shiftのそれぞれと組み合わせて列挙する。
+    fn every_key_event() -> Vec<InputEvent> {
+        let codes = (' '..='~').chain(['あ']).map(KeyCode::Char).chain([
+            KeyCode::Enter,
+            KeyCode::Esc,
+            KeyCode::Tab,
+            KeyCode::BackTab,
+            KeyCode::Backspace,
+            KeyCode::Delete,
+            KeyCode::Left,
+            KeyCode::Right,
+            KeyCode::Home,
+            KeyCode::End,
+        ]);
+        codes
+            .flat_map(|code| {
+                [
+                    KeyModifiers::none(),
+                    KeyModifiers::control(),
+                    KeyModifiers::shift(),
+                ]
+                .map(|modifiers| InputEvent::Key(KeyEvent::new(code, modifiers)))
+            })
+            .collect()
+    }
+
+    fn render_app(
+        app: &mut AppComponent<'_>,
+        dispatcher: Rc<RefCell<Dispatcher>>,
+    ) -> ratatui::buffer::Buffer {
+        app.update(dispatcher.clone(), dispatcher.borrow().store(), AREA);
+        let mut terminal =
+            ratatui::Terminal::new(ratatui::backend::TestBackend::new(AREA.width, AREA.height))
+                .unwrap();
+        terminal
+            .draw(|frame| app.render(dispatcher.borrow().store(), frame, frame.area()))
+            .unwrap();
+        terminal.backend().buffer().clone()
+    }
+
+    type CloseEditor = fn(&mut AppComponent<'_>);
+
+    /// 下書きの件名でEnterを押し、editorを開いた状態のAppを返す。
+    fn app_editing_draft_subject(
+        dispatcher: Rc<RefCell<Dispatcher>>,
+        sink: &mut RequestSink,
+    ) -> AppComponent<'static> {
+        let mut app = app_with_draft(dispatcher.clone(), sink);
+        app.process_event(key_event(KeyCode::Enter), dispatcher, sink);
+        // runnerと同じく、editorを起動するときに要求を取り出す。
+        sink.take_editor();
+        app
+    }
+
     #[test]
-    fn editing_mode_ignores_input_without_opening_popup_or_requesting() {
+    fn every_key_leaves_the_screen_and_the_store_unchanged_while_the_editor_is_open() {
         let mut sink = RequestSink::default();
         let dispatcher = loaded_dispatcher();
-        let mut app = AppComponent::new(
-            dispatcher.clone(),
-            Some(3.into()),
-            CursorRendering::Terminal,
-            &mut sink,
-        );
-        app.interaction_mode = InteractionMode::Editing;
-        sink.take_usecases();
+        let mut app = app_editing_draft_subject(dispatcher.clone(), &mut sink);
+        let before = render_app(&mut app, dispatcher.clone());
 
-        app.process_event(key_event(KeyCode::Char('y')), dispatcher.clone(), &mut sink);
+        for event in every_key_event() {
+            app.process_event(event, dispatcher.clone(), &mut sink);
 
-        assert!(app.popup_components.is_empty());
-        assert_no_requests(&mut sink);
-        assert_eq!(dispatcher.borrow().consume_actinos_len(), 0);
+            assert_eq!(
+                render_app(&mut app, dispatcher.clone()),
+                before,
+                "{event:?}"
+            );
+            assert_eq!(dispatcher.borrow().consume_actinos_len(), 0, "{event:?}");
+        }
+    }
+
+    #[test]
+    fn closing_the_editor_lets_every_key_act_as_if_it_had_never_opened() {
+        let closings: [(&str, CloseEditor); 4] = [
+            ("cancelled", |app| {
+                app.handle_editor_response(EditorOutcome::Cancelled)
+            }),
+            ("failed", |app| {
+                app.handle_editor_response(EditorOutcome::Failed)
+            }),
+            // 件名の初期値は空なので、そのまま送り返しても下書きは変わらない。
+            ("submitted unchanged", |app| {
+                app.handle_editor_response(EditorOutcome::Submitted {
+                    edited_text: String::new(),
+                })
+            }),
+            // editorを起動できなかったときのtoastは、表示期間の5秒が過ぎてから比べる。
+            ("could not run", |app| {
+                app.handle_editor_failure(&"boom");
+                app.tick(chrono::Duration::seconds(5));
+            }),
+        ];
+        for (closing, close) in closings {
+            for event in every_key_event() {
+                let mut closed_sink = RequestSink::default();
+                let closed_dispatcher = loaded_dispatcher();
+                let mut closed =
+                    app_editing_draft_subject(closed_dispatcher.clone(), &mut closed_sink);
+                close(&mut closed);
+                let mut never_opened_sink = RequestSink::default();
+                let never_opened_dispatcher = loaded_dispatcher();
+                let mut never_opened =
+                    app_with_draft(never_opened_dispatcher.clone(), &mut never_opened_sink);
+
+                closed.process_event(event, closed_dispatcher.clone(), &mut closed_sink);
+                never_opened.process_event(
+                    event,
+                    never_opened_dispatcher.clone(),
+                    &mut never_opened_sink,
+                );
+
+                assert_eq!(
+                    render_app(&mut closed, closed_dispatcher),
+                    render_app(&mut never_opened, never_opened_dispatcher),
+                    "{closing} then {event:?}"
+                );
+            }
+        }
     }
 
     #[test]
@@ -2057,14 +2107,12 @@ mod tests {
             sink.take_editor().map(|request| request.initial_text),
             Some(String::new())
         );
-        assert_eq!(app.interaction_mode(), InteractionMode::Editing);
         app.handle_editor_response(EditorOutcome::Submitted {
             edited_text: "  ログイン\n画面の  不具合\n".to_string(),
         });
 
         let draft = new_issue_component(&app).unwrap().draft();
         assert_eq!(draft.borrow().subject, "ログイン 画面の 不具合");
-        assert_eq!(app.interaction_mode(), InteractionMode::Application);
     }
 
     #[test]

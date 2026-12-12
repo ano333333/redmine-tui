@@ -41,29 +41,6 @@ fn synced_issue(id: IssueId) -> IssueAggregate {
 }
 
 #[test]
-fn get_issues_lists_only_loaded_issues_and_excludes_unfetched_states() {
-    let mut store = Store::new();
-
-    sync_issue(&mut store, 1.into());
-    store.consume_action(
-        IssueAction::StartFetching {
-            id: IssueId::new(99),
-        }
-        .into(),
-    );
-    store.consume_action(
-        IssueAction::FetchFailed {
-            id: IssueId::new(99),
-            message: "network error".to_string(),
-        }
-        .into(),
-    );
-
-    let issue_ids: Vec<IssueId> = store.get_issues().map(|(issue, _)| issue.id()).collect();
-    assert_eq!(issue_ids, vec![IssueId::new(1)]);
-}
-
-#[test]
 fn update_issue_target_version_sets_selected_version() {
     let mut store = Store::new();
     sync_issue(&mut store, 2.into());
@@ -1340,9 +1317,13 @@ macro_rules! get_issue_without_a_loaded_body_panics {
     };
 }
 
+#[test]
+#[should_panic(expected = "cannot get issue 99 while it is Unregistered")]
+fn get_issue_while_unregistered_panics() {
+    Store::new().get_issue(IssueId::new(99));
+}
+
 get_issue_without_a_loaded_body_panics! {
-    get_issue_while_unregistered_panics:
-        "cannot get issue 99 while it is Unregistered" => [],
     get_issue_while_fetching_panics:
         "cannot get issue 99 while it is Fetching" => [
             IssueAction::StartFetching { id: IssueId::new(99) },

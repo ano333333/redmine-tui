@@ -37,10 +37,6 @@ impl<'a> IssueView<'a> {
         Self { base, diffs }
     }
 
-    pub fn id(&self) -> IssueId {
-        self.base.issue.id
-    }
-
     pub fn subject(&self) -> &'a str {
         let base = self.base;
         last_after!(self, Subject, base.issue.subject)

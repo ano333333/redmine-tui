@@ -7,7 +7,6 @@ fn sample_journal() -> RedmineJournal {
     RedmineJournal {
         id: 7,
         user: RedmineJournalUser {
-            id: 3,
             name: "Taro Yamada".to_string(),
         },
         updated_on: Some("2026-01-02T03:04:05+00:00".to_string()),

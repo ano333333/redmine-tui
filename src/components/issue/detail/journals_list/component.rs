@@ -26,7 +26,6 @@ enum JournalItemIdentity {
 }
 
 pub enum FocusEvent {
-    Focused { position: Position },
     Unfocused,
     CursorEnteredFromAbove { x: u16 },
     CursorEnteredFromBelow { x: u16 },
@@ -206,29 +205,6 @@ impl JournalsListComponent {
         self.create_button_focused = false;
 
         match event {
-            FocusEvent::Focused { position } => {
-                let mut line_count_sum = 0;
-                let mut new_item = None;
-                for index in 0..self.item_count() {
-                    let line_count = self.item_line_count(index);
-                    if line_count_sum + line_count > position.y {
-                        new_item = self.item_identity_at(index);
-                        break;
-                    }
-                    line_count_sum += line_count;
-                }
-                let Some(new_item) = new_item else {
-                    self.create_button_focused = true;
-                    return;
-                };
-                self.focused_item = Some(new_item);
-                self.focus_item(
-                    new_item,
-                    ChildFocusEvent::Focused {
-                        position: Position::new(position.x, position.y - line_count_sum),
-                    },
-                );
-            }
             FocusEvent::Unfocused => {
                 self.focused_item = None;
             }
@@ -445,18 +421,6 @@ impl JournalsListComponent {
                 .as_ref()
                 .map(|_| self.items.len() + self.deleted_items.len()),
         }
-    }
-
-    fn item_line_count(&self, index: usize) -> u16 {
-        if let Some(item) = self.items.get(index) {
-            return item.line_count(self.width);
-        }
-        if let Some(item) = self.deleted_items.get(index - self.items.len()) {
-            return item.line_count(self.width);
-        }
-        self.local_item
-            .as_ref()
-            .map_or(0, |item| item.line_count(self.width))
     }
 
     fn focus_item(&mut self, item: JournalItemIdentity, event: ChildFocusEvent) {

@@ -202,10 +202,6 @@ impl Store {
         self.get_issue_children(issue_id).is_empty()
     }
 
-    pub fn get_issues(&self) -> impl Iterator<Item = (IssueView<'_>, IssueState)> {
-        self.issue_store.get_issues()
-    }
-
     pub fn get_project_issues_page_state(
         &self,
         project_id: impl Into<ProjectId>,
@@ -393,10 +389,6 @@ impl Store {
 
     pub fn get_time_entity_activities(&self) -> &HashMap<TimeEntityActivityId, TimeEntityActivity> {
         &self.time_entity_activities
-    }
-
-    pub fn projects(&self) -> &HashMap<ProjectId, Project> {
-        &self.projects
     }
 
     /// 保存処理で検出した競合について、比較時点のサーバー Issue と差分を返す。

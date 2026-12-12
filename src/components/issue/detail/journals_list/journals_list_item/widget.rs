@@ -43,14 +43,11 @@ pub struct RemoteJournalItemView<'a> {
     pub user: &'a str,
     /// 一度も編集されていないjournalはRedmineが`null`を返すため`None`になりうる。
     pub updated_on: Option<&'a chrono::DateTime<chrono::Local>>,
-    /// 編集開始時にも使う表示中のnotes。本文の描画自体は事前計算済みのbufferが担う。
-    pub notes: &'a str,
     pub state_marker: String,
 }
 
 /// Redmineへ未登録のJournalを、作成者や更新日のない専用headerで描画するための参照。
 pub struct LocalJournalItemView<'a> {
-    pub notes: &'a str,
     pub state_marker: &'a str,
 }
 
@@ -377,15 +374,10 @@ mod tests {
         }
     }
 
-    fn view_of<'v>(
-        journal: &'v Journal,
-        notes: &'v str,
-        state_marker: &str,
-    ) -> RemoteJournalItemView<'v> {
+    fn view_of<'v>(journal: &'v Journal, state_marker: &str) -> RemoteJournalItemView<'v> {
         RemoteJournalItemView {
             user: &journal.user,
             updated_on: journal.updated_on.as_ref(),
-            notes,
             state_marker: state_marker.to_string(),
         }
     }
@@ -421,7 +413,7 @@ mod tests {
         state.update(width, &creator, Some(&updated_at), &notes);
 
         let journal = create_journal(creator, updated_at, &notes);
-        let view = view_of(&journal, &notes, "");
+        let view = view_of(&journal, "");
         let widget = JournalItemWidget::new(view, properties, &state, false);
 
         assert_eq!(widget.line_count(width), 10);
@@ -439,7 +431,7 @@ mod tests {
         state.update(width, &creator, Some(&updated_at), &notes);
 
         let journal = create_journal(creator, updated_at, &notes);
-        let view = view_of(&journal, &notes, "");
+        let view = view_of(&journal, "");
         let widget = JournalItemWidget::new(view, properties, &state, false);
 
         assert_eq!(state.comment_line_count(), 1);
@@ -458,7 +450,7 @@ mod tests {
         state.update(width, &user, Some(&updated_on), &notes);
 
         let journal = create_journal(user, updated_on, &notes);
-        let view = view_of(&journal, &notes, "");
+        let view = view_of(&journal, "");
         let widget = JournalItemWidget::new(view, details, &state, true);
         let line_count = widget.line_count(width);
 
@@ -484,7 +476,7 @@ mod tests {
         state.update(width, &user, Some(&updated_on), &notes);
 
         let journal = create_journal(user, updated_on, &notes);
-        let view = view_of(&journal, &notes, "");
+        let view = view_of(&journal, "");
         let widget = JournalItemWidget::new(view, details, &state, false);
         let line_count = widget.line_count(width);
 
@@ -512,7 +504,7 @@ mod tests {
         state.update(width, &user, Some(&updated_on), &notes);
 
         let journal = create_journal(user, updated_on, &notes);
-        let view = view_of(&journal, &notes, "");
+        let view = view_of(&journal, "");
         let widget = JournalItemWidget::new(view, details, &state, false);
         let line_count = widget.line_count(width);
 
@@ -536,7 +528,7 @@ mod tests {
         state.update(width, &user, Some(&updated_on), &notes);
 
         let journal = create_journal(user, updated_on, &notes);
-        let view = view_of(&journal, &notes, "");
+        let view = view_of(&journal, "");
         let widget = JournalItemWidget::new(view, details, &state, true);
 
         render_snapshot("journal_item_clipped_height", width, 5, widget);
@@ -554,7 +546,7 @@ mod tests {
         state.update(width, &user, Some(&updated_on), &notes);
 
         let journal = create_journal(user, updated_on, &notes);
-        let view = view_of(&journal, &notes, "(uploading)");
+        let view = view_of(&journal, "(uploading)");
         let widget = JournalItemWidget::new(view, details, &state, true);
         let line_count = widget.line_count(width);
 
@@ -578,7 +570,7 @@ mod tests {
         state.update(width, &user, Some(&updated_on), &notes);
 
         let journal = create_journal(user, updated_on, &notes);
-        let view = view_of(&journal, &notes, "");
+        let view = view_of(&journal, "");
         let widget = JournalItemWidget::new(view, details, &state, true);
         let line_count = widget.line_count(width);
 
@@ -603,7 +595,6 @@ mod tests {
         let view = RemoteJournalItemView {
             user: &user,
             updated_on: None,
-            notes: &notes,
             state_marker: String::new(),
         };
         let widget = JournalItemWidget::new(view, details, &state, true);

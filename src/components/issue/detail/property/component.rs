@@ -137,7 +137,6 @@ fn create_property_widget<'a>(
         None => "-".into(),
     };
     PropertyWidget::new(
-        issue.id(),
         author,
         issue.created_on(),
         issue.updated_on(),

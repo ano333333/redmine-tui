@@ -108,7 +108,6 @@ impl DeletedJournalItemComponent {
     pub fn create_widget(&self, focused: bool) -> JournalItemWidget<'_> {
         JournalItemWidget::new(
             LocalJournalItemView {
-                notes: &self.notes,
                 state_marker: &self.state_marker,
             },
             vec![],
