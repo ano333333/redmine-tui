@@ -25,8 +25,11 @@ const TARGET_VERSIONS: &str = fixture!("target_versions.yml");
 const CATEGORIES: &str = fixture!("categories.yml");
 const TIME_ENTITY_ACTIVITIES: &str = fixture!("time_entity_activities.yml");
 const CUSTOM_FIELDS: &str = fixture!("custom_fields.yml");
+
+type IssueFixture = (IssueId, &'static str, &'static [(JournalId, &'static str)]);
+
 // FIXME: Issue/Journal/添付ファイルのfixtureファイルを手書きで列挙しているため、追加・削除時にcatalogの更新が必要。build時の列挙などで自動化する。
-const ISSUES: &[(IssueId, &str, &[(JournalId, &str)])] = &[
+const ISSUES: &[IssueFixture] = &[
     (
         IssueId::new(1),
         fixture!("issues/1.yml"),

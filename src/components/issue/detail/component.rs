@@ -649,7 +649,7 @@ impl IssueDetailComponent {
                 }
                 drop(store);
                 if self.focused_component == FocusedComponent::JournalsList {
-                    let result = self.journals_list.process_event(event.clone());
+                    let result = self.journals_list.process_event(event);
                     return match result {
                         Some(JournalsListEventProcessResult::SaveRequested { id }) => {
                             Some(EventProcessResult::SaveRequested {
@@ -685,7 +685,7 @@ impl IssueDetailComponent {
         // ActionとしてStoreに流すか？(直接の親子関係があるComponent同士のイベント受け渡しにStoreを使いたくないが)
         match self.focused_component {
             FocusedComponent::Header => {
-                let result = self.header.process_event(event.clone());
+                let result = self.header.process_event(event);
                 match result {
                     Some(HeaderEventProcessResult::CursorLeavedFromBelow) => {
                         self.header.focus_event(HeaderFocusEvent::Unfocused);
@@ -704,9 +704,7 @@ impl IssueDetailComponent {
                 }
             }
             FocusedComponent::Property => {
-                let result = self
-                    .property
-                    .process_event(event.clone(), dispatcher.clone());
+                let result = self.property.process_event(event, dispatcher.clone());
                 match result {
                     Some(PropertyEventProcessResult::CursorLeavedFromAbove) => {
                         self.property
@@ -774,7 +772,7 @@ impl IssueDetailComponent {
             }
             FocusedComponent::Body => {
                 // FIXME: widthの受け渡し方、StoreにIssueDetailCompnent用の子Storeを作成？
-                let result = self.body.process_event(event.clone());
+                let result = self.body.process_event(event);
                 match result {
                     Some(BodyEventProcessResult::CursorLeavedFromAbove { .. }) => {
                         self.body.focus_event(BodyFocusEvent::Unfocused);
@@ -867,7 +865,7 @@ impl IssueDetailComponent {
                 }
             }
             FocusedComponent::JournalsList => {
-                let result = self.journals_list.process_event(event.clone());
+                let result = self.journals_list.process_event(event);
                 match result {
                     Some(JournalsListEventProcessResult::CursorLeavedFromBelow) => {
                         return Some(EventProcessResult::Handled);
@@ -982,16 +980,16 @@ impl IssueDetailComponent {
     }
 
     pub fn create_widget<'a>(&'a self, store: &'a Store) -> IssueDetailWidget<'a> {
-        IssueDetailWidget::new(
-            self.header.create_widget(store),
-            self.property.create_widget(store),
-            self.custom_fields.create_widget(store),
-            self.body.create_widget(),
-            self.attachments_list.create_widget(store),
-            self.children_list.create_widget(store),
-            self.journals_list.create_widget(store),
-            &self.widget_state,
-        )
+        IssueDetailWidget {
+            header: self.header.create_widget(store),
+            property: self.property.create_widget(store),
+            custom_fields: self.custom_fields.create_widget(store),
+            body: self.body.create_widget(),
+            attachments_list: self.attachments_list.create_widget(store),
+            children_list: self.children_list.create_widget(store),
+            journals_list: self.journals_list.create_widget(store),
+            state: &self.widget_state,
+        }
     }
 
     pub fn calc_cursor_position(&self, store: &Store, frame_area: Rect) -> Position {

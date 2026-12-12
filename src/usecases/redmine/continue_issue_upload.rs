@@ -93,7 +93,11 @@ mod tests {
         });
         dispatcher.consume_action();
 
-        let retry_diffs = retry_diffs(dispatcher.store(), id, &[local_description.clone()]);
+        let retry_diffs = retry_diffs(
+            dispatcher.store(),
+            id,
+            std::slice::from_ref(&local_description),
+        );
 
         assert_eq!(
             dispatcher.store().get_issue_property_diffs(id),

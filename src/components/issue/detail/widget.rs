@@ -98,14 +98,14 @@ impl IssueDetailWidgetState {
 }
 
 pub struct IssueDetailWidget<'a> {
-    header: HeaderWidget<'a>,
-    property: PropertyWidget<'a>,
-    custom_fields: CustomFieldsWidget,
-    body: BodyWidget<'a>,
-    attachments_list: AttachmentsListWidget<'a>,
-    children_list: ChildrenListWidget<'a>,
-    journals_list: JournalsListWidget<'a>,
-    state: &'a IssueDetailWidgetState,
+    pub header: HeaderWidget<'a>,
+    pub property: PropertyWidget<'a>,
+    pub custom_fields: CustomFieldsWidget,
+    pub body: BodyWidget<'a>,
+    pub attachments_list: AttachmentsListWidget<'a>,
+    pub children_list: ChildrenListWidget<'a>,
+    pub journals_list: JournalsListWidget<'a>,
+    pub state: &'a IssueDetailWidgetState,
 }
 
 impl<'a> Widget for IssueDetailWidget<'a> {
@@ -198,30 +198,6 @@ impl Widget for SectionHeader {
             Span::from(format!(" {title}")).bold(),
         ]);
         Paragraph::new(line).render(Rect::new(area.x, area.y + 1, area.width, 1), buf);
-    }
-}
-
-impl<'a> IssueDetailWidget<'a> {
-    pub fn new(
-        header: HeaderWidget<'a>,
-        property: PropertyWidget<'a>,
-        custom_fields: CustomFieldsWidget,
-        body: BodyWidget<'a>,
-        attachments_list: AttachmentsListWidget<'a>,
-        children_list: ChildrenListWidget<'a>,
-        journals_list: JournalsListWidget<'a>,
-        state: &'a IssueDetailWidgetState,
-    ) -> Self {
-        Self {
-            header,
-            property,
-            custom_fields,
-            body,
-            attachments_list,
-            children_list,
-            journals_list,
-            state,
-        }
     }
 }
 
@@ -322,16 +298,16 @@ mod tests {
         }
 
         fn widget<'a>(&'a self, state: &'a IssueDetailWidgetState) -> IssueDetailWidget<'a> {
-            IssueDetailWidget::new(
-                self.header_widget(),
-                self.property_widget(),
-                self.custom_fields_widget(),
-                self.body_widget(),
-                self.attachments_list_widget(),
-                self.children_list_widget(),
-                self.journals_list_widget(),
+            IssueDetailWidget {
+                header: self.header_widget(),
+                property: self.property_widget(),
+                custom_fields: self.custom_fields_widget(),
+                body: self.body_widget(),
+                attachments_list: self.attachments_list_widget(),
+                children_list: self.children_list_widget(),
+                journals_list: self.journals_list_widget(),
                 state,
-            )
+            }
         }
 
         fn attachments_list_widget(&self) -> AttachmentsListWidget<'_> {

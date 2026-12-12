@@ -39,6 +39,10 @@ pub struct AttachmentUpload {
     pub stage: AttachmentUploadStage,
 }
 
+#[expect(
+    clippy::large_enum_variant,
+    reason = "Actionは1件ずつqueueを通るだけで、大量に保持しない"
+)]
 pub enum AttachmentAction {
     /// Issueが取得済みでない場合、またはIssue属性・Journal・別の添付ファイルを保存中の場合はpanicする。
     StartUpload { issue_id: IssueId, filename: String },

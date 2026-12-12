@@ -603,8 +603,8 @@ fn is_private_attr_is_converted() {
 
     match attr {
         JournalDetailAttr::IsPrivate { old, new } => {
-            assert_eq!(old, false);
-            assert_eq!(new, true);
+            assert!(!old);
+            assert!(new);
         }
         _ => panic!("unexpected attr variant"),
     }
