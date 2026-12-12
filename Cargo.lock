@@ -518,6 +518,7 @@ dependencies = [
  "iana-time-zone",
  "js-sys",
  "num-traits",
+ "serde",
  "wasm-bindgen",
  "windows-link",
 ]
@@ -1080,6 +1081,15 @@ name = "fixedbitset"
 version = "0.4.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0ce7134b9999ecaf8bcd65542e436736ef32ddca1b3e06094cb6ec5755203b80"
+
+[[package]]
+name = "fixture-data"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "serde",
+ "serde_yaml_ng",
+]
 
 [[package]]
 name = "flate2"
@@ -4954,9 +4964,9 @@ dependencies = [
 name = "xtask"
 version = "0.1.0"
 dependencies = [
+ "fixture-data",
  "fluent-syntax",
  "sha2 0.11.1",
- "yaml-rust",
 ]
 
 [[package]]
