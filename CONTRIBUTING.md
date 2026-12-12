@@ -82,6 +82,8 @@ Review snapshot changes before accepting them. Run the fixture consistency check
 bash tests/redmine_seeder_files_test.sh
 ```
 
+The script runs the embedded demo and seed SQL checks marked with `#[ignore = "fixture consistency"]`. It checks the generated SQL without starting Docker.
+
 ### Redmine client integration tests
 
 Real-Redmine client tests are in `src/clients/redmine/default_tests/container/`. They require Docker and run through `xtask`:

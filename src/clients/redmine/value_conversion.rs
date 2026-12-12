@@ -5,6 +5,7 @@ use chrono::{DateTime, Local, NaiveDate, TimeZone};
 use crate::clients::redmine::RedmineClientError;
 
 /// RFC 3339形式の日時を、時点を保ったままローカル時刻へ変換する。
+#[cfg(feature = "native")]
 pub(super) fn parse_datetime(value: &str) -> Result<DateTime<Local>, RedmineClientError> {
     DateTime::parse_from_rfc3339(value)
         .map(|dt| dt.with_timezone(&Local))

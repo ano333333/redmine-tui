@@ -74,7 +74,7 @@ unic-langid = { version = "0.9.6", features = ["macros"] }
 # ratatuiと同じ表示幅でラベルを揃えるため、ratatuiが使う版に合わせる。
 unicode-width = "0.2.2"
 uuid = { version = "1", features = ["v4"] }
-yaml-rust = "0.4.5"
+fixture-data = { path = "crates/fixture-data" }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 ratzilla = { version = "0.3.0", default-features = false, optional = true }

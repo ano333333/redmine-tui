@@ -82,6 +82,8 @@ Snapshot の差分を確認してから採用してください。fixture の整
 bash tests/redmine_seeder_files_test.sh
 ```
 
+このスクリプトは `#[ignore = "fixture consistency"]` を付けた Web デモの埋め込みデータと seed SQL の検査を実行します。Docker を起動せずに生成 SQL を確認できます。
+
 ### Redmine client 統合テスト
 
 実際の Redmine に接続する client テストは `src/clients/redmine/default_tests/container/` にあります。Docker が必要で、`xtask` から実行します。
