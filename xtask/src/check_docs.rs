@@ -4,10 +4,11 @@ use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Component, Path, PathBuf};
 
-use html5ever::ParseOpts;
 use html5ever::tendril::TendrilSink;
 use html5ever::tree_builder::TreeBuilderOpts;
+use html5ever::{ParseOpts, QualName, local_name, ns};
 use markup5ever_rcdom::{Handle, NodeData, RcDom};
+use percent_encoding::percent_decode_str;
 use pulldown_cmark::{Event, LinkType, Options, Parser, Tag, TagEnd};
 use walkdir::WalkDir;
 
@@ -175,8 +176,9 @@ fn check_pair(
         problems.push(format!("{html_label}: {problem}"));
     }
     if !page.stylesheets.iter().any(|href| {
-        local_target(href).and_then(|target| resolve(dir, target))
-            == Some(PathBuf::from(STYLESHEET))
+        local_target(href)
+            .and_then(|target| resolve(dir, &target))
+            .is_some_and(|path| path.as_os_str() == STYLESHEET)
     }) {
         problems.push(format!("{html_label}: does not load {STYLESHEET}"));
     }
@@ -205,7 +207,7 @@ fn check_pair(
                 ));
                 continue;
             }
-            match resolve(dir, target).map_or(Target::Outside, |path| locate(&path)) {
+            match resolve(dir, &target).map_or(Target::Outside, |path| locate(&path)) {
                 Target::Outside => problems.push(format!(
                     "{label}: link target `{link}` leaves the workspace"
                 )),
@@ -238,16 +240,17 @@ fn compare_headings(markdown: &[Heading], html: &[Heading]) -> Option<String> {
     })
 }
 
-/// スキームやページ内アンカーだけのリンクは `None`。クエリとフラグメントは除く。
-fn local_target(link: &str) -> Option<&str> {
+/// スキームやページ内アンカーだけのリンクは `None`。クエリとフラグメントは除き、パーセントエンコードをデコードする。
+fn local_target(link: &str) -> Option<String> {
     let path = link.split(['#', '?']).next().unwrap_or_default();
     let has_scheme = path
         .split_once(':')
         .is_some_and(|(scheme, _)| !scheme.contains('/'));
-    (!path.is_empty() && !has_scheme && !path.starts_with("//")).then_some(path)
+    (!path.is_empty() && !has_scheme && !path.starts_with("//"))
+        .then(|| percent_decode_str(path).decode_utf8_lossy().into_owned())
 }
 
-/// ワークスペースの外へ出る `..` を含むと `None`。
+/// ワークスペースの外へ出る `..` を含むと `None`。末尾の `/` はディレクトリだけを指すよう残す。
 fn resolve(dir: &Path, target: &str) -> Option<PathBuf> {
     let mut resolved = PathBuf::new();
     for component in dir.join(target).components() {
@@ -261,13 +264,18 @@ fn resolve(dir: &Path, target: &str) -> Option<PathBuf> {
             other => resolved.push(other),
         }
     }
+    if target.ends_with('/') {
+        resolved.push("");
+    }
     Some(resolved)
 }
 
 /// 見出しは HTML に表示される文字列、リンクは参照定義を含めて文書中の順に返す。生の HTML は中身を読まず、コメントだけのものを除いて書いた行を返す。
 fn parse_markdown(source: &str) -> MarkdownPage {
-    let options =
-        Options::ENABLE_TABLES | Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TASKLISTS;
+    let options = Options::ENABLE_TABLES
+        | Options::ENABLE_STRIKETHROUGH
+        | Options::ENABLE_TASKLISTS
+        | Options::ENABLE_FOOTNOTES;
     let parser = Parser::new_ext(source, options).into_offset_iter();
     // 参照形式のリンクは定義の側で確かめ、使われていない定義の参照先も検査する。
     let mut links: Vec<(usize, String)> = parser
@@ -347,15 +355,24 @@ fn parse_markdown(source: &str) -> MarkdownPage {
     }
 }
 
+/// `<!-->` のように手書きの走査とブラウザで終わりがずれるコメントがあるため、HTML5 として読んで判定する。
 fn is_only_comments(html: &str) -> bool {
-    let mut rest = html.trim_start();
-    while let Some(comment) = rest.strip_prefix("<!--") {
-        let Some(end) = comment.find("-->") else {
-            return false;
-        };
-        rest = comment[end + 3..].trim_start();
-    }
-    rest.is_empty()
+    let dom = html5ever::parse_fragment(
+        RcDom::default(),
+        parse_options(),
+        QualName::new(None, ns!(html), local_name!("body")),
+        Vec::new(),
+        false,
+    )
+    .one(html);
+    let fragment = dom.document.children.borrow();
+    fragment.iter().all(|root| {
+        root.children.borrow().iter().all(|node| match &node.data {
+            NodeData::Comment { .. } => true,
+            NodeData::Text { contents } => contents.borrow().trim_ascii().is_empty(),
+            _ => false,
+        })
+    })
 }
 
 fn parse_html(source: &str) -> HtmlPage {
@@ -391,43 +408,50 @@ fn visit(node: &Handle, in_noscript: bool, page: &mut HtmlPage) {
                 .find(|attr| &*attr.name.local == key)
                 .map(|attr| attr.value.as_ref())
         };
+        // ブラウザと同じく、URL の前後の ASCII 空白は除く。
         page.links.extend(
             attrs
                 .iter()
                 .filter(|attr| matches!(&*attr.name.local, "href" | "src"))
-                .map(|attr| attr.value.to_string()),
+                .map(|attr| attr.value.trim_ascii().to_string()),
         );
-        match &*name.local {
-            "base" if attribute("href").is_some() => page.has_base_url = true,
-            "style" => page.has_style = true,
-            "noscript" => in_noscript = true,
-            // スクリプトが有効なブラウザは `<noscript>` の中の `<link>` を読み込まないため、CSS の読み込みとみなさない。
-            "link"
-                if !in_noscript
-                    && attribute("disabled").is_none()
-                    && attribute("type").is_none_or(|kind| {
-                        kind.trim().is_empty() || kind.trim().eq_ignore_ascii_case("text/css")
-                    })
-                    && attribute("rel").is_some_and(|rel| {
-                        let has = |name: &str| {
-                            rel.split_whitespace()
-                                .any(|token| token.eq_ignore_ascii_case(name))
-                        };
-                        has("stylesheet") && !has("alternate")
-                    }) =>
-            {
-                page.stylesheets
-                    .extend(attribute("href").map(str::to_string));
+        // SVG の `<style>` も文書に効くため、名前空間を問わず数える。
+        if &*name.local == "style" {
+            page.has_style = true;
+        }
+        // SVG や MathML の中の `<link>` や `<h1>` は HTML の要素として働かない。
+        if name.ns == ns!(html) {
+            match &*name.local {
+                "base" if attribute("href").is_some() => page.has_base_url = true,
+                "noscript" => in_noscript = true,
+                // スクリプトが有効なブラウザは `<noscript>` の中の `<link>` を読み込まないため、CSS の読み込みとみなさない。
+                "link"
+                    if !in_noscript
+                        && attribute("disabled").is_none()
+                        && attribute("type").is_none_or(|kind| {
+                            kind.trim().is_empty() || kind.trim().eq_ignore_ascii_case("text/css")
+                        })
+                        && attribute("rel").is_some_and(|rel| {
+                            let has = |name: &str| {
+                                rel.split_ascii_whitespace()
+                                    .any(|token| token.eq_ignore_ascii_case(name))
+                            };
+                            has("stylesheet") && !has("alternate")
+                        }) =>
+                {
+                    page.stylesheets
+                        .extend(attribute("href").map(|href| href.trim_ascii().to_string()));
+                }
+                level @ ("h1" | "h2" | "h3" | "h4" | "h5" | "h6") => {
+                    let mut text = String::new();
+                    push_text(node, &mut text);
+                    page.headings.push(Heading {
+                        level: usize::from(level.as_bytes()[1] - b'0'),
+                        text: normalize(&text),
+                    });
+                }
+                _ => {}
             }
-            level @ ("h1" | "h2" | "h3" | "h4" | "h5" | "h6") => {
-                let mut text = String::new();
-                push_text(node, &mut text);
-                page.headings.push(Heading {
-                    level: usize::from(level.as_bytes()[1] - b'0'),
-                    text: normalize(&text),
-                });
-            }
-            _ => {}
         }
     }
     for child in node.children.borrow().iter() {
@@ -439,8 +463,23 @@ fn push_text(node: &Handle, text: &mut String) {
     for child in node.children.borrow().iter() {
         match &child.data {
             NodeData::Text { contents } => text.push_str(&contents.borrow()),
-            // Markdown の改行と同じく、`<br>` は空白として数える。
-            NodeData::Element { name, .. } if &*name.local == "br" => text.push(' '),
+            NodeData::Element { name, attrs, .. } if name.ns == ns!(html) => match &*name.local {
+                // Markdown の改行と同じく、`<br>` は空白として数える。
+                "br" => text.push(' '),
+                // Markdown の見出しは画像の alt を文字列に含める。
+                "img" => {
+                    if let Some(alt) = attrs
+                        .borrow()
+                        .iter()
+                        .find(|attr| &*attr.name.local == "alt")
+                    {
+                        text.push_str(&alt.value);
+                    }
+                }
+                // スクリプトが有効なブラウザで表示されない要素の中身は数えない。
+                "script" | "style" | "template" | "noscript" => {}
+                _ => push_text(child, text),
+            },
             _ => push_text(child, text),
         }
     }
@@ -473,6 +512,8 @@ mod tests {
             Path::new("docs/adrs/002.md"),
             Path::new("docs/adrs/002.html"),
             Path::new("docs/assets/doc.css"),
+            Path::new("docs/adrs/a b.png"),
+            Path::new("docs/adrs/図.png"),
             Path::new("README.md"),
         ];
         check_pair(
@@ -480,7 +521,11 @@ mod tests {
             markdown,
             html,
             &|path: &Path| {
-                if existing.contains(&path) {
+                // 末尾の `/` を区別するため、`Path` の比較ではなく文字列で比べる。
+                if existing
+                    .iter()
+                    .any(|known| known.as_os_str() == path.as_os_str())
+                {
                     Target::Found
                 } else {
                     Target::Missing
@@ -1001,6 +1046,141 @@ mod tests {
                 )
             ),
             ["docs/adrs/001.html: has a <style> element; put styles in docs/assets/doc.css"]
+        );
+    }
+
+    #[test]
+    fn footnotes_are_not_links() {
+        assert!(
+            problems(
+                &format!("{MARKDOWN}\n本文[^1]。\n\n[^1]: 補足の説明です。\n"),
+                HTML
+            )
+            .is_empty()
+        );
+    }
+
+    #[test]
+    fn reports_broken_links_inside_footnotes() {
+        assert_eq!(
+            problems(
+                &format!("{MARKDOWN}\n本文[^1]。\n\n[^1]: [ADR 3](003.md)\n"),
+                HTML
+            ),
+            ["docs/adrs/001.md: link target `003.md` does not exist"]
+        );
+    }
+
+    #[test]
+    fn percent_encoded_link_paths_are_decoded() {
+        assert!(
+            problems(
+                &format!("{MARKDOWN}\n[a](a%20b.png) [b](%E5%9B%B3.png)\n"),
+                &HTML.replace(
+                    "</body>",
+                    "<a href=\"a%20b.png\">a</a><a href=\"%E5%9B%B3.png\">b</a></body>"
+                )
+            )
+            .is_empty()
+        );
+    }
+
+    #[test]
+    fn image_alt_text_in_headings_matches_markdown() {
+        assert!(
+            problems(
+                &format!("{MARKDOWN}\n## ![logo](a%20b.png) Logo\n"),
+                &HTML.replace(
+                    "</body>",
+                    "<h2><img src=\"a%20b.png\" alt=\"logo\"> Logo</h2></body>"
+                )
+            )
+            .is_empty()
+        );
+    }
+
+    #[test]
+    fn stylesheets_inside_svg_do_not_count_as_loading_the_shared_stylesheet() {
+        assert_eq!(
+            problems(
+                MARKDOWN,
+                &HTML
+                    .replace("<link ", "<svg><link ")
+                    .replace("doc.css\" />", "doc.css\" /></svg>")
+            ),
+            ["docs/adrs/001.html: does not load docs/assets/doc.css"]
+        );
+    }
+
+    #[test]
+    fn reports_styles_inside_svg() {
+        assert_eq!(
+            problems(
+                MARKDOWN,
+                &HTML.replace(
+                    "</body>",
+                    "<svg><style>h1 { color: red; }</style></svg></body>"
+                )
+            ),
+            ["docs/adrs/001.html: has a <style> element; put styles in docs/assets/doc.css"]
+        );
+    }
+
+    #[test]
+    fn reports_raw_html_between_markdown_comments() {
+        assert_eq!(
+            problems(
+                &format!("{MARKDOWN}\n<!--> <style>p {{ color: red; }}</style> <!-- -->\n"),
+                HTML
+            ),
+            ["docs/adrs/001.md:7: raw HTML is not allowed in Markdown; write diagrams in Mermaid"]
+        );
+    }
+
+    #[test]
+    fn link_targets_with_a_trailing_slash_must_be_directories() {
+        assert_eq!(
+            problems(MARKDOWN, &HTML.replace("doc.css\"", "doc.css/\"")),
+            [
+                "docs/adrs/001.html: does not load docs/assets/doc.css",
+                "docs/adrs/001.html: link target `../assets/doc.css/` does not exist",
+            ]
+        );
+    }
+
+    #[test]
+    fn whitespace_around_html_urls_is_ignored() {
+        assert!(
+            problems(
+                MARKDOWN,
+                &HTML.replace("\"../assets/doc.css\"", "\" ../assets/doc.css \"")
+            )
+            .is_empty()
+        );
+    }
+
+    #[test]
+    fn rel_tokens_are_split_only_on_ascii_whitespace() {
+        assert_eq!(
+            problems(
+                MARKDOWN,
+                &HTML.replace("rel=\"stylesheet\"", "rel=\"stylesheet&nbsp;other\"")
+            ),
+            ["docs/adrs/001.html: does not load docs/assets/doc.css"]
+        );
+    }
+
+    #[test]
+    fn script_and_style_text_is_not_part_of_html_headings() {
+        assert!(
+            problems(
+                MARKDOWN,
+                &HTML.replace(
+                    "<h1>1. Title</h1>",
+                    "<h1>1. Title<script>void 0</script><noscript>x</noscript></h1>"
+                )
+            )
+            .is_empty()
         );
     }
 

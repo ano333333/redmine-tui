@@ -5097,6 +5097,7 @@ dependencies = [
  "fluent-syntax",
  "html5ever",
  "markup5ever_rcdom",
+ "percent-encoding",
  "proc-macro2",
  "pulldown-cmark",
  "sha2 0.11.1",
