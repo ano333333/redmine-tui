@@ -289,15 +289,8 @@ fn check_sources(
         let file = syn::parse_file(source).map_err(|err| format!("{}: {err}", path.display()))?;
         files.push((path.as_path(), file));
     }
-    let test_modules: Vec<PathBuf> = files
-        .iter()
-        .flat_map(|(path, file)| test_module_paths(path, file))
-        .collect();
-    let test_file = |path: &Path| {
-        test_modules
-            .iter()
-            .any(|module| module_location(path).starts_with(module))
-    };
+    let production = production_locations(&files);
+    let test_file = |path: &Path| !production.contains(&module_location(path));
 
     let mut widgets = WidgetCollector::default();
     for (path, file) in &files {
@@ -333,13 +326,89 @@ fn module_location(path: &Path) -> PathBuf {
     }
 }
 
-/// ファイル直下の`#[cfg(test)] mod x;`が指すmoduleの位置。
-fn test_module_paths(path: &Path, file: &syn::File) -> Vec<PathBuf> {
-    let base = module_location(path);
-    file.items
+/// `mod x;`の宣言。`in_test`は、テストでだけコンパイルされる場所に書かれたかどうか。
+struct ModuleDeclaration {
+    target: PathBuf,
+    in_test: bool,
+}
+
+/// 本番から到達できるmoduleの位置。
+///
+/// どこからも宣言されていないファイルは、宣言された最も近い祖先のmoduleに従い、祖先もなければ根として本番に含める。
+/// 本番の宣言が1つでもあれば、テスト用の宣言が同じファイルを指していても本番に含める。
+fn production_locations(files: &[(&Path, syn::File)]) -> HashSet<PathBuf> {
+    let declarations: Vec<(PathBuf, Vec<ModuleDeclaration>)> = files
         .iter()
-        .filter_map(|item| match item {
-            Item::Mod(module) if module.content.is_none() && test_only(&module.attrs) => {
+        .map(|(path, file)| {
+            let mut found = Vec::new();
+            collect_declarations(
+                &file.items,
+                path.parent().unwrap(),
+                &module_location(path),
+                test_only(&file.attrs),
+                &mut found,
+            );
+            (module_location(path), found)
+        })
+        .collect();
+    let declared: HashSet<&PathBuf> = declarations
+        .iter()
+        .flat_map(|(_, found)| found.iter().map(|declaration| &declaration.target))
+        .collect();
+    let mut candidates: Vec<&PathBuf> = declarations.iter().map(|(location, _)| location).collect();
+    candidates.extend(declared.iter().copied());
+
+    let mut production = HashSet::new();
+    loop {
+        let reached: Vec<PathBuf> = candidates
+            .iter()
+            .filter(|location| !production.contains(**location))
+            .filter(|location| {
+                if declared.contains(**location) {
+                    declarations.iter().any(|(from, found)| {
+                        production.contains(from)
+                            && found.iter().any(|declaration| {
+                                !declaration.in_test && declaration.target == ***location
+                            })
+                    })
+                } else {
+                    location
+                        .ancestors()
+                        .skip(1)
+                        .find(|ancestor| declared.contains(&ancestor.to_path_buf()))
+                        .is_none_or(|ancestor| production.contains(ancestor))
+                }
+            })
+            .map(|location| (*location).clone())
+            .collect();
+        if reached.is_empty() {
+            return production;
+        }
+        production.extend(reached);
+    }
+}
+
+/// `items`にある`mod x;`を、inlineのmoduleの中まで集める。
+/// `#[path]`は`directory`から、それ以外は`base`の下の位置として解決する。
+fn collect_declarations(
+    items: &[Item],
+    directory: &Path,
+    base: &Path,
+    in_test: bool,
+    found: &mut Vec<ModuleDeclaration>,
+) {
+    for item in items {
+        let Item::Mod(module) = item else {
+            continue;
+        };
+        let in_test = in_test || test_only(&module.attrs);
+        let name = name_of(&module.ident);
+        match &module.content {
+            Some((_, items)) => {
+                let base = base.join(&name);
+                collect_declarations(items, &base, &base, in_test, found);
+            }
+            None => {
                 let declared = module.attrs.iter().find_map(|attr| match &attr.meta {
                     Meta::NameValue(value) if attr.path().is_ident("path") => match &value.value {
                         syn::Expr::Lit(syn::ExprLit {
@@ -350,14 +419,14 @@ fn test_module_paths(path: &Path, file: &syn::File) -> Vec<PathBuf> {
                     },
                     _ => None,
                 });
-                Some(match declared {
-                    Some(relative) => module_location(&path.parent().unwrap().join(relative)),
-                    None => base.join(name_of(&module.ident)),
-                })
+                let target = match declared {
+                    Some(relative) => module_location(&directory.join(relative)),
+                    None => base.join(name),
+                };
+                found.push(ModuleDeclaration { target, in_test });
             }
-            _ => None,
-        })
-        .collect()
+        }
+    }
 }
 
 fn test_only(attrs: &[Attribute]) -> bool {
@@ -1564,6 +1633,46 @@ use crate::components::Demo;
             found,
             [
                 "src/stores/store.rs:1:24: stores must not depend on components (crate::components::App)"
+            ]
+        );
+    }
+
+    #[test]
+    fn skips_files_declared_inside_inline_test_modules() {
+        let violation = "use crate::components::App;";
+        let found = check(
+            &[
+                (
+                    "src/entities/mod.rs",
+                    "#[cfg(test)] mod checks { mod helper; }",
+                ),
+                ("src/entities/checks/helper.rs", "mod deep;"),
+                ("src/entities/checks/helper/deep.rs", violation),
+            ],
+            &[],
+        );
+        assert_eq!(found, [] as [&str; 0]);
+    }
+
+    #[test]
+    fn checks_files_declared_by_both_production_and_test_modules() {
+        let found = check(
+            &[
+                (
+                    "src/entities/mod.rs",
+                    "mod probe; #[cfg(test)] #[path = \"probe.rs\"] mod test_probe;",
+                ),
+                (
+                    "src/entities/probe.rs",
+                    "fn probe() { std::process::exit(1); }",
+                ),
+            ],
+            &[],
+        );
+        assert_eq!(
+            found,
+            [
+                "src/entities/probe.rs:1:14: entities must not depend on process directly (std::process::exit)"
             ]
         );
     }
