@@ -145,6 +145,13 @@ fn check_pair(
             let Some(target) = local_target(link) else {
                 continue;
             };
+            // GitHub は `/` をリポジトリのルート、ブラウザはサイトやファイルシステムのルートから読むため、どちらでも同じ先を指す相対パスだけを認める。
+            if target.starts_with('/') {
+                problems.push(format!(
+                    "{label}: link target `{link}` is absolute; use a relative path"
+                ));
+                continue;
+            }
             match resolve(dir, target) {
                 None => problems.push(format!(
                     "{label}: link target `{link}` leaves the workspace"
@@ -204,7 +211,7 @@ fn resolve(dir: &Path, target: &str) -> Option<PathBuf> {
     Some(resolved)
 }
 
-/// 見出しは HTML に表示される文字列、リンクは参照定義を含めて文書中の順に返す。
+/// 見出しは HTML に表示される文字列、リンクは参照定義を含めて文書中の順に返す。生の HTML は HTML と同じ規則で読むが、見出しは HTML ブロックからだけ拾う。
 fn parse_markdown(source: &str) -> (Vec<Heading>, Vec<String>) {
     let options =
         Options::ENABLE_TABLES | Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TASKLISTS;
@@ -217,8 +224,30 @@ fn parse_markdown(source: &str) -> (Vec<Heading>, Vec<String>) {
         .collect();
     let mut headings = Vec::new();
     let mut heading: Option<Heading> = None;
+    let mut html_block: Option<(usize, String)> = None;
     for (event, range) in parser {
         match event {
+            Event::Start(Tag::HtmlBlock) => html_block = Some((range.start, String::new())),
+            Event::Html(html) if html_block.is_some() => {
+                if let Some((_, block)) = &mut html_block {
+                    block.push_str(&html);
+                }
+            }
+            Event::End(TagEnd::HtmlBlock) => {
+                if let Some((offset, block)) = html_block.take() {
+                    let page = parse_html(&block);
+                    headings.extend(page.headings);
+                    links.extend(page.links.into_iter().map(|link| (offset, link)));
+                }
+            }
+            Event::Html(html) | Event::InlineHtml(html) => {
+                links.extend(
+                    parse_html(&html)
+                        .links
+                        .into_iter()
+                        .map(|link| (range.start, link)),
+                );
+            }
             Event::Start(Tag::Heading { level, .. }) => {
                 heading = Some(Heading {
                     level: level as usize,
@@ -285,17 +314,17 @@ fn parse_html(source: &str) -> HtmlPage {
                 .find(|(name, _)| name == key)
                 .map(|(_, value)| value.as_str())
         };
-        // 中身が文書として描画されない要素は、開始タグごと読み飛ばす。
-        if matches!(name.as_str(), "script" | "template") {
-            rest = skip_past_end_tag(rest, &name);
-            continue;
-        }
         page.links.extend(
             attributes
                 .iter()
                 .filter(|(name, _)| name == "href" || name == "src")
                 .map(|(_, value)| value.clone()),
         );
+        // 中身が文書として描画されない要素は、中身を読み飛ばす。`<title>` の中ではコメントも文字列として扱われる。
+        if matches!(name.as_str(), "script" | "template" | "title") {
+            rest = skip_past_end_tag(rest, &name);
+            continue;
+        }
         match name.as_str() {
             "style" => {
                 page.has_style = true;
@@ -303,17 +332,22 @@ fn parse_html(source: &str) -> HtmlPage {
             }
             "link"
                 if attribute("disabled").is_none()
+                    && attribute("type").is_none_or(|kind| {
+                        kind.trim().is_empty() || kind.trim().eq_ignore_ascii_case("text/css")
+                    })
                     && attribute("rel").is_some_and(|rel| {
-                        rel.split_whitespace()
-                            .any(|token| token.eq_ignore_ascii_case("stylesheet"))
+                        let has = |name: &str| {
+                            rel.split_whitespace()
+                                .any(|token| token.eq_ignore_ascii_case(name))
+                        };
+                        has("stylesheet") && !has("alternate")
                     }) =>
             {
                 page.stylesheets
                     .extend(attribute("href").map(str::to_string));
             }
             "h1" | "h2" | "h3" | "h4" | "h5" | "h6" => {
-                // 開始と終了のレベルが食い違っていても、次の見出しまで読み進めない。
-                let content_end = rest.find("</h").unwrap_or(rest.len());
+                let content_end = heading_end(rest);
                 page.headings.push(Heading {
                     level: usize::from(name.as_bytes()[1] - b'0'),
                     text: normalize(&html_text(&rest[..content_end])),
@@ -383,12 +417,38 @@ fn parse_attributes(source: &str) -> Vec<(String, String)> {
     attributes
 }
 
+/// 開始と終了のレベルが食い違っていても、次の見出しまで読み進めないよう、最初の `</h1>`〜`</h6>` で終える。
+fn heading_end(source: &str) -> usize {
+    let lower = source.to_ascii_lowercase();
+    let mut offset = 0;
+    while let Some(start) = lower[offset..].find('<') {
+        let at = offset + start;
+        let tail = &lower[at..];
+        if let Some(comment) = tail.strip_prefix("<!--") {
+            let Some(end) = comment.find("-->") else {
+                return source.len();
+            };
+            offset = at + 4 + end + 3;
+            continue;
+        }
+        if tail.starts_with("</h") && tail[3..].starts_with(|c: char| ('1'..='6').contains(&c)) {
+            return at;
+        }
+        offset = at + 1;
+    }
+    source.len()
+}
+
 fn html_text(source: &str) -> String {
     let mut text = String::new();
     let mut rest = source;
     while let Some(start) = rest.find('<') {
         text.push_str(&rest[..start]);
-        rest = split_tag(&rest[start + 1..]).1;
+        rest = &rest[start..];
+        rest = match rest.strip_prefix("<!--") {
+            Some(comment) => comment.find("-->").map_or("", |end| &comment[end + 3..]),
+            None => split_tag(&rest[1..]).1,
+        };
     }
     text.push_str(rest);
     decode_entities(&text)
@@ -687,6 +747,121 @@ mod tests {
     #[test]
     fn headings_inside_markdown_html_comments_are_ignored() {
         assert!(problems(&format!("{MARKDOWN}\n<!--\n## Draft\n-->\n"), HTML).is_empty());
+    }
+
+    #[test]
+    fn reports_broken_script_sources() {
+        assert_eq!(
+            problems(
+                MARKDOWN,
+                &HTML.replace(
+                    "</head>",
+                    "<script defer src=\"../assets/missing.js\"></script></head>"
+                )
+            ),
+            ["docs/adrs/001.html: link target `../assets/missing.js` does not exist"]
+        );
+    }
+
+    #[test]
+    fn reports_broken_links_in_raw_html_of_markdown() {
+        assert_eq!(
+            problems(
+                &format!(
+                    "{MARKDOWN}\n<img src=\"missing.png\">\n\nSee <a href=\"003.md\">ADR 3</a>.\n"
+                ),
+                HTML
+            ),
+            [
+                "docs/adrs/001.md: link target `missing.png` does not exist",
+                "docs/adrs/001.md: link target `003.md` does not exist",
+            ]
+        );
+    }
+
+    #[test]
+    fn reports_raw_html_headings_of_markdown_missing_from_the_html() {
+        assert_eq!(
+            problems(&format!("{MARKDOWN}\n<h2>Context</h2>\n"), HTML),
+            ["docs/adrs/001.html: heading 3 is nothing, but the markdown has h2 `Context`"]
+        );
+    }
+
+    #[test]
+    fn reports_absolute_links() {
+        assert_eq!(
+            problems(
+                &format!("{MARKDOWN}\n[readme](/README.md)\n"),
+                &HTML.replace("</body>", "<a href=\"/README.md\">r</a></body>")
+            ),
+            [
+                "docs/adrs/001.md: link target `/README.md` is absolute; use a relative path",
+                "docs/adrs/001.html: link target `/README.md` is absolute; use a relative path",
+            ]
+        );
+    }
+
+    #[test]
+    fn alternate_stylesheets_do_not_count_as_loading_the_shared_stylesheet() {
+        assert_eq!(
+            problems(
+                MARKDOWN,
+                &HTML.replace("rel=\"stylesheet\"", "rel=\"alternate stylesheet\"")
+            ),
+            ["docs/adrs/001.html: does not load docs/assets/doc.css"]
+        );
+    }
+
+    #[test]
+    fn non_css_stylesheets_do_not_count_as_loading_the_shared_stylesheet() {
+        assert_eq!(
+            problems(
+                MARKDOWN,
+                &HTML.replace("<link ", "<link type=\"text/plain\" ")
+            ),
+            ["docs/adrs/001.html: does not load docs/assets/doc.css"]
+        );
+    }
+
+    #[test]
+    fn comments_inside_html_headings_do_not_end_the_heading() {
+        assert_eq!(
+            problems(
+                MARKDOWN,
+                &HTML.replace(
+                    "<h1>1. Title</h1>",
+                    "<h1>1. Title<!-- </h1> --> changed</h1>"
+                )
+            ),
+            [
+                "docs/adrs/001.html: heading 1 is h1 `1. Title changed`, but the markdown has h1 `1. Title`"
+            ]
+        );
+    }
+
+    #[test]
+    fn uppercase_html_heading_end_tags_end_the_heading() {
+        assert!(
+            problems(
+                MARKDOWN,
+                &HTML.replace("<h1>1. Title</h1>", "<H1>1. Title</H1>")
+            )
+            .is_empty()
+        );
+    }
+
+    #[test]
+    fn comment_markers_inside_the_title_do_not_hide_styles() {
+        assert_eq!(
+            problems(
+                MARKDOWN,
+                &HTML.replace(
+                    "<head>",
+                    "<head><title>T <!--</title><style>p { color: red; }</style><!-- -->"
+                )
+            ),
+            ["docs/adrs/001.html: has a <style> element; put styles in docs/assets/doc.css"]
+        );
     }
 
     #[test]
