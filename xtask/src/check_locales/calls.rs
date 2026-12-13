@@ -6,12 +6,12 @@
 //! `i18n::`を付けない`message(..)`は、`i18n`から`message`か`*`を取り込んだファイルでだけ報告する。
 //! 別名での`use`と、`i18n::segments`のように呼び出さずに値として使った関数も、検査できないため報告する。
 //! `use`で取り込んだ名前だけで値として使うと、同名のローカル変数と区別できず検出できない。
-//! 式の並びとして読めないマクロの本体にある`tr`・`segments`・`message`も、検査できないため報告する。
+//! 式の並びとして読めないマクロの本体では、`tr!(..)`・`segments(..)`・`i18n::message`の形をトークンから見つけて同じく検査する。
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
-use proc_macro2::{Span, TokenStream, TokenTree};
+use proc_macro2::{Delimiter, Span, TokenStream, TokenTree};
 use syn::ext::IdentExt;
 use syn::parse::{ParseStream, Parser};
 use syn::punctuated::Punctuated;
@@ -154,49 +154,74 @@ impl Checker<'_> {
         }
     }
 
-    /// 読めない本体では呼び出しかどうかを区別できないため、`tr`・`segments`・`i18n::message`の名前が現れれば報告する。
     fn check_unparsed(&mut self, tokens: TokenStream) {
         let tokens: Vec<TokenTree> = tokens.into_iter().collect();
-        for (index, token) in tokens.iter().enumerate() {
+        let mut index = 0;
+        while index < tokens.len() {
+            let token = &tokens[index];
+            let before = &tokens[..index];
+            let next = tokens.get(index + 1);
             match token {
                 TokenTree::Group(group) => self.check_unparsed(group.stream()),
-                TokenTree::Ident(ident) if is_named(ident, "tr") || is_named(ident, "segments") => {
-                    self.report_unparsed(ident);
+                TokenTree::Ident(_) if is_not_a_call_site(before) => {}
+                TokenTree::Ident(ident) if is_named(ident, "tr") => {
+                    if let (Some(TokenTree::Punct(bang)), Some(TokenTree::Group(group))) =
+                        (next, tokens.get(index + 2))
+                        && bang.as_char() == '!'
+                    {
+                        self.check_tr(ident.span(), group.stream());
+                        index += 3;
+                        continue;
+                    }
+                }
+                TokenTree::Ident(ident) if is_named(ident, "segments") => {
+                    if let Some(TokenTree::Group(group)) = next
+                        && group.delimiter() == Delimiter::Parenthesis
+                    {
+                        match Punctuated::<Expr, Token![,]>::parse_terminated.parse2(group.stream())
+                        {
+                            Ok(args) => {
+                                self.check_segments(ident.span(), &args);
+                                for arg in &args {
+                                    self.visit_expr(arg);
+                                }
+                            }
+                            Err(error) => {
+                                self.report(
+                                    ident.span(),
+                                    &format!("segments: cannot parse the call: {error}"),
+                                );
+                                self.check_unparsed(group.stream());
+                            }
+                        }
+                        index += 2;
+                        continue;
+                    }
+                    if follows_i18n(before) {
+                        self.report_value(ident);
+                    }
                 }
                 TokenTree::Ident(ident)
                     if is_named(ident, "message") && self.path != Path::new(I18N_MODULE) =>
                 {
-                    match &tokens[..index] {
-                        [
-                            ..,
-                            TokenTree::Ident(module),
-                            TokenTree::Punct(first),
-                            TokenTree::Punct(second),
-                        ] if is_named(module, "i18n")
-                            && first.as_char() == ':'
-                            && second.as_char() == ':' =>
-                        {
-                            self.report_unparsed(ident);
+                    let called = matches!(next, Some(TokenTree::Group(group)) if group.delimiter() == Delimiter::Parenthesis);
+                    if follows_i18n(before) {
+                        if called {
+                            self.report_message_call(ident.span());
+                        } else {
+                            self.report_value(ident);
                         }
-                        // `a::message`・`.message`・`fn message`は`i18n::message`の呼び出しではない。
-                        [.., TokenTree::Punct(punct)] if matches!(punct.as_char(), ':' | '.') => {}
-                        [.., TokenTree::Ident(keyword)] if keyword == "fn" => {}
-                        _ => self.bare_message_calls.push(ident.span()),
+                    // `other::message(..)`は`i18n`の外の関数を呼んでいる。
+                    } else if called
+                        && !matches!(before, [.., TokenTree::Punct(punct)] if punct.as_char() == ':')
+                    {
+                        self.bare_message_calls.push(ident.span());
                     }
                 }
                 _ => {}
             }
+            index += 1;
         }
-    }
-
-    fn report_unparsed(&mut self, ident: &Ident) {
-        self.report(
-            ident.span(),
-            &format!(
-                "{} is inside a macro body that cannot be parsed as expressions, so its call cannot be checked",
-                ident.unraw()
-            ),
-        );
     }
 
     fn report_message_call(&mut self, span: Span) {
@@ -387,6 +412,23 @@ fn imports_message(tree: &syn::UseTree, parent_is_i18n: bool) -> bool {
     }
 }
 
+/// 直前が`.`・`$`・`fn`なら、その識別子は`i18n`の関数の呼び出しでも値でもない。
+fn is_not_a_call_site(before: &[TokenTree]) -> bool {
+    match before.last() {
+        Some(TokenTree::Punct(punct)) => matches!(punct.as_char(), '.' | '$'),
+        Some(TokenTree::Ident(keyword)) => keyword == "fn",
+        _ => false,
+    }
+}
+
+fn follows_i18n(before: &[TokenTree]) -> bool {
+    matches!(
+        before,
+        [.., TokenTree::Ident(module), TokenTree::Punct(first), TokenTree::Punct(second)]
+            if is_named(module, "i18n") && first.as_char() == ':' && second.as_char() == ':'
+    )
+}
+
 /// 実行時に選ばれうるIDをすべて返す。分岐のどれかがリテラルでなければ`None`。
 fn literal_ids(expr: &Expr) -> Option<Vec<LitStr>> {
     match expr {
@@ -549,18 +591,67 @@ journal-header-quoted = \"{ journal-header-updated }\"
     }
 
     #[test]
-    fn reports_checked_calls_in_macro_bodies_that_are_not_expressions() {
+    fn checks_calls_in_macro_bodies_that_are_not_expressions() {
         assert_eq!(
             problems(
-                "fn f() { matches!(x, Some(_) if tr!(\"value-yes\") == y);\n\
-                 matches!(x, Some(_) if segments(\"value-yes\", &[]).is_empty());\n\
-                 matches!(x, Some(_) if crate::i18n::message(\"value-yes\", None) == y); }"
+                "fn f() { matches!(x, Some(_) if tr!(\"value-yse\") == y);\n\
+                 matches!(x, Some(_) if segments(\"value-yse\", &[]).is_empty());\n\
+                 matches!(x, Some(_) if crate::i18n::message(\"value-yes\", None) == y);\n\
+                 matches!(x, Some(_) if tr!(id) == y);\n\
+                 matches!(x, Some(_) if [i18n::segments].is_empty()); }"
             ),
             [
-                "example.rs:1: tr is inside a macro body that cannot be parsed as expressions, so its call cannot be checked",
-                "example.rs:2: segments is inside a macro body that cannot be parsed as expressions, so its call cannot be checked",
-                "example.rs:3: message is inside a macro body that cannot be parsed as expressions, so its call cannot be checked",
+                "example.rs:1: value-yse: unknown message id",
+                "example.rs:2: value-yse: unknown message id",
+                "example.rs:3: i18n::message is called directly; call tr! or segments so the arguments are checked",
+                "example.rs:4: tr!: message id must be a string literal, or an if/match whose branches are string literals",
+                "example.rs:5: segments is used without calling it, so its arguments cannot be checked; call it directly",
             ]
+        );
+    }
+
+    #[test]
+    fn valid_tr_calls_in_a_macro_guard_have_no_problems() {
+        assert_eq!(
+            problems(r#"fn f() { matches!(label, Some(text) if text == tr!("value-yes")); }"#),
+            Vec::<String>::new()
+        );
+    }
+
+    #[test]
+    fn checks_tr_calls_in_macro_rules_bodies() {
+        assert_eq!(
+            problems(
+                "macro_rules! yes_label { () => { tr!(\"value-yes\") }; }\n\
+                 macro_rules! typo_label { () => { tr!(\"value-yse\") }; }"
+            ),
+            ["example.rs:2: value-yse: unknown message id"]
+        );
+    }
+
+    #[test]
+    fn checks_calls_nested_in_arguments_inside_macro_bodies() {
+        assert_eq!(
+            problems(
+                r#"fn f() { matches!(x, Some(_) if tr!("toast-issue-upload-failed", id = 1, reason = tr!("value-on")) == y); }"#
+            ),
+            ["example.rs:1: value-on: unknown message id"]
+        );
+    }
+
+    #[test]
+    fn fields_named_segments_inside_macro_bodies_are_skipped() {
+        assert_eq!(
+            problems("fn f() { matches!(detail.segments.as_slice(), [first] if *first == 0); }"),
+            Vec::<String>::new()
+        );
+    }
+
+    #[test]
+    fn macro_metavariables_named_segments_are_skipped() {
+        assert_eq!(
+            problems(r#"macro_rules! joined { ($segments:expr) => { $segments.join("") }; }"#),
+            Vec::<String>::new()
         );
     }
 
