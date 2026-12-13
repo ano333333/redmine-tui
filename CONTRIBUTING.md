@@ -80,6 +80,14 @@ The check scans Rust files under `src/`, `xtask/src/`, and `crates/fixture-data/
 
 The assertion check applies to code marked with `#[test]`, `#[tokio::test]`, or `#[cfg(test)]` and files or directories named `tests`, `*_tests`, or `*test_support`. The check warns when the second argument to `assert_eq!` or `assert_ne!` is a lowercase variable or a field, index, or method access on that variable. Warnings do not fail CI. The check does not expand macros or trace data flow. Review test-only accessors and tests of type guarantees manually.
 
+After changing design documents (`docs/architecture` and `docs/adrs/`), run the same check as CI.
+
+```sh
+cargo xtask check-docs
+```
+
+For Markdown and HTML files under `docs/` (excluding `docs/assets/`), the check confirms that each file has a counterpart with the same name, that headings appear in the same order with the same level and text, and that local link targets exist. HTML files must load `docs/assets/doc.css` and must not contain a `<style>` element. Headings are compared after removing inline code and emphasis markers and link URLs. External URLs and in-page anchors are not checked.
+
 Snapshot tests use `cargo-insta`:
 
 ```sh
