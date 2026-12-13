@@ -33,7 +33,10 @@ fn sample(path: &str) -> &'static str {
         "target_versions.yml" => "target_versions: []",
         "time_entity_activities.yml" => "time_entity_activities: []",
         "custom_fields.yml" => {
-            "custom_fields: [{id: 1, name: Owner, field_format: user, tracker_ids: [2]}]"
+            "custom_fields:
+  - {id: 1, name: Owner, field_format: user, tracker_ids: [2]}
+  - {id: 2, name: Tags, field_format: list, multiple: true, tracker_ids: [2], possible_values: [ui, api]}
+  - {id: 3, name: Area, field_format: enumeration, tracker_ids: [2], enumerations: [{id: 1, name: UI}]}"
         }
         "issues/7.yml" => ISSUE,
         "journals/8.yml" => JOURNAL,
@@ -68,10 +71,17 @@ fn accepts_valid_dates_and_boundary_values() {
 }
 
 #[test]
+fn parse_issue_rejects_out_of_range_ids() {
+    for id in ["-1", "4294967296"] {
+        let source = ISSUE.replace("id: 7", &format!("id: {id}"));
+        let error = parse_issue(&source).unwrap_err();
+        assert!(error.contains("id"), "{error}");
+    }
+}
+
+#[test]
 fn reports_bad_fields_before_checking_references() {
     for (field, value, key) in [
-        ("id: 7", "id: -1", "id"),
-        ("id: 7", "id: 4294967296", "id"),
         ("subject: Example", "", "subject"),
         ("subject: Example", "subject: null", "subject"),
         ("subject: Example", "subject: 14", "subject"),
@@ -142,7 +152,7 @@ fn reports_source_and_field_for_inconsistent_records() {
             "tracker_id",
         ),
         ("journals/8.yml", "issue_id: 7", "issue_id: 1", "issue_id"),
-        ("journals/8.yml", "new: 4", "new: 7", "status_id"),
+        ("journals/8.yml", "new: 4", "new: -1", "status_id"),
         ("journals/8.yml", "user: Ann", "user: Bob", "user"),
         (
             "attachments/9.yml",
@@ -246,4 +256,57 @@ fn an_issue_field_can_be_disabled_but_must_specify_tracker_ids() {
     let missing = fields.replace(", tracker_ids: [2]", "");
     let error = load("custom_fields.yml", &missing).unwrap_err();
     assert!(error.contains("tracker_ids"), "{error}");
+}
+
+#[test]
+fn journal_keeps_historical_ids_even_if_the_master_was_deleted() {
+    let source = JOURNAL.replace(
+        "status_id, old: 3, new: 4",
+        "fixed_version_id, old: 9, new: 2",
+    );
+    let data = load("journals/8.yml", &source).unwrap();
+    let detail = &data.journals[0].details[0];
+    assert_eq!(detail.old.as_deref(), Some("9"));
+    assert_eq!(detail.new.as_deref(), Some("2"));
+}
+
+#[test]
+fn only_optional_journal_ids_can_be_cleared_with_an_empty_string() {
+    let source = JOURNAL.replace(
+        "status_id, old: 3, new: 4",
+        "assigned_to_id, old: 1001, new: ''",
+    );
+    load("journals/8.yml", &source).unwrap();
+    assert!(parse_journal(&source.replace("new: ''", "new: abc")).is_err());
+    assert!(parse_journal(&JOURNAL.replace("new: 4", "new: ''")).is_err());
+}
+
+#[test]
+fn duplicate_issue_fields_are_rejected_even_when_the_values_are_valid() {
+    for entry in ["{id: 1, value: '1001'}", "{id: 2, value: [ui]}"] {
+        let source = format!("{ISSUE}custom_fields: [{entry}, {entry}]");
+        let error = load("issues/7.yml", &source).unwrap_err();
+        assert!(
+            error.contains("issues/7.yml: duplicate custom_fields.id"),
+            "{error}"
+        );
+    }
+    load(
+        "issues/7.yml",
+        &format!("{ISSUE}custom_fields: [{{id: 2, value: [ui, api]}}]"),
+    )
+    .unwrap();
+}
+
+#[test]
+fn enumeration_value_must_match_the_decimal_option_key() {
+    let source = format!("{ISSUE}custom_fields: [{{id: 3, value: '1'}}]");
+    load("issues/7.yml", &source).unwrap();
+    for value in ["'01'", "'+1'", "'2'"] {
+        let error = load("issues/7.yml", &source.replace("'1'", value)).unwrap_err();
+        assert!(
+            error.contains("issues/7.yml: custom_fields id 3: invalid value"),
+            "{error}"
+        );
+    }
 }

@@ -28,8 +28,8 @@ impl Fixtures {
         let trackers = ids("trackers.yml", self.trackers.iter().map(|v| v.id))?;
         let statuses = ids("issue_statuses.yml", self.statuses.iter().map(|v| v.id))?;
         let priorities = ids("priorities.yml", self.priorities.iter().map(|v| v.id))?;
-        let versions = ids("target_versions.yml", self.versions.iter().map(|v| v.id))?;
-        let categories = ids("categories.yml", self.categories.iter().map(|v| v.id))?;
+        ids("target_versions.yml", self.versions.iter().map(|v| v.id))?;
+        ids("categories.yml", self.categories.iter().map(|v| v.id))?;
         ids(
             "time_entity_activities.yml",
             self.activities.iter().map(|v| v.id),
@@ -137,8 +137,12 @@ impl Fixtures {
                 }
                 current = parent;
             }
+            let mut seen_fields = BTreeSet::new();
             for custom in &issue.custom_values {
                 let id = custom.custom_field_id;
+                if !seen_fields.insert(id) {
+                    return Err(format!("{path}: duplicate custom_fields.id {id}"));
+                }
                 let field = fields
                     .get(&id)
                     .filter(|f| f.tracker_ids().contains(&issue.tracker_id))
@@ -160,9 +164,10 @@ impl Fixtures {
                                 version.id == v && version.project_id == issue.project_id
                             })
                         }),
-                        "enumeration" => value
-                            .parse::<u32>()
-                            .is_ok_and(|v| field.enumerations.iter().any(|e| e.id == v)),
+                        "enumeration" => field
+                            .enumerations
+                            .iter()
+                            .any(|e| e.id.to_string() == *value),
                         "list" => field.possible_values.contains(value),
                         "date" => super::valid_date(value),
                         "int" => value.parse::<i64>().is_ok(),
@@ -200,30 +205,6 @@ impl Fixtures {
                         "{path}: details[{index}].name: unknown custom field {}",
                         detail.name
                     ));
-                }
-                if detail.detail_type != "attr" {
-                    continue;
-                }
-                let set = match detail.name.as_str() {
-                    "project_id" => &projects,
-                    "tracker_id" => &trackers,
-                    "status_id" => &statuses,
-                    "priority_id" => &priorities,
-                    "author_id" | "assigned_to_id" => &users,
-                    "parent_id" => &issues,
-                    "fixed_version_id" => &versions,
-                    "category_id" => &categories,
-                    _ => continue,
-                };
-                for (key, value) in [("old", &detail.old), ("new", &detail.new)] {
-                    if let Some(value) = value
-                        && !value.parse::<u32>().is_ok_and(|id| set.contains(&id))
-                    {
-                        return Err(format!(
-                            "{path}: details[{index}].{}: invalid {key} {value}",
-                            detail.name
-                        ));
-                    }
                 }
             }
         }

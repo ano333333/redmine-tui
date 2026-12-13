@@ -275,7 +275,7 @@ impl JournalDetailRecord {
                     value.is_some_and(|s| s.parse::<u32>().is_ok())
                 }
                 "assigned_to_id" | "category_id" | "fixed_version_id" | "parent_id" => {
-                    value.is_none_or(|s| s.parse::<u32>().is_ok())
+                    value.is_none_or(|s| s.is_empty() || s.parse::<u32>().is_ok())
                 }
                 "done_ratio" => value.is_some_and(|s| s.parse::<u16>().is_ok_and(|v| v <= 100)),
                 "estimated_hours" => value.is_none_or(|s| s.parse::<f64>().is_ok_and(valid_hours)),
