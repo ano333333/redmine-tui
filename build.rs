@@ -6,11 +6,25 @@ const NUMBERED_DIRS: [&str; 3] = ["issues", "journals", "attachments"];
 
 fn main() {
     let datas = Path::new(&env::var("CARGO_MANIFEST_DIR").unwrap()).join("datas");
-    // include_str!は既存ファイルの変更しか追跡しないため、ファイルの追加・削除でも再生成されるよう
-    // `datas/`全体を監視する。
     // demo moduleは`cfg(test)`でもcompileされ、build scriptからはそれを判別できないため、
     // web-demo featureの有無にかかわらず生成する。
     println!("cargo:rerun-if-changed=build.rs");
+    let out = Path::new(&env::var("OUT_DIR").unwrap()).join("demo_fixtures.rs");
+
+    // native版はfixtureを使わないため、`datas/`を含まないソースツリーでもbuildできるようにする。
+    // 存在しないpathを監視するとCargoが毎回再buildするため監視しない。後から`datas/`を置いても、
+    // `cargo clean`するまで空の一覧が残る。
+    if !datas.exists() && env::var_os("CARGO_FEATURE_WEB_DEMO").is_none() {
+        fs::write(out, empty_catalog()).unwrap();
+        return;
+    }
+    assert!(
+        datas.is_dir(),
+        "the web-demo feature embeds fixtures from {}, but the directory does not exist",
+        datas.display()
+    );
+    // include_str!は既存ファイルの変更しか追跡しないため、ファイルの追加・削除でも再生成されるよう
+    // `datas/`全体を監視する。
     println!("cargo:rerun-if-changed={}", datas.display());
 
     let mut arms = String::new();
@@ -45,8 +59,17 @@ fn main() {
     )
     .unwrap();
 
-    let out = Path::new(&env::var("OUT_DIR").unwrap()).join("demo_fixtures.rs");
     fs::write(out, code).unwrap();
+}
+
+fn empty_catalog() -> String {
+    let mut code = String::new();
+    for dir in NUMBERED_DIRS {
+        let name = dir.trim_end_matches('s').to_uppercase();
+        writeln!(code, "const {name}_IDS: &[u32] = &[];").unwrap();
+    }
+    code.push_str("fn embedded_fixture(_path: &str) -> Option<&'static str> {\n    None\n}\n");
+    code
 }
 
 fn yaml_names(dir: &Path) -> Vec<String> {
