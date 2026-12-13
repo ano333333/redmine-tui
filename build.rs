@@ -11,9 +11,11 @@ fn main() {
     println!("cargo:rerun-if-changed=build.rs");
     let out = Path::new(&env::var("OUT_DIR").unwrap()).join("demo_fixtures.rs");
 
+    // include_str!は既存ファイルの変更しか追跡しないため、ファイルの追加・削除でも再生成されるよう
+    // `datas/`全体を監視する。`datas/`がないと毎回再buildになるが、後から置いたときに空の一覧を残さない。
+    println!("cargo:rerun-if-changed={}", datas.display());
+
     // native版はfixtureを使わないため、`datas/`を含まないソースツリーでもbuildできるようにする。
-    // 存在しないpathを監視するとCargoが毎回再buildするため監視しない。後から`datas/`を置いても、
-    // `cargo clean`するまで空の一覧が残る。
     if !datas.exists() && env::var_os("CARGO_FEATURE_WEB_DEMO").is_none() {
         fs::write(out, empty_catalog()).unwrap();
         return;
@@ -23,10 +25,6 @@ fn main() {
         "the web-demo feature embeds fixtures from {}, but the directory does not exist",
         datas.display()
     );
-    // include_str!は既存ファイルの変更しか追跡しないため、ファイルの追加・削除でも再生成されるよう
-    // `datas/`全体を監視する。
-    println!("cargo:rerun-if-changed={}", datas.display());
-
     let mut arms = String::new();
     let mut code = String::new();
     for name in yaml_names(&datas) {
