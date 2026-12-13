@@ -74,7 +74,7 @@ fn resolve_custom_field(detail: &JournalDetailCustomField, store: &Store) -> Res
 fn resolve_attr(attr: &JournalDetailAttr, store: &Store) -> ResolvedJournalDetail {
     let (field_label, old_display, new_display) = match attr {
         JournalDetailAttr::StatusId { old, new } => (
-            "property-status",
+            tr!("property-status"),
             store
                 .get_issue_status(*old)
                 .map_or(unknown_display(), |v| v.name.clone()),
@@ -83,7 +83,7 @@ fn resolve_attr(attr: &JournalDetailAttr, store: &Store) -> ResolvedJournalDetai
                 .map_or(unknown_display(), |v| v.name.clone()),
         ),
         JournalDetailAttr::TrackerId { old, new } => (
-            "property-tracker",
+            tr!("property-tracker"),
             store
                 .get_tracker(*old)
                 .map_or(unknown_display(), |v| v.name.clone()),
@@ -92,7 +92,7 @@ fn resolve_attr(attr: &JournalDetailAttr, store: &Store) -> ResolvedJournalDetai
                 .map_or(unknown_display(), |v| v.name.clone()),
         ),
         JournalDetailAttr::ProjectId { old, new } => (
-            "property-project",
+            tr!("property-project"),
             store
                 .get_project(*old)
                 .map_or(unknown_display(), |v| v.name.clone()),
@@ -100,24 +100,26 @@ fn resolve_attr(attr: &JournalDetailAttr, store: &Store) -> ResolvedJournalDetai
                 .get_project(*new)
                 .map_or(unknown_display(), |v| v.name.clone()),
         ),
-        JournalDetailAttr::Subject { old, new } => ("property-subject", old.clone(), new.clone()),
+        JournalDetailAttr::Subject { old, new } => {
+            (tr!("property-subject"), old.clone(), new.clone())
+        }
         JournalDetailAttr::Description => (
-            "property-description",
+            tr!("property-description"),
             tr!("value-changed"),
             tr!("value-changed"),
         ),
         JournalDetailAttr::CategoryId { old, new } => (
-            "property-category",
+            tr!("property-category"),
             resolve_optional(*old, |id| store.get_category(id).map(|v| v.name.clone())),
             resolve_optional(*new, |id| store.get_category(id).map(|v| v.name.clone())),
         ),
         JournalDetailAttr::AssignedToId { old, new } => (
-            "property-assignee",
+            tr!("property-assignee"),
             resolve_optional(*old, |id| store.get_user(id).map(|v| v.name.clone())),
             resolve_optional(*new, |id| store.get_user(id).map(|v| v.name.clone())),
         ),
         JournalDetailAttr::PriorityId { old, new } => (
-            "property-priority",
+            tr!("property-priority"),
             store
                 .get_priority(*old)
                 .map_or(unknown_display(), |v| v.name.clone()),
@@ -126,7 +128,7 @@ fn resolve_attr(attr: &JournalDetailAttr, store: &Store) -> ResolvedJournalDetai
                 .map_or(unknown_display(), |v| v.name.clone()),
         ),
         JournalDetailAttr::FixedVersionId { old, new } => (
-            "property-target-version",
+            tr!("property-target-version"),
             resolve_optional(*old, |id| {
                 store.get_target_version(id).map(|v| v.name.clone())
             }),
@@ -135,7 +137,7 @@ fn resolve_attr(attr: &JournalDetailAttr, store: &Store) -> ResolvedJournalDetai
             }),
         ),
         JournalDetailAttr::AuthorId { old, new } => (
-            "property-author",
+            tr!("property-author"),
             store
                 .get_user(*old)
                 .map_or(unknown_display(), |v| v.name.clone()),
@@ -143,38 +145,44 @@ fn resolve_attr(attr: &JournalDetailAttr, store: &Store) -> ResolvedJournalDetai
                 .get_user(*new)
                 .map_or(unknown_display(), |v| v.name.clone()),
         ),
-        JournalDetailAttr::StartDate { old, new } => {
-            ("property-start-date", format_date(*old), format_date(*new))
-        }
-        JournalDetailAttr::DueDate { old, new } => {
-            ("property-due-date", format_date(*old), format_date(*new))
-        }
+        JournalDetailAttr::StartDate { old, new } => (
+            tr!("property-start-date"),
+            format_date(*old),
+            format_date(*new),
+        ),
+        JournalDetailAttr::DueDate { old, new } => (
+            tr!("property-due-date"),
+            format_date(*old),
+            format_date(*new),
+        ),
         JournalDetailAttr::DoneRatio { old, new } => (
-            "property-done-ratio",
+            tr!("property-done-ratio"),
             format!("{}%", old),
             format!("{}%", new),
         ),
         JournalDetailAttr::EstimatedHours { old, new } => (
-            "property-estimated-hours",
+            tr!("property-estimated-hours"),
             old.map_or(none_display(), |v| format!("{}h", v)),
             new.map_or(none_display(), |v| format!("{}h", v)),
         ),
         JournalDetailAttr::ParentId { old, new } => (
-            "property-parent-issue",
+            tr!("property-parent-issue"),
             resolve_optional(*old, |id| Some(resolve_issue_label(id, store))),
             resolve_optional(*new, |id| Some(resolve_issue_label(id, store))),
         ),
         JournalDetailAttr::ChildId { old, new } => (
-            "property-child-issues",
+            tr!("property-child-issues"),
             resolve_optional(*old, |id| Some(resolve_issue_label(id, store))),
             resolve_optional(*new, |id| Some(resolve_issue_label(id, store))),
         ),
-        JournalDetailAttr::IsPrivate { old, new } => {
-            ("property-private", format_bool(*old), format_bool(*new))
-        }
+        JournalDetailAttr::IsPrivate { old, new } => (
+            tr!("property-private"),
+            format_bool(*old),
+            format_bool(*new),
+        ),
     };
     ResolvedJournalDetail::Attr {
-        field_label: tr!(field_label),
+        field_label,
         old_display,
         new_display,
     }

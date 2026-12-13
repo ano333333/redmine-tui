@@ -126,13 +126,12 @@ impl<'a> HeaderWidget<'a> {
     }
 
     fn title_decorator_str(decorator: Option<TitleDecorater>) -> Option<String> {
-        let id = match decorator? {
+        Some(tr!(match decorator? {
             // FIXME: Nerd font対応
             TitleDecorater::Edited => "header-edited",
             TitleDecorater::Uploading => "header-uploading",
             TitleDecorater::Unconfirmed => "header-unconfirmed",
-        };
-        Some(tr!(id))
+        }))
     }
 
     pub fn title_start_x(&self) -> u16 {

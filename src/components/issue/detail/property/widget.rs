@@ -103,7 +103,7 @@ pub(in crate::components::issue::detail) fn split_columns(area: Rect) -> std::rc
 
 /// 1つのカラムに項目を縦積みし、フォーカス項目だけ背景を塗る。
 fn render_column(
-    fields: &[PropertyField<'_>],
+    fields: &[PropertyField],
     area: Rect,
     buf: &mut Buffer,
     focused_index: Option<u16>,
@@ -197,7 +197,7 @@ impl<'a> PropertyWidget<'a> {
     }
 
     /// 15項目をFocusStateのインデックス順に並べて返す。
-    fn fields(&self) -> Vec<PropertyField<'a>> {
+    fn fields(&self) -> Vec<PropertyField> {
         let person = self.person_in_charge.unwrap_or("-");
         let target_version = self.target_version.unwrap_or("-");
         let planned_hours = match self.planned_hours {
@@ -211,25 +211,37 @@ impl<'a> PropertyWidget<'a> {
         };
 
         vec![
-            PropertyField::text("property-author", self.author.as_ref()),
-            PropertyField::text("property-created-on", format_date(&Some(self.created_on))),
-            PropertyField::text("property-updated-on", format_date(&Some(self.updated_on))),
+            PropertyField::text(tr!("property-author"), self.author.as_ref()),
+            PropertyField::text(
+                tr!("property-created-on"),
+                format_date(&Some(self.created_on)),
+            ),
+            PropertyField::text(
+                tr!("property-updated-on"),
+                format_date(&Some(self.updated_on)),
+            ),
             PropertyField::styled(
-                "property-status",
+                tr!("property-status"),
                 self.status.as_ref(),
                 Style::default().blue().bold(),
             ),
-            PropertyField::text("property-tracker", self.tracker.as_ref()),
-            PropertyField::text("property-priority", self.priority.as_ref()),
-            PropertyField::text("property-project", self.project.as_ref()),
-            PropertyField::styled("property-assignee", person, Style::default().blue()),
-            PropertyField::text("property-target-version", target_version),
-            PropertyField::text("property-start-date", format_date(&self.start_date)),
-            PropertyField::text("property-due-date", format_date(&self.due)),
+            PropertyField::text(tr!("property-tracker"), self.tracker.as_ref()),
+            PropertyField::text(tr!("property-priority"), self.priority.as_ref()),
+            PropertyField::text(tr!("property-project"), self.project.as_ref()),
+            PropertyField::styled(tr!("property-assignee"), person, Style::default().blue()),
+            PropertyField::text(tr!("property-target-version"), target_version),
+            PropertyField::text(tr!("property-start-date"), format_date(&self.start_date)),
+            PropertyField::text(tr!("property-due-date"), format_date(&self.due)),
             PropertyField::progress(self.progress),
-            PropertyField::text("property-estimated-hours", format!("{planned_hours} h")),
-            PropertyField::text("property-spent-hours", format!("{total_spent_hours} h")),
-            PropertyField::text("property-category", self.category.as_ref()),
+            PropertyField::text(
+                tr!("property-estimated-hours"),
+                format!("{planned_hours} h"),
+            ),
+            PropertyField::text(
+                tr!("property-spent-hours"),
+                format!("{total_spent_hours} h"),
+            ),
+            PropertyField::text(tr!("property-category"), self.category.as_ref()),
         ]
     }
 }
@@ -238,10 +250,9 @@ impl<'a> PropertyWidget<'a> {
 ///
 /// 値が単なる文字列のものと、進捗率のようにSpanを組み立てるものがあるので、
 /// 行の作り方ごと保持する。
-enum PropertyField<'a> {
+enum PropertyField {
     Text {
-        /// 属性名のメッセージID。
-        label: &'a str,
+        label: String,
         value: String,
         style: Style,
     },
@@ -250,8 +261,8 @@ enum PropertyField<'a> {
     },
 }
 
-impl<'a> PropertyField<'a> {
-    fn text(label: &'a str, value: impl Into<String>) -> Self {
+impl PropertyField {
+    fn text(label: String, value: impl Into<String>) -> Self {
         Self::Text {
             label,
             value: value.into(),
@@ -259,7 +270,7 @@ impl<'a> PropertyField<'a> {
         }
     }
 
-    fn styled(label: &'a str, value: impl Into<String>, style: Style) -> Self {
+    fn styled(label: String, value: impl Into<String>, style: Style) -> Self {
         Self::Text {
             label,
             value: value.into(),
@@ -278,7 +289,7 @@ impl<'a> PropertyField<'a> {
                 value,
                 style,
             } => Line::from(vec![
-                Span::from(pad_label(&tr!(label))).fg(MUTED),
+                Span::from(pad_label(label)).fg(MUTED),
                 Span::from(value.as_str()).style(*style),
             ]),
             Self::Progress { progress } => progress_line(*progress),

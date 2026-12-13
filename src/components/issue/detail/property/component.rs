@@ -2,7 +2,7 @@ use std::borrow::Cow;
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use super::focus_state::{EventProcessResult, FocusEvent, FocusState};
+use super::focus_state::{ComputedProperty, EventProcessResult, FocusEvent, FocusState};
 use super::widget::PropertyWidget;
 use ratatui::layout::Position;
 
@@ -11,6 +11,17 @@ use crate::i18n::tr;
 use crate::platform::input::InputEvent;
 use crate::stores::{Dispatcher, Store};
 use crate::vos::IssueId;
+
+impl ComputedProperty {
+    pub fn label(self) -> String {
+        tr!(match self {
+            Self::Priority => "property-priority",
+            Self::StartDate => "property-start-date",
+            Self::DueDate => "property-due-date",
+            Self::DoneRatio => "property-done-ratio",
+        })
+    }
+}
 
 pub struct PropertyComponent {
     id: IssueId,
@@ -39,22 +50,22 @@ impl PropertyComponent {
                 EventProcessResult::OpenPriorityPopup
                     if !store.is_issue_priority_editable(self.id) =>
                 {
-                    Some("property-priority")
+                    Some(ComputedProperty::Priority)
                 }
                 EventProcessResult::OpenStartDatePopup
                     if !store.are_issue_dates_editable(self.id) =>
                 {
-                    Some("property-start-date")
+                    Some(ComputedProperty::StartDate)
                 }
                 EventProcessResult::OpenDueDatePopup
                     if !store.are_issue_dates_editable(self.id) =>
                 {
-                    Some("property-due-date")
+                    Some(ComputedProperty::DueDate)
                 }
                 EventProcessResult::OpenDoneRatioPopup
                     if !store.is_issue_done_ratio_editable(self.id) =>
                 {
-                    Some("property-done-ratio")
+                    Some(ComputedProperty::DoneRatio)
                 }
                 _ => None,
             }
@@ -513,10 +524,10 @@ mod tests {
     #[test]
     fn process_event_e_on_derived_property_of_issue_with_children_returns_not_editable() {
         for (line, expected) in [
-            (PRIORITY_LINE, "property-priority"),
-            (START_DATE_LINE, "property-start-date"),
-            (DUE_DATE_LINE, "property-due-date"),
-            (DONE_RATIO_LINE, "property-done-ratio"),
+            (PRIORITY_LINE, ComputedProperty::Priority),
+            (START_DATE_LINE, ComputedProperty::StartDate),
+            (DUE_DATE_LINE, ComputedProperty::DueDate),
+            (DONE_RATIO_LINE, ComputedProperty::DoneRatio),
         ] {
             let dispatcher = dispatcher_with_parent_issue();
 

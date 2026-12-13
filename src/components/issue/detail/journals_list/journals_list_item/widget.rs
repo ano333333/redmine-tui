@@ -248,35 +248,45 @@ fn create_property_paragraph(
                 old_display,
                 new_display,
             } => detail_spans(
-                "journal-detail-attr-changed",
+                segments("journal-detail-attr-changed", &["property", "old", "new"]),
                 &[
-                    ("property", Span::from(field_label.clone()).bold()),
-                    ("old", Span::from(old_display.clone()).italic()),
-                    ("new", Span::from(new_display.clone()).italic()),
+                    Span::from(field_label.clone()).bold(),
+                    Span::from(old_display.clone()).italic(),
+                    Span::from(new_display.clone()).italic(),
                 ],
             ),
             ResolvedJournalDetail::Attachment(change) => {
-                let (id, filename) = match change {
-                    JournalDetailAttachmentChange::Added { filename } => {
-                        ("journal-detail-attachment-added", filename)
-                    }
-                    JournalDetailAttachmentChange::Deleted { filename } => {
-                        ("journal-detail-attachment-deleted", filename)
-                    }
+                let (segments, filename) = match change {
+                    JournalDetailAttachmentChange::Added { filename } => (
+                        segments("journal-detail-attachment-added", &["file", "filename"]),
+                        filename,
+                    ),
+                    JournalDetailAttachmentChange::Deleted { filename } => (
+                        segments("journal-detail-attachment-deleted", &["file", "filename"]),
+                        filename,
+                    ),
                 };
                 detail_spans(
-                    id,
+                    segments,
                     &[
-                        ("file", Span::from(tr!("journal-detail-file")).bold()),
-                        ("filename", Span::from(filename.clone()).italic()),
+                        Span::from(tr!("journal-detail-file")).bold(),
+                        Span::from(filename.clone()).italic(),
                     ],
                 )
             }
             ResolvedJournalDetail::CustomFieldValueAdded { field_label, value } => {
-                custom_field_value_spans("journal-detail-value-added", field_label, value)
+                custom_field_value_spans(
+                    segments("journal-detail-value-added", &["property", "value"]),
+                    field_label,
+                    value,
+                )
             }
             ResolvedJournalDetail::CustomFieldValueDeleted { field_label, value } => {
-                custom_field_value_spans("journal-detail-value-deleted", field_label, value)
+                custom_field_value_spans(
+                    segments("journal-detail-value-deleted", &["property", "value"]),
+                    field_label,
+                    value,
+                )
             }
         };
         lines.push(Line::from(spans).gray());
@@ -285,28 +295,27 @@ fn create_property_paragraph(
     Paragraph::new(Text::from(lines))
 }
 
-fn custom_field_value_spans(id: &str, field_label: &str, value: &str) -> Vec<Span<'static>> {
+fn custom_field_value_spans(
+    segments: Vec<Segment>,
+    field_label: &str,
+    value: &str,
+) -> Vec<Span<'static>> {
     detail_spans(
-        id,
+        segments,
         &[
-            ("property", Span::from(field_label.to_string()).bold()),
-            ("value", Span::from(value.to_string()).italic()),
+            Span::from(field_label.to_string()).bold(),
+            Span::from(value.to_string()).italic(),
         ],
     )
 }
 
-/// 変更内容の1行。`args`の各変数を、文言の中の位置にそのスタイルで埋め込む。
-fn detail_spans(id: &str, args: &[(&str, Span<'static>)]) -> Vec<Span<'static>> {
-    let names: Vec<&str> = args.iter().map(|(name, _)| *name).collect();
+/// 変更内容の1行。`args`の各Spanを、`segments`の同じ番号の変数の位置に埋め込む。
+fn detail_spans(segments: Vec<Segment>, args: &[Span<'static>]) -> Vec<Span<'static>> {
     let mut spans = vec![Span::from("  ・ ")];
-    spans.extend(
-        segments(id, &names)
-            .into_iter()
-            .map(|segment| match segment {
-                Segment::Text(text) => Span::from(text),
-                Segment::Arg(index) => args[index].1.clone(),
-            }),
-    );
+    spans.extend(segments.into_iter().map(|segment| match segment {
+        Segment::Text(text) => Span::from(text),
+        Segment::Arg(index) => args[index].clone(),
+    }));
     spans
 }
 
