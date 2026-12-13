@@ -3,6 +3,8 @@
 //! IDは呼び出しの位置に書いた文字列リテラルか、各分岐が文字列リテラルの`if`・`match`に限る。
 //! 変数や関数呼び出しから受け取るIDは検査できないため、通さずに報告する。
 //! `i18n::message`を直接呼ぶと引数が検査されないため、`src/i18n.rs`の外では報告する。
+//! 別名での`use`と、`i18n::segments`のように呼び出さずに値として使った関数も、検査できないため報告する。
+//! `use`で取り込んだ名前だけで値として使うと、同名のローカル変数と区別できず検出できない。
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -52,39 +54,93 @@ impl Checker<'_> {
     /// `format!`などのマクロの中の呼び出しも拾うため、構文木ではなくトークン列をたどる。
     fn walk(&mut self, tokens: TokenStream) {
         let tokens: Vec<TokenTree> = tokens.into_iter().collect();
-        for (index, token) in tokens.iter().enumerate() {
+        let mut index = 0;
+        while index < tokens.len() {
+            let token = &tokens[index];
             let previous = index.checked_sub(1).map(|index| &tokens[index]);
+            let next = tokens.get(index + 1);
             match token {
-                TokenTree::Group(group) => self.walk(group.stream()),
+                TokenTree::Ident(ident) if ident == "use" => {
+                    let end = tokens[index..]
+                        .iter()
+                        .position(|token| matches!(token, TokenTree::Punct(punct) if punct.as_char() == ';'))
+                        .map_or(tokens.len(), |offset| index + offset + 1);
+                    self.check_use(ident.span(), tokens[index..end].iter().cloned().collect());
+                    index = end;
+                    continue;
+                }
+                TokenTree::Group(group) => {
+                    if group.delimiter() == Delimiter::Parenthesis
+                        && is_call(next)
+                        && let [TokenTree::Ident(ident)] =
+                            group.stream().into_iter().collect::<Vec<_>>().as_slice()
+                        && CHECKED_FUNCTIONS.contains(&ident.to_string().as_str())
+                    {
+                        self.report_value(ident);
+                    }
+                    self.walk(group.stream());
+                }
                 TokenTree::Ident(ident) if ident == "tr" => {
                     if let (Some(TokenTree::Punct(bang)), Some(TokenTree::Group(group))) =
-                        (tokens.get(index + 1), tokens.get(index + 2))
+                        (next, tokens.get(index + 2))
                         && bang.as_char() == '!'
                     {
                         self.check_tr(ident.span(), group.stream());
                     }
                 }
                 TokenTree::Ident(ident) if ident == "segments" || ident == "message" => {
-                    let Some(TokenTree::Group(group)) = tokens.get(index + 1) else {
-                        continue;
-                    };
-                    if group.delimiter() != Delimiter::Parenthesis || is_definition(previous) {
-                        continue;
-                    }
-                    if ident == "segments" {
-                        self.check_segments(ident.span(), group.stream());
-                    } else if self.path != Path::new(I18N_MODULE)
-                        && call_arguments(group.stream()).is_ok_and(|args| args.len() == 2)
+                    if !is_call(next) {
+                        if is_i18n_path(&tokens[..index]) {
+                            self.report_value(ident);
+                        }
+                    } else if !is_definition(previous)
+                        && let Some(TokenTree::Group(group)) = next
                     {
-                        self.report(
-                            ident.span(),
-                            "i18n::message is called directly; call tr! or segments so the arguments are checked",
-                        );
+                        if ident == "segments" {
+                            self.check_segments(ident.span(), group.stream());
+                        } else if self.path != Path::new(I18N_MODULE)
+                            && call_arguments(group.stream()).is_ok_and(|args| args.len() == 2)
+                        {
+                            self.report(
+                                ident.span(),
+                                "i18n::message is called directly; call tr! or segments so the arguments are checked",
+                            );
+                        }
                     }
                 }
                 _ => {}
             }
+            index += 1;
         }
+    }
+
+    /// 別名で取り込んだ`tr!`・`segments`・`message`は、名前で呼び出しを見つけられない。
+    fn check_use(&mut self, span: Span, tokens: TokenStream) {
+        let Ok(item) = syn::parse2::<syn::ItemUse>(tokens) else {
+            self.report(span, "use: cannot parse the declaration");
+            return;
+        };
+        let mut renames = Vec::new();
+        collect_renames(&item.tree, false, &mut renames);
+        for rename in renames {
+            self.report(
+                rename.ident.span(),
+                &format!(
+                    "{} is imported as {}, so its calls cannot be checked; import it under its own name",
+                    rename.ident, rename.rename
+                ),
+            );
+        }
+    }
+
+    /// 呼び出さずに値として渡した関数は、渡した先での引数を検査できない。
+    fn report_value(&mut self, ident: &Ident) {
+        self.report(
+            ident.span(),
+            &format!(
+                "{ident} is used without calling it, so its arguments cannot be checked; call it directly"
+            ),
+        );
     }
 
     fn check_tr(&mut self, span: Span, tokens: TokenStream) {
@@ -165,6 +221,49 @@ impl Checker<'_> {
             self.path.display(),
             span.start().line
         ));
+    }
+}
+
+/// 名前で呼び出しを見つけて検査する、`i18n`の関数。
+const CHECKED_FUNCTIONS: [&str; 2] = ["segments", "message"];
+
+fn is_call(next: Option<&TokenTree>) -> bool {
+    matches!(next, Some(TokenTree::Group(group)) if group.delimiter() == Delimiter::Parenthesis)
+}
+
+/// 直前が`i18n::`か。ローカル変数などの同名の識別子と区別できるのはこの形だけ。
+fn is_i18n_path(before: &[TokenTree]) -> bool {
+    matches!(
+        before,
+        [.., TokenTree::Ident(module), TokenTree::Punct(first), TokenTree::Punct(second)]
+            if module == "i18n" && first.as_char() == ':' && second.as_char() == ':'
+    )
+}
+
+/// `i18n`モジュール自体と、`i18n`の下の`tr`・`segments`・`message`の別名を集める。
+fn collect_renames<'a>(
+    tree: &'a syn::UseTree,
+    in_i18n: bool,
+    renames: &mut Vec<&'a syn::UseRename>,
+) {
+    match tree {
+        syn::UseTree::Path(path) => {
+            collect_renames(&path.tree, in_i18n || path.ident == "i18n", renames);
+        }
+        syn::UseTree::Rename(rename)
+            if rename.ident == "i18n"
+                || (in_i18n
+                    && (rename.ident == "tr"
+                        || CHECKED_FUNCTIONS.iter().any(|name| rename.ident == name))) =>
+        {
+            renames.push(rename);
+        }
+        syn::UseTree::Group(group) => {
+            for tree in &group.items {
+                collect_renames(tree, in_i18n, renames);
+            }
+        }
+        syn::UseTree::Rename(_) | syn::UseTree::Name(_) | syn::UseTree::Glob(_) => {}
     }
 }
 
@@ -377,6 +476,55 @@ journal-header-quoted = \"{ journal-header-updated }\"
             [
                 "example.rs:1: segments: message id must be a string literal, or an if/match whose branches are string literals",
                 "example.rs:2: segments: argument names must be an array of string literals, such as &[\"user\", \"date\"]",
+            ]
+        );
+    }
+
+    #[test]
+    fn reports_checked_calls_imported_under_another_name() {
+        assert_eq!(
+            problems(
+                "use crate::i18n::tr as t;\n\
+                 use crate::i18n::{Segment, segments as split_message};\n\
+                 use crate::i18n::message as lookup;\n\
+                 use crate::i18n as text;"
+            ),
+            [
+                "example.rs:1: tr is imported as t, so its calls cannot be checked; import it under its own name",
+                "example.rs:2: segments is imported as split_message, so its calls cannot be checked; import it under its own name",
+                "example.rs:3: message is imported as lookup, so its calls cannot be checked; import it under its own name",
+                "example.rs:4: i18n is imported as text, so its calls cannot be checked; import it under its own name",
+            ]
+        );
+    }
+
+    #[test]
+    fn imports_under_the_original_name_are_allowed() {
+        assert_eq!(
+            problems(
+                "use crate::i18n::tr;\n\
+                 pub(crate) use tr;\n\
+                 use crate::i18n::{self, Segment, segments};\n\
+                 use crate::i18n::*;"
+            ),
+            Vec::<String>::new()
+        );
+    }
+
+    #[test]
+    fn reports_checked_functions_used_as_values() {
+        assert_eq!(
+            problems(
+                "let f = crate::i18n::segments;\n\
+                 (i18n::segments)(\"journal-header-updated\", &[\"user\"]);\n\
+                 (segments)(\"journal-header-updated\", &[\"user\"]);\n\
+                 ids.map(i18n::message);"
+            ),
+            [
+                "example.rs:1: segments is used without calling it, so its arguments cannot be checked; call it directly",
+                "example.rs:2: segments is used without calling it, so its arguments cannot be checked; call it directly",
+                "example.rs:3: segments is used without calling it, so its arguments cannot be checked; call it directly",
+                "example.rs:4: message is used without calling it, so its arguments cannot be checked; call it directly",
             ]
         );
     }
