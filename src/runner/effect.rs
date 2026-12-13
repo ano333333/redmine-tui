@@ -13,7 +13,7 @@ use crate::{
         runtime::{BackgroundSpawner, LocalTask},
     },
     stores::Dispatcher,
-    usecases::{UsecaseClients, UsecaseOutput, UsecaseRequest, UsecaseTask, start_usecase},
+    usecases::{UsecaseClients, UsecaseOutput, UsecaseRequest, start_usecase},
 };
 
 use super::lifecycle::{handle_host_event, update};
@@ -144,19 +144,9 @@ pub(crate) fn drain_requests<S, C, F>(
     F: LocalFileClient + Send + Sync + 'static,
 {
     while let Some(request) = requests.pop_front() {
-        spawn_usecase(
-            spawner,
-            start_usecase(request, dispatcher.clone(), clients.clone()),
-        );
+        if let Some(task) = start_usecase(request, dispatcher.clone(), clients.clone()) {
+            spawner.spawn(task);
+        }
         update(dispatcher.clone(), app_component, area);
-    }
-}
-
-fn spawn_usecase<S>(spawner: &S, task: Option<UsecaseTask>)
-where
-    S: BackgroundSpawner<Output = UsecaseOutput>,
-{
-    if let Some(task) = task {
-        spawner.spawn(task);
     }
 }
