@@ -6,7 +6,8 @@
 //! `i18n::`を付けない`message(..)`は、`i18n`から`message`か`*`を取り込んだファイルでだけ報告する。
 //! 別名での`use`と、`i18n::segments`のように呼び出さずに値として使った関数も、検査できないため報告する。
 //! `use`で取り込んだ名前だけで値として使うと、同名のローカル変数と区別できず検出できない。
-//! 式の並びとして読めないマクロの本体では、`tr!(..)`・`segments(..)`・`i18n::message`の形をトークンから見つけて同じく検査する。
+//! マクロの本体は、式の並び・文の並び・`matches!`の構文のどれかとして読めればマクロの外と同じく検査する。
+//! 読めなければ括弧ごとに読み直し、それでも読めない部分では`tr!(..)`・`segments(..)`・`i18n::message`・`use`の形をトークンから見つけて同じく検査する。
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -79,15 +80,18 @@ impl Visit<'_> for Checker<'_> {
             self.check_tr(name.span(), mac.tokens.clone());
             return;
         }
-        // `format!`や`assert_eq!`のように式を並べた本体は、マクロの外と同じく検査する。
-        match macro_exprs.parse2(mac.tokens.clone()) {
-            Ok(exprs) => {
-                for expr in &exprs {
-                    self.visit_expr(expr);
-                }
+        // パターンとして読むと`segments(..)`の呼び出しも検査されないため、`matches!`の仲間に限る。
+        if name.unraw().to_string().ends_with("matches")
+            && let Ok((expr, pat, guard)) = matches_body.parse2(mac.tokens.clone())
+        {
+            self.visit_expr(&expr);
+            self.visit_pat(&pat);
+            if let Some(guard) = guard {
+                self.visit_expr(&guard);
             }
-            Err(_) => self.check_unparsed(mac.tokens.clone()),
+            return;
         }
+        self.check_tokens(mac.tokens.clone());
     }
 
     fn visit_expr_call(&mut self, call: &syn::ExprCall) {
@@ -154,6 +158,20 @@ impl Checker<'_> {
         }
     }
 
+    fn check_tokens(&mut self, tokens: TokenStream) {
+        if let Ok(exprs) = macro_exprs.parse2(tokens.clone()) {
+            for expr in &exprs {
+                self.visit_expr(expr);
+            }
+        } else if let Ok(stmts) = syn::Block::parse_within.parse2(tokens.clone()) {
+            for stmt in &stmts {
+                self.visit_stmt(stmt);
+            }
+        } else {
+            self.check_unparsed(tokens);
+        }
+    }
+
     fn check_unparsed(&mut self, tokens: TokenStream) {
         let tokens: Vec<TokenTree> = tokens.into_iter().collect();
         let mut index = 0;
@@ -162,8 +180,27 @@ impl Checker<'_> {
             let before = &tokens[..index];
             let next = tokens.get(index + 1);
             match token {
-                TokenTree::Group(group) => self.check_unparsed(group.stream()),
+                TokenTree::Group(group)
+                    if let Some(TokenTree::Group(args)) = next
+                        && args.delimiter() == Delimiter::Parenthesis
+                        && let Some(name) = parenthesized_function(group) =>
+                {
+                    self.report_value(&name);
+                }
+                TokenTree::Group(group) => self.check_tokens(group.stream()),
                 TokenTree::Ident(_) if is_not_a_call_site(before) => {}
+                TokenTree::Ident(ident)
+                    if ident == "use"
+                        && !matches!(next, Some(TokenTree::Punct(punct)) if punct.as_char() == '<') =>
+                {
+                    let end = tokens[index..]
+                        .iter()
+                        .position(|token| matches!(token, TokenTree::Punct(punct) if punct.as_char() == ';'))
+                        .map_or(tokens.len(), |end| index + end + 1);
+                    self.check_unparsed_use(ident.span(), &tokens[index..end]);
+                    index = end;
+                    continue;
+                }
                 TokenTree::Ident(ident) if is_named(ident, "tr") => {
                     if let (Some(TokenTree::Punct(bang)), Some(TokenTree::Group(group))) =
                         (next, tokens.get(index + 2))
@@ -221,6 +258,31 @@ impl Checker<'_> {
                 _ => {}
             }
             index += 1;
+        }
+    }
+
+    /// `use`のパスは値としての使用ではないため、`segments`や`message`の名前を探さない。
+    fn check_unparsed_use(&mut self, span: Span, tokens: &[TokenTree]) {
+        let tokens: TokenStream = tokens.iter().cloned().collect();
+        match syn::parse2::<syn::ItemUse>(tokens.clone()) {
+            Ok(item) => self.check_use(&item),
+            Err(_) => {
+                let idents: Vec<Ident> = tokens
+                    .into_iter()
+                    .filter_map(|token| match token {
+                        TokenTree::Ident(ident) => Some(ident),
+                        _ => None,
+                    })
+                    .collect();
+                if idents.iter().any(|ident| is_named(ident, "i18n"))
+                    && idents.iter().any(|ident| ident == "as")
+                {
+                    self.report(
+                        span,
+                        "use: cannot read an import from i18n that uses `as`, so the renamed calls cannot be checked; import it under its own name",
+                    );
+                }
+            }
         }
     }
 
@@ -412,11 +474,40 @@ fn imports_message(tree: &syn::UseTree, parent_is_i18n: bool) -> bool {
     }
 }
 
-/// 直前が`.`・`$`・`fn`なら、その識別子は`i18n`の関数の呼び出しでも値でもない。
+fn matches_body(input: ParseStream) -> syn::Result<(Expr, syn::Pat, Option<Expr>)> {
+    let expr = input.parse()?;
+    input.parse::<Token![,]>()?;
+    let pat = syn::Pat::parse_multi_with_leading_vert(input)?;
+    let guard = if input.parse::<Option<Token![if]>>()?.is_some() {
+        Some(input.parse()?)
+    } else {
+        None
+    };
+    input.parse::<Option<Token![,]>>()?;
+    Ok((expr, pat, guard))
+}
+
+fn parenthesized_function(group: &proc_macro2::Group) -> Option<Ident> {
+    if group.delimiter() != Delimiter::Parenthesis {
+        return None;
+    }
+    let expr = syn::parse2::<Expr>(group.stream()).ok()?;
+    let Expr::Path(func) = unparen(&expr) else {
+        return None;
+    };
+    checked_function(&func.path).cloned()
+}
+
+/// 直前が`.`・`$`・`fn`なら、その識別子は`i18n`の関数の呼び出しでも値でもない。範囲の`..`は除く。
 fn is_not_a_call_site(before: &[TokenTree]) -> bool {
-    match before.last() {
-        Some(TokenTree::Punct(punct)) => matches!(punct.as_char(), '.' | '$'),
-        Some(TokenTree::Ident(keyword)) => keyword == "fn",
+    match before {
+        [.., TokenTree::Punct(first), TokenTree::Punct(second)]
+            if first.as_char() == '.' && second.as_char() == '.' =>
+        {
+            false
+        }
+        [.., TokenTree::Punct(punct)] => matches!(punct.as_char(), '.' | '$'),
+        [.., TokenTree::Ident(keyword)] => keyword == "fn",
         _ => false,
     }
 }
@@ -636,6 +727,83 @@ journal-header-quoted = \"{ journal-header-updated }\"
                 r#"fn f() { matches!(x, Some(_) if tr!("toast-issue-upload-failed", id = 1, reason = tr!("value-on")) == y); }"#
             ),
             ["example.rs:1: value-on: unknown message id"]
+        );
+    }
+
+    #[test]
+    fn reports_renamed_imports_inside_macro_bodies() {
+        assert_eq!(
+            problems(
+                "macro_rules! a { () => {{ use crate::i18n::tr as t; t!(\"value-yse\") }}; }\n\
+                 macro_rules! b { () => {{ use crate::i18n::{self as l10n}; l10n::message(\"value-yse\", None) }}; }\n\
+                 macro_rules! c { ($x:expr) => {{ use crate::i18n::segments as split; $x }}; }\n\
+                 macro_rules! d { ($t:ident) => {{ use crate::i18n::tr as $t; }}; }"
+            ),
+            [
+                "example.rs:1: tr is imported as t, so its calls cannot be checked; import it under its own name",
+                "example.rs:2: i18n is imported as l10n, so its calls cannot be checked; import it under its own name",
+                "example.rs:3: segments is imported as split, so its calls cannot be checked; import it under its own name",
+                "example.rs:4: use: cannot read an import from i18n that uses `as`, so the renamed calls cannot be checked; import it under its own name",
+            ]
+        );
+    }
+
+    #[test]
+    fn reports_parenthesized_segments_calls_inside_macro_bodies() {
+        assert_eq!(
+            problems(
+                "fn f() { matches!(x, Some(_) if (segments)(\"value-yse\", &[]).is_empty()); }\n\
+                 macro_rules! a { () => { (segments)(\"value-yse\", &[]) }; }\n\
+                 macro_rules! b { ($x:expr) => { (segments)(\"value-yse\", $x) }; }\n\
+                 macro_rules! c { ($x:expr) => { ((i18n::segments))(\"value-yse\", $x) }; }"
+            ),
+            [
+                "example.rs:1: segments is used without calling it, so its arguments cannot be checked; call it directly",
+                "example.rs:2: segments is used without calling it, so its arguments cannot be checked; call it directly",
+                "example.rs:3: segments is used without calling it, so its arguments cannot be checked; call it directly",
+                "example.rs:4: segments is used without calling it, so its arguments cannot be checked; call it directly",
+            ]
+        );
+    }
+
+    #[test]
+    fn imports_inside_macro_bodies_are_not_value_uses() {
+        assert_eq!(
+            problems(
+                "macro_rules! a { () => {{ use crate::i18n::segments; segments(\"journal-header-updated\", &[\"user\", \"date\"]) }}; }\n\
+                 macro_rules! b { ($x:expr) => {{ use crate::i18n::segments; $x; }}; }\n\
+                 macro_rules! c { ($x:expr) => {{ use crate::i18n::{tr, segments}; $x; }}; }"
+            ),
+            Vec::<String>::new()
+        );
+    }
+
+    #[test]
+    fn imports_of_message_inside_macro_bodies_make_bare_calls_direct_calls() {
+        assert_eq!(
+            problems(
+                "macro_rules! a { ($x:expr) => {{ use crate::i18n::message; $x; }}; }\n\
+                 fn f() { message(\"value-yes\", None) }"
+            ),
+            [
+                "example.rs:2: i18n::message is called directly; call tr! or segments so the arguments are checked"
+            ]
+        );
+    }
+
+    #[test]
+    fn ranges_do_not_hide_calls_inside_macro_bodies() {
+        assert_eq!(
+            problems(
+                "macro_rules! a { () => { ..tr!(\"value-yse\") }; }\n\
+                 macro_rules! b { ($x:expr) => { $x..tr!(\"value-yse\") }; }\n\
+                 macro_rules! c { ($x:expr) => { for _ in 0..segments(\"journal-header-updated\", &[\"user\"]).len() { $x } }; }"
+            ),
+            [
+                "example.rs:1: value-yse: unknown message id",
+                "example.rs:2: value-yse: unknown message id",
+                "example.rs:3: journal-header-updated: missing argument \"date\"",
+            ]
         );
     }
 
