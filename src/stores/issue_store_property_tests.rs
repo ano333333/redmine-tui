@@ -50,6 +50,8 @@ type Edits = [Option<Edit>; 2];
 struct ServerIssue {
     fields: Fields,
     journals: Vec<(u32, String)>,
+    /// サーバーで削除したJournal。戻すと同じIDで再び取得結果に現れる。
+    removed_journals: Vec<(u32, String)>,
 }
 
 #[derive(Debug)]
@@ -141,6 +143,10 @@ enum Op {
         notes: usize,
     },
     ServerDeleteJournal {
+        issue: usize,
+        journal_id: u32,
+    },
+    ServerRestoreJournal {
         issue: usize,
         journal_id: u32,
     },
@@ -281,6 +287,7 @@ impl Client {
     }
 
     /// 取得したJournalの取り込み。未送信の編集は取得値で消さず、消えた編集中のJournalは退避する。
+    /// 退避済みの元IDが再び現れたら、サーバーのnotesから退避したnotesへの編集として戻す。
     fn take_in_journals(&mut self, fetched: &[(u32, String)]) {
         let mut kept = Vec::new();
         for mut remote in std::mem::take(&mut self.remotes) {
@@ -313,8 +320,24 @@ impl Client {
         }
         self.remotes = fetched
             .iter()
-            .map(
-                |(id, notes)| match kept.iter().position(|remote| remote.id == *id) {
+            .map(|(id, notes)| {
+                if let Some(index) = self
+                    .deleted
+                    .iter()
+                    .position(|deleted| deleted.original_id == *id)
+                {
+                    let deleted = self.deleted.remove(index);
+                    return Remote {
+                        id: *id,
+                        body: notes.clone(),
+                        edit: (deleted.notes != *notes).then(|| NotesEdit {
+                            before: notes.clone(),
+                            after: deleted.notes,
+                        }),
+                        stage: RemoteStage::Idle { failed: false },
+                    };
+                }
+                match kept.iter().position(|remote| remote.id == *id) {
                     Some(index) => kept.remove(index),
                     None => Remote {
                         id: *id,
@@ -322,8 +345,8 @@ impl Client {
                         edit: None,
                         stage: RemoteStage::Idle { failed: false },
                     },
-                },
-            )
+                }
+            })
             .collect();
     }
 
@@ -352,6 +375,7 @@ impl World {
                 .iter()
                 .map(|id| (*id, NOTES[0].to_string()))
                 .collect(),
+            removed_journals: Vec::new(),
         };
         Self {
             servers: [
@@ -452,6 +476,20 @@ impl World {
                             journal_id: *id,
                         }
                     })
+                })
+                .collect(),
+        );
+        push(
+            issues
+                .clone()
+                .flat_map(|issue| {
+                    self.servers[issue]
+                        .removed_journals
+                        .iter()
+                        .map(move |(id, _)| Op::ServerRestoreJournal {
+                            issue,
+                            journal_id: *id,
+                        })
                 })
                 .collect(),
         );
@@ -796,9 +834,30 @@ impl World {
                 vec![]
             }
             Op::ServerDeleteJournal { issue, journal_id } => {
-                self.servers[issue]
+                let server = &mut self.servers[issue];
+                let index = server
                     .journals
-                    .retain(|(id, _)| *id != journal_id);
+                    .iter()
+                    .position(|(id, _)| *id == journal_id)
+                    .expect("op targets a journal on the server");
+                let journal = server.journals.remove(index);
+                server.removed_journals.push(journal);
+                vec![]
+            }
+            Op::ServerRestoreJournal { issue, journal_id } => {
+                let server = &mut self.servers[issue];
+                let index = server
+                    .removed_journals
+                    .iter()
+                    .position(|(id, _)| *id == journal_id)
+                    .expect("op targets a removed journal");
+                let journal = server.removed_journals.remove(index);
+                let position = server
+                    .journals
+                    .iter()
+                    .position(|(id, _)| *id > journal_id)
+                    .unwrap_or(server.journals.len());
+                server.journals.insert(position, journal);
                 vec![]
             }
             Op::EditField {
