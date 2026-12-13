@@ -236,3 +236,18 @@ fn parse_bool(name: &str, value: &str) -> Result<bool, RedmineClientError> {
         }),
     }
 }
+
+#[cfg(any(feature = "web-demo", test))]
+impl From<fixture_data::JournalDetailRecord> for JournalDetail {
+    fn from(record: fixture_data::JournalDetailRecord) -> Self {
+        let detail = RedmineJournalDetail {
+            property: record.detail_type,
+            name: record.name,
+            old_value: record.old,
+            new_value: record.new,
+        };
+        try_into_domain(detail)
+            .expect("validated journal detail")
+            .expect("supported fixture detail type")
+    }
+}

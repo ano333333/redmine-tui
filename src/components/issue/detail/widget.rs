@@ -28,11 +28,6 @@ impl IssueDetailWidgetState {
         }
     }
 
-    #[cfg(test)]
-    fn offset_y(&self) -> u16 {
-        self.vertical_scroll_state.offset_y()
-    }
-
     /// # Arguments
     ///
     /// * `cursor_global_position` - **HeaderWidgetを含む**全てのWidgetの仮想バッファから見たカーソル位置
@@ -415,11 +410,9 @@ mod tests {
         cursor_global_position: Position,
         height: u16,
         header_height: u16,
-        expected_offset_y: u16,
         expected_cursor_area_position: Position,
     ) {
         state.update(cursor_global_position, height, header_height);
-        assert_eq!(state.offset_y(), expected_offset_y);
         assert_eq!(
             state.calc_cursor_area_position(
                 cursor_global_position,
@@ -442,7 +435,6 @@ mod tests {
             cursor,
             HEIGHT,
             header_height,
-            0,
             Position { x: 2, y: 2 },
         );
 
@@ -469,7 +461,6 @@ mod tests {
             cursor,
             HEIGHT,
             header_height,
-            0,
             Position {
                 x: 0,
                 y: header_height + 3,
@@ -494,14 +485,7 @@ mod tests {
             y: fixture.journals_start_y(WIDTH) + 1,
         };
 
-        assert_cursor_position_after_update(
-            &mut state,
-            cursor,
-            TALL_HEIGHT,
-            header_height,
-            0,
-            cursor,
-        );
+        assert_cursor_position_after_update(&mut state, cursor, TALL_HEIGHT, header_height, cursor);
 
         render_snapshot(
             "issue_detail_tall_area_children_and_journals",

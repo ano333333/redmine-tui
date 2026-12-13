@@ -26,11 +26,17 @@ assert_file xtask/Cargo.toml
 assert_file xtask/src/main.rs
 assert_file docker/redmine/fresh_test_data.sql
 
+cargo test embedded_fixtures_ -- --ignored
+cargo test -p xtask seed_redmine::tests::seed_sql_ -- --ignored
+
 seed_sql="$(cargo xtask seed-redmine --dry-run)"
 
 assert_contains .cargo/config.toml 'xtask = "run --package xtask --"'
 
 assert_contains docker/redmine/fresh_test_data.sql "DELETE FROM issues;"
+assert_contains docker/redmine/fresh_test_data.sql "DELETE FROM journals;"
+assert_contains docker/redmine/fresh_test_data.sql "DELETE FROM journal_details;"
+assert_contains docker/redmine/fresh_test_data.sql "DELETE FROM users WHERE id >= 1000"
 assert_contains docker/redmine/fresh_test_data.sql "DELETE FROM attachments;"
 assert_contains docker/redmine/fresh_test_data.sql "DELETE FROM custom_fields;"
 assert_contains docker/redmine/fresh_test_data.sql "DELETE FROM custom_values;"

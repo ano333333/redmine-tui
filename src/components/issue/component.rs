@@ -142,11 +142,6 @@ impl IssueComponent {
             .as_ref()
             .map(|detail| detail.calc_cursor_position(store, area))
     }
-
-    #[cfg(test)]
-    pub(super) fn has_detail_component(&self) -> bool {
-        self.detail.is_some()
-    }
 }
 
 #[cfg(test)]
@@ -215,7 +210,11 @@ mod tests {
         let d = dispatcher();
         let component = component(&d, 42);
         assert_eq!(component.issue_id(), 42);
-        assert!(!component.has_detail_component());
+        assert_eq!(
+            component
+                .calc_cursor_position(d.borrow().store(), ratatui::layout::Rect::new(0, 0, 80, 24)),
+            None
+        );
         let borrow = d.borrow();
         assert!(matches!(
             component.create_widget(borrow.store()),
@@ -231,7 +230,10 @@ mod tests {
             crate::test_support::sample_parent_issue(),
         );
         let component = component(&d, 3);
-        assert!(component.has_detail_component());
+        assert!(matches!(
+            component.create_widget(d.borrow().store()),
+            IssueWidget::Detail(_)
+        ));
     }
 
     #[test]
@@ -392,7 +394,10 @@ mod tests {
             let borrow = d.borrow();
             component.update(d.clone(), borrow.store(), (80, 24));
         }
-        assert!(component.has_detail_component());
+        assert!(matches!(
+            component.create_widget(d.borrow().store()),
+            IssueWidget::Detail(_)
+        ));
     }
 
     #[test]
@@ -434,7 +439,11 @@ mod tests {
             component.update(d.clone(), borrow.store(), (80, 24));
         }
         assert_eq!(component.issue_id(), 42);
-        assert!(!component.has_detail_component());
+        assert_eq!(
+            component
+                .calc_cursor_position(d.borrow().store(), ratatui::layout::Rect::new(0, 0, 80, 24)),
+            None
+        );
     }
 
     #[test]

@@ -518,6 +518,7 @@ dependencies = [
  "iana-time-zone",
  "js-sys",
  "num-traits",
+ "serde",
  "wasm-bindgen",
  "windows-link",
 ]
@@ -1080,6 +1081,15 @@ name = "fixedbitset"
 version = "0.4.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0ce7134b9999ecaf8bcd65542e436736ef32ddca1b3e06094cb6ec5755203b80"
+
+[[package]]
+name = "fixture-data"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "serde",
+ "serde_yaml_ng",
+]
 
 [[package]]
 name = "flate2"
@@ -1910,12 +1920,6 @@ checksum = "5f4de44e98ddbf09375cbf4d17714d18f39195f4f4894e8524501726fd9a8a4a"
 dependencies = [
  "bitflags 2.13.0",
 ]
-
-[[package]]
-name = "linked-hash-map"
-version = "0.5.6"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0717cef1bc8b636c6e1c1bbdefc09e6322da8a9321966e8928ef80d20f7f770f"
 
 [[package]]
 name = "linux-raw-sys"
@@ -3117,6 +3121,7 @@ dependencies = [
  "console_error_panic_hook",
  "crossterm",
  "directories",
+ "fixture-data",
  "fluent-bundle",
  "futures",
  "image",
@@ -3146,7 +3151,6 @@ dependencies = [
  "wasm-bindgen-futures",
  "web-sys",
  "wiremock",
- "yaml-rust",
 ]
 
 [[package]]
@@ -4954,9 +4958,12 @@ dependencies = [
 name = "xtask"
 version = "0.1.0"
 dependencies = [
+ "fixture-data",
  "fluent-syntax",
+ "proc-macro2",
  "sha2 0.11.1",
- "yaml-rust",
+ "syn 2.0.114",
+ "walkdir",
 ]
 
 [[package]]
@@ -4964,15 +4971,6 @@ name = "y4m"
 version = "0.8.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7a5a4b21e1a62b67a2970e6831bc091d7b87e119e7f9791aef9702e3bef04448"
-
-[[package]]
-name = "yaml-rust"
-version = "0.4.5"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "56c1936c4cc7a1c9ab21a1ebb602eb942ba868cbd44a99cb7cdc5892335e1c85"
-dependencies = [
- "linked-hash-map",
-]
 
 [[package]]
 name = "yoke"
