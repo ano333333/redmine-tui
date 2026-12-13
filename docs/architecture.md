@@ -77,7 +77,7 @@ flowchart LR
 ```
 
 - `datas/`はWebデモとRedmine seederの共通の入力である。seederは`docker/redmine/fresh_test_data.sql`でデータベースを初期化してから`datas/`を投入し、`tests/redmine_seeder_files_test.sh`がこれらの対応を検査する。
-- Webデモとseederは`crates/fixture-data`でYAMLを共通のDTOに変換し、ファイル間の参照を検証する。Webデモは埋め込んだ文字列を渡し、DTOをdomain型に変換する。seederはファイルを読み、DTOからSQLを生成する。
+- Webデモとseederは`crates/fixture-data`でYAMLを共通のDTOに変換し、ファイル間の参照を検証する。Webデモはbuild時に`datas/`を走査して埋め込んだ文字列を渡し、DTOをdomain型に変換する。seederはファイルを読み、DTOからSQLを生成する。
 - Redmine clientテスト（`container-tests`）とE2E（`e2e-tests`）はfeatureで分け、xtaskが起動した一時的なRedmineに対してだけ実行する。テストごとにseedを入れ直す。
 - CIは単体テストとbuild、メッセージカタログの検査（`cargo xtask check-locales`）、Redmine clientテスト、E2E、Web buildを別のjobで実行する。単体テストのjobでは`cargo xtask check-test-rules`でテスト規約も検査する。Pagesへの配信とmutation testingは別のworkflowで行う。
 
