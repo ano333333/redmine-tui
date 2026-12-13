@@ -3,6 +3,7 @@
 //! IDは呼び出しの位置に書いた文字列リテラルか、各分岐が文字列リテラルの`if`・`match`に限る。
 //! 変数や関数呼び出しから受け取るIDは検査できないため、通さずに報告する。
 //! `i18n::message`を直接呼ぶと引数が検査されないため、`src/i18n.rs`の外では報告する。
+//! `i18n::`を付けない`message(..)`は、`i18n`から`message`か`*`を取り込んだファイルでだけ報告する。
 //! 別名での`use`と、`i18n::segments`のように呼び出さずに値として使った関数も、検査できないため報告する。
 //! `use`で取り込んだ名前だけで値として使うと、同名のローカル変数と区別できず検出できない。
 
@@ -11,6 +12,7 @@ use std::path::Path;
 use std::str::FromStr;
 
 use proc_macro2::{Delimiter, Span, TokenStream, TokenTree};
+use syn::ext::IdentExt;
 use syn::parse::{ParseStream, Parser};
 use syn::punctuated::Punctuated;
 use syn::{Expr, Ident, Lit, LitStr, Stmt, Token};
@@ -39,8 +41,15 @@ pub(super) fn check_source(messages: &Messages, path: &Path, source: &str) -> Ve
         messages,
         path,
         problems: Vec::new(),
+        message_imported: false,
+        bare_message_calls: Vec::new(),
     };
     checker.walk(tokens);
+    if checker.message_imported {
+        for span in std::mem::take(&mut checker.bare_message_calls) {
+            checker.report_message_call(span);
+        }
+    }
     checker.problems
 }
 
@@ -48,6 +57,10 @@ struct Checker<'a> {
     messages: &'a Messages,
     path: &'a Path,
     problems: Vec<String>,
+    /// `i18n::message`を名前か`*`で取り込んでいるか。`use`は呼び出しより後に書けるため、ファイルを読み終えてから判定する。
+    message_imported: bool,
+    /// `i18n::`を付けずに呼んだ`message`。取り込みがなければ別の関数として扱う。
+    bare_message_calls: Vec<Span>,
 }
 
 impl Checker<'_> {
@@ -60,7 +73,11 @@ impl Checker<'_> {
             let previous = index.checked_sub(1).map(|index| &tokens[index]);
             let next = tokens.get(index + 1);
             match token {
-                TokenTree::Ident(ident) if ident == "use" => {
+                // `impl Trait + use<'a>`の`use`は取り込みではない。
+                TokenTree::Ident(ident)
+                    if ident == "use"
+                        && !matches!(next, Some(TokenTree::Punct(punct)) if punct.as_char() == '<') =>
+                {
                     let end = tokens[index..]
                         .iter()
                         .position(|token| matches!(token, TokenTree::Punct(punct) if punct.as_char() == ';'))
@@ -72,15 +89,14 @@ impl Checker<'_> {
                 TokenTree::Group(group) => {
                     if group.delimiter() == Delimiter::Parenthesis
                         && is_call(next)
-                        && let [TokenTree::Ident(ident)] =
-                            group.stream().into_iter().collect::<Vec<_>>().as_slice()
-                        && CHECKED_FUNCTIONS.contains(&ident.to_string().as_str())
+                        && let Some(ident) = parenthesized_ident(group)
+                        && CHECKED_FUNCTIONS.iter().any(|name| is_named(&ident, name))
                     {
-                        self.report_value(ident);
+                        self.report_value(&ident);
                     }
                     self.walk(group.stream());
                 }
-                TokenTree::Ident(ident) if ident == "tr" => {
+                TokenTree::Ident(ident) if is_named(ident, "tr") => {
                     if let (Some(TokenTree::Punct(bang)), Some(TokenTree::Group(group))) =
                         (next, tokens.get(index + 2))
                         && bang.as_char() == '!'
@@ -88,7 +104,9 @@ impl Checker<'_> {
                         self.check_tr(ident.span(), group.stream());
                     }
                 }
-                TokenTree::Ident(ident) if ident == "segments" || ident == "message" => {
+                TokenTree::Ident(ident)
+                    if is_named(ident, "segments") || is_named(ident, "message") =>
+                {
                     if !is_call(next) {
                         if is_i18n_path(&tokens[..index]) {
                             self.report_value(ident);
@@ -96,15 +114,14 @@ impl Checker<'_> {
                     } else if !is_definition(previous)
                         && let Some(TokenTree::Group(group)) = next
                     {
-                        if ident == "segments" {
+                        if is_named(ident, "segments") {
                             self.check_segments(ident.span(), group.stream());
-                        } else if self.path != Path::new(I18N_MODULE)
-                            && call_arguments(group.stream()).is_ok_and(|args| args.len() == 2)
-                        {
-                            self.report(
-                                ident.span(),
-                                "i18n::message is called directly; call tr! or segments so the arguments are checked",
-                            );
+                        } else if self.path != Path::new(I18N_MODULE) {
+                            if is_i18n_path(&tokens[..index]) {
+                                self.report_message_call(ident.span());
+                            } else {
+                                self.bare_message_calls.push(ident.span());
+                            }
                         }
                     }
                 }
@@ -121,16 +138,24 @@ impl Checker<'_> {
             return;
         };
         let mut renames = Vec::new();
-        collect_renames(&item.tree, false, &mut renames);
-        for rename in renames {
+        collect_renames(&item.tree, false, false, &mut renames);
+        for (name, rename) in renames {
             self.report(
                 rename.ident.span(),
                 &format!(
-                    "{} is imported as {}, so its calls cannot be checked; import it under its own name",
-                    rename.ident, rename.rename
+                    "{name} is imported as {}, so its calls cannot be checked; import it under its own name",
+                    rename.rename
                 ),
             );
         }
+        self.message_imported |= imports_message(&item.tree, false);
+    }
+
+    fn report_message_call(&mut self, span: Span) {
+        self.report(
+            span,
+            "i18n::message is called directly; call tr! or segments so the arguments are checked",
+        );
     }
 
     /// 呼び出さずに値として渡した関数は、渡した先での引数を検査できない。
@@ -175,7 +200,20 @@ impl Checker<'_> {
             }
         };
         match literal_names(&args[1]) {
-            Some(names) => self.check_ids("segments", span, &args[0], names),
+            Some(names) => {
+                // 同じ名前を2回渡すと後の位置で上書きされ、前の位置に渡した値は描かれない。
+                let mut unique = BTreeSet::new();
+                for name in &names {
+                    if !unique.insert(name.clone()) {
+                        self.report(
+                            span,
+                            &format!("segments: argument name \"{name}\" is given more than once"),
+                        );
+                        return;
+                    }
+                }
+                self.check_ids("segments", span, &args[0], unique);
+            }
             None => self.report(
                 span,
                 "segments: argument names must be an array of string literals, such as &[\"user\", \"date\"]",
@@ -227,6 +265,22 @@ impl Checker<'_> {
 /// 名前で呼び出しを見つけて検査する、`i18n`の関数。
 const CHECKED_FUNCTIONS: [&str; 2] = ["segments", "message"];
 
+/// `r#tr`のような生識別子も、同じ名前として扱う。
+fn is_named(ident: &Ident, name: &str) -> bool {
+    ident.unraw() == name
+}
+
+/// `((segments))`のように括弧を重ねても、中の識別子を返す。
+fn parenthesized_ident(group: &proc_macro2::Group) -> Option<Ident> {
+    match group.stream().into_iter().collect::<Vec<_>>().as_slice() {
+        [TokenTree::Ident(ident)] => Some(ident.clone()),
+        [TokenTree::Group(inner)] if inner.delimiter() == Delimiter::Parenthesis => {
+            parenthesized_ident(inner)
+        }
+        _ => None,
+    }
+}
+
 fn is_call(next: Option<&TokenTree>) -> bool {
     matches!(next, Some(TokenTree::Group(group)) if group.delimiter() == Delimiter::Parenthesis)
 }
@@ -236,34 +290,57 @@ fn is_i18n_path(before: &[TokenTree]) -> bool {
     matches!(
         before,
         [.., TokenTree::Ident(module), TokenTree::Punct(first), TokenTree::Punct(second)]
-            if module == "i18n" && first.as_char() == ':' && second.as_char() == ':'
+            if is_named(module, "i18n") && first.as_char() == ':' && second.as_char() == ':'
     )
 }
 
-/// `i18n`モジュール自体と、`i18n`の下の`tr`・`segments`・`message`の別名を集める。
+/// `i18n`モジュール自体と、`i18n`の下の`tr`・`segments`・`message`の別名を、元の名前とともに集める。
+/// `parent_is_i18n`は、`{self as l10n}`の`self`が`i18n`を指すかの判定に使う。
 fn collect_renames<'a>(
     tree: &'a syn::UseTree,
     in_i18n: bool,
-    renames: &mut Vec<&'a syn::UseRename>,
+    parent_is_i18n: bool,
+    renames: &mut Vec<(String, &'a syn::UseRename)>,
 ) {
     match tree {
         syn::UseTree::Path(path) => {
-            collect_renames(&path.tree, in_i18n || path.ident == "i18n", renames);
+            let is_i18n = is_named(&path.ident, "i18n");
+            collect_renames(&path.tree, in_i18n || is_i18n, is_i18n, renames);
         }
         syn::UseTree::Rename(rename)
-            if rename.ident == "i18n"
-                || (in_i18n
-                    && (rename.ident == "tr"
-                        || CHECKED_FUNCTIONS.iter().any(|name| rename.ident == name))) =>
+            if is_named(&rename.ident, "i18n") || (parent_is_i18n && rename.ident == "self") =>
         {
-            renames.push(rename);
+            renames.push(("i18n".to_string(), rename));
+        }
+        syn::UseTree::Rename(rename)
+            if in_i18n
+                && (is_named(&rename.ident, "tr")
+                    || CHECKED_FUNCTIONS
+                        .iter()
+                        .any(|name| is_named(&rename.ident, name))) =>
+        {
+            renames.push((rename.ident.unraw().to_string(), rename));
         }
         syn::UseTree::Group(group) => {
             for tree in &group.items {
-                collect_renames(tree, in_i18n, renames);
+                collect_renames(tree, in_i18n, parent_is_i18n, renames);
             }
         }
         syn::UseTree::Rename(_) | syn::UseTree::Name(_) | syn::UseTree::Glob(_) => {}
+    }
+}
+
+/// `i18n`の直下から`message`を名前か`*`で取り込むか。
+fn imports_message(tree: &syn::UseTree, parent_is_i18n: bool) -> bool {
+    match tree {
+        syn::UseTree::Path(path) => imports_message(&path.tree, is_named(&path.ident, "i18n")),
+        syn::UseTree::Name(name) => parent_is_i18n && is_named(&name.ident, "message"),
+        syn::UseTree::Glob(_) => parent_is_i18n,
+        syn::UseTree::Group(group) => group
+            .items
+            .iter()
+            .any(|tree| imports_message(tree, parent_is_i18n)),
+        syn::UseTree::Rename(_) => false,
     }
 }
 
@@ -306,6 +383,15 @@ fn literal_ids(expr: &Expr) -> Option<Vec<LitStr>> {
     }
 }
 
+fn unparen(mut expr: &Expr) -> &Expr {
+    while let Expr::Paren(syn::ExprParen { expr: inner, .. })
+    | Expr::Group(syn::ExprGroup { expr: inner, .. }) = expr
+    {
+        expr = inner;
+    }
+    expr
+}
+
 fn block_ids(block: &syn::Block) -> Option<Vec<LitStr>> {
     match block.stmts.as_slice() {
         [Stmt::Expr(expr, None)] => literal_ids(expr),
@@ -313,11 +399,12 @@ fn block_ids(block: &syn::Block) -> Option<Vec<LitStr>> {
     }
 }
 
-fn literal_names(expr: &Expr) -> Option<BTreeSet<String>> {
-    let Expr::Reference(reference) = expr else {
+/// 渡した順に返す。重複は呼び出し側で報告する。
+fn literal_names(expr: &Expr) -> Option<Vec<String>> {
+    let Expr::Reference(reference) = unparen(expr) else {
         return None;
     };
-    let Expr::Array(array) = reference.expr.as_ref() else {
+    let Expr::Array(array) = unparen(&reference.expr) else {
         return None;
     };
     array
@@ -547,6 +634,96 @@ journal-header-quoted = \"{ journal-header-updated }\"
             [
                 "example.rs:1: i18n::message is called directly; call tr! or segments so the arguments are checked"
             ]
+        );
+    }
+
+    #[test]
+    fn bare_message_calls_without_importing_i18n_message_are_skipped() {
+        assert_eq!(
+            problems("fn message(_: u8, _: u8) {}\nfn f() { message(1, 2) }"),
+            Vec::<String>::new()
+        );
+    }
+
+    #[test]
+    fn reports_bare_message_calls_where_i18n_message_is_imported() {
+        assert_eq!(
+            problems(
+                "use crate::i18n::{self, message};\n\
+                 fn f() { message(\"value-yes\", None) }"
+            ),
+            [
+                "example.rs:2: i18n::message is called directly; call tr! or segments so the arguments are checked"
+            ]
+        );
+        assert_eq!(
+            problems("fn f() { message(\"value-yes\", None) }\nuse crate::i18n::*;"),
+            [
+                "example.rs:1: i18n::message is called directly; call tr! or segments so the arguments are checked"
+            ]
+        );
+    }
+
+    #[test]
+    fn precise_capturing_use_bounds_are_not_imports() {
+        assert_eq!(
+            problems("fn id<'a>(s: &'a str) -> impl Copy + use<'a> { s }"),
+            Vec::<String>::new()
+        );
+    }
+
+    #[test]
+    fn reports_segments_wrapped_in_nested_parentheses() {
+        assert_eq!(
+            problems("((segments))(\"value-yse\", &[]);"),
+            [
+                "example.rs:1: segments is used without calling it, so its arguments cannot be checked; call it directly"
+            ]
+        );
+    }
+
+    #[test]
+    fn checks_calls_written_as_raw_identifiers() {
+        assert_eq!(
+            problems(
+                "crate::i18n::r#tr!(\"value-yse\");\n\
+                 crate::i18n::r#segments(\"value-yse\", &[]);\n\
+                 use crate::i18n::r#tr as t;"
+            ),
+            [
+                "example.rs:1: value-yse: unknown message id",
+                "example.rs:2: value-yse: unknown message id",
+                "example.rs:3: tr is imported as t, so its calls cannot be checked; import it under its own name",
+            ]
+        );
+    }
+
+    #[test]
+    fn reports_the_i18n_module_imported_as_self_under_another_name() {
+        assert_eq!(
+            problems(
+                "use crate::i18n::{self as l10n};\n\
+                 use crate::i18n::sub::{self as other};"
+            ),
+            [
+                "example.rs:1: i18n is imported as l10n, so its calls cannot be checked; import it under its own name"
+            ]
+        );
+    }
+
+    #[test]
+    fn segments_names_may_be_wrapped_in_parentheses() {
+        assert_eq!(
+            problems(r#"segments("journal-header-updated", (&["user", "date"]));"#),
+            Vec::<String>::new()
+        );
+    }
+
+    #[test]
+    fn reports_segments_names_given_more_than_once() {
+        assert_eq!(
+            problems(r#"segments("journal-header-updated", &["user", "date", "user"]);"#),
+            ["example.rs:1: segments: argument name \"user\" is given more than once"]
         );
     }
 

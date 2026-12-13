@@ -64,22 +64,30 @@ pub(crate) fn check_locales(args: Vec<String>) -> Result<(), String> {
     }
 
     let messages = calls::messages(&read_catalog(&reference_dir.join(APP_CATALOG))?);
-    for entry in walkdir::WalkDir::new(SOURCE_DIR).sort_by_file_name() {
-        let entry = entry.map_err(|error| error.to_string())?;
-        let path = entry.path();
-        if path.extension().is_none_or(|extension| extension != "rs") {
-            continue;
-        }
-        let source = fs::read_to_string(path)
-            .map_err(|error| format!("failed to read {}: {error}", path.display()))?;
-        problems.extend(calls::check_source(&messages, path, &source));
-    }
+    problems.extend(check_sources(&messages, Path::new(SOURCE_DIR))?);
 
     if problems.is_empty() {
         Ok(())
     } else {
         Err(problems.join("\n"))
     }
+}
+
+fn check_sources(messages: &calls::Messages, dir: &Path) -> Result<Vec<String>, String> {
+    let mut problems = Vec::new();
+    for entry in walkdir::WalkDir::new(dir).sort_by_file_name() {
+        let entry = entry.map_err(|error| error.to_string())?;
+        let path = entry.path();
+        if !entry.file_type().is_file()
+            || path.extension().is_none_or(|extension| extension != "rs")
+        {
+            continue;
+        }
+        let source = fs::read_to_string(path)
+            .map_err(|error| format!("failed to read {}: {error}", path.display()))?;
+        problems.extend(calls::check_source(messages, path, &source));
+    }
+    Ok(problems)
 }
 
 fn list_dir(dir: &Path) -> Result<BTreeSet<String>, String> {
@@ -245,10 +253,13 @@ fn collect_inline(expression: &InlineExpression<&str>, found: &mut Placeables) {
             }
         }
         InlineExpression::Placeable { expression } => collect_expression(expression, found),
-        // Termへ渡す引数はTerm内だけの変数で、呼び出し側から渡す変数ではない。
-        InlineExpression::StringLiteral { .. }
-        | InlineExpression::NumberLiteral { .. }
-        | InlineExpression::TermReference { .. } => {}
+        // 名前付き引数はリテラルに限られTerm内だけの変数になるが、位置引数は呼び出し側で評価される。
+        InlineExpression::TermReference { arguments, .. } => {
+            for argument in arguments.iter().flat_map(|arguments| &arguments.positional) {
+                collect_inline(argument, found);
+            }
+        }
+        InlineExpression::StringLiteral { .. } | InlineExpression::NumberLiteral { .. } => {}
     }
 }
 
@@ -353,6 +364,27 @@ mod tests {
             ),
             ["`a` uses variables {}, expected {\"x\"}"]
         );
+    }
+
+    #[test]
+    fn positional_term_arguments_are_variables_of_the_caller() {
+        assert_eq!(
+            problems("-t = T\na = { -t($x) }\n", "-t = T\na = { -t() }\n"),
+            ["`a` uses variables {}, expected {\"x\"}"]
+        );
+    }
+
+    #[test]
+    fn directories_named_like_rust_files_are_walked_into() {
+        let dir = std::env::temp_dir().join(format!("check-locales-{}", std::process::id()));
+        fs::create_dir_all(dir.join("example.rs")).unwrap();
+        fs::write(dir.join("example.rs/mod.rs"), "tr!(\"value-yse\");").unwrap();
+        let messages = calls::messages(&parse_catalog("value-yes = Yes\n").unwrap());
+
+        let problems = check_sources(&messages, &dir);
+
+        fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(problems.map(|problems| problems.len()), Ok(1));
     }
 
     #[test]
