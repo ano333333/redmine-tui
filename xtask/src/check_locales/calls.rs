@@ -245,6 +245,7 @@ value-yes = Yes
 value-no = No
 value-none = None
     .title = Nothing
+journal-header-quoted = \"{ journal-header-updated }\"
 ";
 
     fn problems(source: &str) -> Vec<String> {
@@ -332,6 +333,19 @@ value-none = None
                 "example.rs:1: tr!: message id must be a string literal, or an if/match whose branches are string literals",
                 "example.rs:2: tr!: message id must be a string literal, or an if/match whose branches are string literals",
                 "example.rs:3: tr!: message id must be a string literal, or an if/match whose branches are string literals",
+            ]
+        );
+    }
+
+    #[test]
+    fn arguments_of_referenced_messages_are_required() {
+        assert_eq!(
+            problems(
+                "tr!(\"journal-header-quoted\", user = \"Alice\", date = \"today\");\n\
+                 tr!(\"journal-header-quoted\");"
+            ),
+            [
+                "example.rs:2: journal-header-quoted: missing argument \"date\"; missing argument \"user\""
             ]
         );
     }
