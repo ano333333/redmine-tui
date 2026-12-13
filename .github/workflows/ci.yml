@@ -18,11 +18,23 @@ jobs:
         with:
           persist-credentials: false
       - uses: DeterminateSystems/nix-installer-action@v23
-      - run: nix develop -c cargo fmt --check
       - run: nix develop -c cargo build --workspace
       - run: nix develop -c cargo test --workspace
       - run: nix develop -c cargo xtask check-test-rules
       - run: nix develop -c bash tests/redmine_seeder_files_test.sh
+
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: DeterminateSystems/nix-installer-action@v23
+      - run: nix develop -c cargo fmt --all -- --check
+      # Docker を使うテストのコードも検査するため、テスト用 feature を有効にする。
+      # native と web-demo の feature は排他なので、web-demo は web job のビルドだけで確認する。
+      - run: nix develop -c cargo clippy --workspace --all-targets --features container-tests,e2e-tests --locked -- -D warnings
+      - run: nix develop -c actionlint
 
   locales:
     runs-on: ubuntu-latest
