@@ -1,4 +1,6 @@
-//! 各言語のメッセージカタログが、英語のカタログと同じメッセージと変数を同じ順序で持つかを検査する。
+//! 各言語のメッセージカタログが英語のカタログと同じメッセージと変数を同じ順序で持つか、Rustからの呼び出しが英語のカタログと合うかを検査する。
+
+mod calls;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -9,6 +11,9 @@ use fluent_syntax::parser;
 
 const LOCALES_DIR: &str = "locales";
 const REFERENCE_LANGUAGE: &str = "en";
+/// `src/i18n.rs`が読み込むカタログ。
+const APP_CATALOG: &str = "main.ftl";
+const SOURCE_DIR: &str = "src";
 
 /// メッセージと属性（`id.attr`）ごとの参照する変数名を、カタログに書かれた順に持つ。
 type Catalog = Vec<(String, BTreeSet<String>)>;
@@ -55,6 +60,18 @@ pub(crate) fn check_locales(args: Vec<String>) -> Result<(), String> {
                     .map(|problem| format!("{label}: {problem}")),
             );
         }
+    }
+
+    let messages = calls::messages(&read_catalog(&reference_dir.join(APP_CATALOG))?);
+    for entry in walkdir::WalkDir::new(SOURCE_DIR).sort_by_file_name() {
+        let entry = entry.map_err(|error| error.to_string())?;
+        let path = entry.path();
+        if path.extension().is_none_or(|extension| extension != "rs") {
+            continue;
+        }
+        let source = fs::read_to_string(path)
+            .map_err(|error| format!("failed to read {}: {error}", path.display()))?;
+        problems.extend(calls::check_source(&messages, path, &source));
     }
 
     if problems.is_empty() {
