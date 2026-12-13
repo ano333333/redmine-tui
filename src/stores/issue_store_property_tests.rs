@@ -1339,6 +1339,11 @@ fn check_issue(store: &Store, id: IssueId, client: &Client) -> Result<(), TestCa
         store.get_issue_property_diffs(id).is_empty(),
         client.edits.iter().all(Option::is_none)
     );
+    // 保存の再試行はStoreのdiffから送信内容を作るため、空かどうかだけでなく属性ごとの値まで比べる。
+    prop_assert_eq!(
+        sent_edits(store.get_issue_property_diffs(id))?,
+        client.edits.map(|edit| edit.filter(|edit| edit.changes()))
+    );
     match &client.phase {
         Phase::Conflicted {
             conflicts, server, ..
@@ -1453,6 +1458,32 @@ fn check_journals(store: &Store, id: IssueId, client: &Client) -> Result<(), Tes
         }
     }
     Ok(())
+}
+
+/// diffを属性ごとに最初の編集前と最後の編集後へまとめ、差し引きで変更のない属性を除く。
+fn sent_edits(diffs: &[IssuePropertyDiff]) -> Result<Edits, TestCaseError> {
+    let mut edits: Edits = [None, None];
+    for diff in diffs {
+        let (property, before, after) = match diff {
+            IssuePropertyDiff::Description(diff) => (
+                DESCRIPTION,
+                description_index(&diff.before),
+                description_index(&diff.after),
+            ),
+            IssuePropertyDiff::StatusId(diff) => {
+                (STATUS, status_index(diff.before), status_index(diff.after))
+            }
+            diff => return Err(TestCaseError::fail(format!("unexpected diff {diff:?}"))),
+        };
+        let (Some(before), Some(after)) = (before, after) else {
+            return Err(TestCaseError::fail(format!(
+                "diff {diff:?} has a value the model never sets"
+            )));
+        };
+        let before = edits[property].map_or(before, |edit| edit.before);
+        edits[property] = Some(Edit { before, after });
+    }
+    Ok(edits.map(|edit| edit.filter(|edit| edit.changes())))
 }
 
 fn id(issue: usize) -> IssueId {
