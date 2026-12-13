@@ -806,7 +806,7 @@ mod tests {
             app.handle_editor_completion(Err(&"boom"));
             assert!(app.pending_editor_context.is_none());
         }
-        assert_eq!(dispatcher.borrow().consume_actinos_len(), 0);
+        assert_eq!(dispatcher.borrow().pending_action_count(), 0);
     }
 
     #[test]
@@ -874,7 +874,7 @@ mod tests {
             {
                 dispatcher_ref.dispatch(action);
             }
-            while dispatcher_ref.consume_actinos_len() > 0 {
+            while dispatcher_ref.pending_action_count() > 0 {
                 dispatcher_ref.consume_action();
             }
         }
@@ -910,7 +910,7 @@ mod tests {
                     dispatcher_ref.dispatch(action);
                 }
             }
-            while dispatcher_ref.consume_actinos_len() > 0 {
+            while dispatcher_ref.pending_action_count() > 0 {
                 dispatcher_ref.consume_action();
             }
             let request_id = crate::stores::ProjectIssuesRequestId::new();
@@ -959,7 +959,7 @@ mod tests {
         else {
             panic!("expected the popup's initial project page request")
         };
-        assert_eq!(dispatcher.borrow().consume_actinos_len(), 0);
+        assert_eq!(dispatcher.borrow().pending_action_count(), 0);
         let request_id = crate::stores::ProjectIssuesRequestId::new();
         dispatcher
             .borrow_mut()
@@ -992,7 +992,7 @@ mod tests {
             ) {
                 dispatcher_ref.dispatch(action);
             }
-            while dispatcher_ref.consume_actinos_len() > 0 {
+            while dispatcher_ref.pending_action_count() > 0 {
                 dispatcher_ref.consume_action();
             }
         }
@@ -1114,7 +1114,7 @@ mod tests {
                 before,
                 "{event:?}"
             );
-            assert_eq!(dispatcher.borrow().consume_actinos_len(), 0, "{event:?}");
+            assert_eq!(dispatcher.borrow().pending_action_count(), 0, "{event:?}");
         }
     }
 
@@ -1321,7 +1321,7 @@ mod tests {
         app.process_event(ctrl_s_event(), dispatcher.clone(), &mut sink);
 
         assert_no_requests(&mut sink);
-        assert_eq!(dispatcher.borrow().consume_actinos_len(), 0);
+        assert_eq!(dispatcher.borrow().pending_action_count(), 0);
     }
 
     #[test]
@@ -1391,7 +1391,7 @@ mod tests {
                     dispatcher_ref.dispatch(action);
                 }
             }
-            while dispatcher_ref.consume_actinos_len() > 0 {
+            while dispatcher_ref.pending_action_count() > 0 {
                 dispatcher_ref.consume_action();
             }
         }
@@ -1418,7 +1418,7 @@ mod tests {
             &mut sink,
         );
 
-        assert_eq!(dispatcher.borrow().consume_actinos_len(), 0);
+        assert_eq!(dispatcher.borrow().pending_action_count(), 0);
         assert_eq!(
             sink.take_usecases(),
             [UsecaseRequest::FetchProjectIssuesPage {
@@ -1426,7 +1426,7 @@ mod tests {
                 page: NonZeroUsize::MIN,
             }]
         );
-        assert_eq!(dispatcher.borrow().consume_actinos_len(), 0);
+        assert_eq!(dispatcher.borrow().pending_action_count(), 0);
     }
 
     fn new_issue_component<'b>(app: &'b AppComponent<'_>) -> Option<&'b NewIssueComponent> {
@@ -1799,7 +1799,7 @@ mod tests {
 
         assert!(should_continue);
         assert!(app.popup_components.is_empty());
-        assert_eq!(dispatcher.borrow().consume_actinos_len(), 0);
+        assert_eq!(dispatcher.borrow().pending_action_count(), 0);
     }
 
     #[test]

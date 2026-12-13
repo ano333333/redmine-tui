@@ -407,7 +407,7 @@ pub async fn run_usecases<C, F>(
 }
 
 fn consume_all(dispatcher: &Rc<RefCell<Dispatcher>>) {
-    while dispatcher.borrow().consume_actinos_len() > 0 {
+    while dispatcher.borrow().pending_action_count() > 0 {
         dispatcher.borrow_mut().consume_action();
     }
 }

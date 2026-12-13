@@ -298,7 +298,7 @@ mod tests {
             dispatcher.clone(),
             usecase_clients(RecordingClient::new(issue())),
         );
-        while dispatcher.borrow().consume_actinos_len() > 0 {
+        while dispatcher.borrow().pending_action_count() > 0 {
             dispatcher.borrow_mut().consume_action();
         }
         task.is_some()

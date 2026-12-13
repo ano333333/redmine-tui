@@ -511,7 +511,7 @@ mod tests {
     fn loaded_issue_creates_detail_widget() {
         let d = dispatcher();
         crate::test_support::dispatch_sample_masters(&mut d.borrow_mut());
-        while d.borrow().consume_actinos_len() > 0 {
+        while d.borrow().pending_action_count() > 0 {
             d.borrow_mut().consume_action();
         }
         crate::test_support::dispatch_loaded_issue(

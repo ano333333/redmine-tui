@@ -64,7 +64,7 @@ pub(crate) fn consume_editor_worker_actions<S: BackgroundSpawner<Output = Usecas
     events: &mut Vec<UsecaseEvent>,
 ) -> Option<String> {
     let worker_panic_message = move_worker_action(spawner, dispatcher.clone(), requests, events);
-    while dispatcher.borrow().consume_actinos_len() > 0 {
+    while dispatcher.borrow().pending_action_count() > 0 {
         dispatcher.borrow_mut().consume_action();
     }
     worker_panic_message
@@ -75,7 +75,7 @@ pub(crate) fn update(
     app_component: &mut AppComponent,
     area: Rect,
 ) {
-    while dispatcher.borrow().consume_actinos_len() > 0 {
+    while dispatcher.borrow().pending_action_count() > 0 {
         dispatcher.borrow_mut().consume_action();
         app_component.update(dispatcher.clone(), dispatcher.borrow().store(), area);
     }
@@ -108,7 +108,7 @@ pub(crate) fn consume_initial_actions(dispatcher: Rc<RefCell<Dispatcher>>, actio
     for action in actions {
         d.dispatch(action);
     }
-    while d.consume_actinos_len() > 0 {
+    while d.pending_action_count() > 0 {
         d.consume_action();
     }
 }

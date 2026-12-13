@@ -114,7 +114,7 @@ mod tests {
         let future = fetch_issue(dispatcher.clone(), client.clone(), IssueId::new(42), false);
 
         assert!(future.is_some());
-        assert_eq!(dispatcher.borrow().consume_actinos_len(), 1);
+        assert_eq!(dispatcher.borrow().pending_action_count(), 1);
         assert_eq!(dispatcher.borrow().store().try_get_issue_state(42), None);
         assert_eq!(
             dispatcher.borrow().store().try_get_issue_fetch_state(42),
@@ -280,7 +280,7 @@ mod tests {
         let future = fetch_issue(dispatcher.clone(), client, IssueId::new(42), false);
 
         assert!(future.is_some());
-        assert_eq!(dispatcher.borrow().consume_actinos_len(), 1);
+        assert_eq!(dispatcher.borrow().pending_action_count(), 1);
         assert_eq!(
             dispatcher.borrow().store().try_get_issue_fetch_state(42),
             Some(IssueFetchState::FetchFailed {
@@ -300,7 +300,7 @@ mod tests {
         let second = fetch_issue(dispatcher.clone(), client.clone(), IssueId::new(42), false);
 
         assert!(second.is_none());
-        assert_eq!(dispatcher.borrow().consume_actinos_len(), 0);
+        assert_eq!(dispatcher.borrow().pending_action_count(), 0);
         assert_eq!(client.requested_ids(), Vec::<IssueId>::new());
     }
 
@@ -317,7 +317,7 @@ mod tests {
             let future = fetch_issue(dispatcher.clone(), client.clone(), IssueId::new(42), false);
 
             assert!(future.is_none(), "state {state:?} must suppress fetch");
-            assert_eq!(dispatcher.borrow().consume_actinos_len(), 0);
+            assert_eq!(dispatcher.borrow().pending_action_count(), 0);
             assert_eq!(client.requested_ids(), Vec::<IssueId>::new());
         }
     }

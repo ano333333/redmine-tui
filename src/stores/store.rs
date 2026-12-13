@@ -41,7 +41,7 @@ impl Dispatcher {
     pub fn dispatch(&mut self, action: impl Into<Action>) {
         self.actions.push_back(action.into());
     }
-    pub fn consume_actinos_len(&self) -> usize {
+    pub fn pending_action_count(&self) -> usize {
         self.actions.len()
     }
     pub fn consume_action(&mut self) {

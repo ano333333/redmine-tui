@@ -276,7 +276,7 @@ mod tests {
             ) {
                 d.dispatch(action);
             }
-            while d.consume_actinos_len() > 0 {
+            while d.pending_action_count() > 0 {
                 d.consume_action();
             }
         }

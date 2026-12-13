@@ -336,7 +336,7 @@ mod tests {
             start_deleted_journal_upload(dispatcher.clone(), client.clone(), ISSUE_ID, ORIGINAL_ID);
 
         assert!(client.request.lock().unwrap().is_none());
-        assert_eq!(dispatcher.borrow().consume_actinos_len(), 1);
+        assert_eq!(dispatcher.borrow().pending_action_count(), 1);
         dispatcher.borrow_mut().consume_action();
         assert_eq!(
             dispatcher

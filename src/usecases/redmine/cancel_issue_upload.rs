@@ -39,7 +39,7 @@ mod tests {
 
         cancel_issue_upload(&mut dispatcher, id);
 
-        assert_eq!(dispatcher.consume_actinos_len(), 2);
+        assert_eq!(dispatcher.pending_action_count(), 2);
         dispatcher.consume_action();
         assert!(
             dispatcher

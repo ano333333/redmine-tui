@@ -370,7 +370,7 @@ mod tests {
         for action in crate::test_support::fetch_issue_actions(issue) {
             dispatcher.dispatch(action);
         }
-        while dispatcher.consume_actinos_len() > 0 {
+        while dispatcher.pending_action_count() > 0 {
             dispatcher.consume_action();
         }
         dispatcher
@@ -586,7 +586,7 @@ mod tests {
 
         observer(Some(2));
 
-        assert_eq!(dispatcher.borrow().consume_actinos_len(), 1);
+        assert_eq!(dispatcher.borrow().pending_action_count(), 1);
         dispatcher.borrow_mut().consume_action();
         assert_eq!(
             dispatcher.borrow().store().get_issue(3).0.status_id(),
@@ -601,7 +601,7 @@ mod tests {
 
         observer(None);
 
-        assert_eq!(dispatcher.borrow().consume_actinos_len(), 0);
+        assert_eq!(dispatcher.borrow().pending_action_count(), 0);
     }
 
     #[test]
@@ -611,7 +611,7 @@ mod tests {
 
         observer(Some(1));
 
-        assert_eq!(dispatcher.borrow().consume_actinos_len(), 1);
+        assert_eq!(dispatcher.borrow().pending_action_count(), 1);
         dispatcher.borrow_mut().consume_action();
         assert_eq!(
             dispatcher.borrow().store().get_issue(3).0.tracker_id(),
@@ -626,7 +626,7 @@ mod tests {
 
         observer(None);
 
-        assert_eq!(dispatcher.borrow().consume_actinos_len(), 0);
+        assert_eq!(dispatcher.borrow().pending_action_count(), 0);
     }
 
     #[test]
@@ -636,7 +636,7 @@ mod tests {
 
         observer(Some(2));
 
-        assert_eq!(dispatcher.borrow().consume_actinos_len(), 1);
+        assert_eq!(dispatcher.borrow().pending_action_count(), 1);
         dispatcher.borrow_mut().consume_action();
         assert_eq!(
             dispatcher.borrow().store().get_issue(3).0.project_id(),
@@ -652,7 +652,7 @@ mod tests {
         observer(None);
         observer(Some(1));
 
-        assert_eq!(dispatcher.borrow().consume_actinos_len(), 0);
+        assert_eq!(dispatcher.borrow().pending_action_count(), 0);
     }
 
     #[test]
@@ -662,7 +662,7 @@ mod tests {
 
         observer(Some(2));
 
-        assert_eq!(dispatcher.borrow().consume_actinos_len(), 1);
+        assert_eq!(dispatcher.borrow().pending_action_count(), 1);
         dispatcher.borrow_mut().consume_action();
         assert_eq!(
             dispatcher.borrow().store().get_issue(3).0.priority_id(),
@@ -677,7 +677,7 @@ mod tests {
 
         observer(None);
 
-        assert_eq!(dispatcher.borrow().consume_actinos_len(), 0);
+        assert_eq!(dispatcher.borrow().pending_action_count(), 0);
     }
 
     #[test]
@@ -687,7 +687,7 @@ mod tests {
 
         observer(None);
 
-        assert_eq!(dispatcher.borrow().consume_actinos_len(), 1);
+        assert_eq!(dispatcher.borrow().pending_action_count(), 1);
         dispatcher.borrow_mut().consume_action();
         assert_eq!(
             dispatcher.borrow().store().get_issue(3).0.assigned_to_id(),
@@ -702,7 +702,7 @@ mod tests {
 
         observer(None);
 
-        assert_eq!(dispatcher.borrow().consume_actinos_len(), 1);
+        assert_eq!(dispatcher.borrow().pending_action_count(), 1);
         dispatcher.borrow_mut().consume_action();
         assert_eq!(
             dispatcher
@@ -722,7 +722,7 @@ mod tests {
 
         observer(None);
 
-        assert_eq!(dispatcher.borrow().consume_actinos_len(), 0);
+        assert_eq!(dispatcher.borrow().pending_action_count(), 0);
     }
 
     #[test]
@@ -732,7 +732,7 @@ mod tests {
 
         observer(Some(40));
 
-        assert_eq!(dispatcher.borrow().consume_actinos_len(), 1);
+        assert_eq!(dispatcher.borrow().pending_action_count(), 1);
         dispatcher.borrow_mut().consume_action();
         assert_eq!(dispatcher.borrow().store().get_issue(3).0.done_ratio(), 40);
     }
@@ -744,7 +744,7 @@ mod tests {
 
         observer(None);
 
-        assert_eq!(dispatcher.borrow().consume_actinos_len(), 1);
+        assert_eq!(dispatcher.borrow().pending_action_count(), 1);
         dispatcher.borrow_mut().consume_action();
         assert_eq!(
             dispatcher.borrow().store().get_issue(3).0.category_id(),
@@ -770,7 +770,7 @@ mod tests {
 
         observer(None);
 
-        assert_eq!(dispatcher.borrow().consume_actinos_len(), 1);
+        assert_eq!(dispatcher.borrow().pending_action_count(), 1);
         dispatcher.borrow_mut().consume_action();
         assert_eq!(
             current_estimated_hours(dispatcher.borrow().store(), 3.into()),
@@ -819,7 +819,7 @@ mod tests {
 
         observer(sample_date());
 
-        assert_eq!(dispatcher.borrow().consume_actinos_len(), 1);
+        assert_eq!(dispatcher.borrow().pending_action_count(), 1);
         dispatcher.borrow_mut().consume_action();
         assert_eq!(
             dispatcher.borrow().store().get_issue(3).0.start_date(),
@@ -834,7 +834,7 @@ mod tests {
 
         observer(sample_date());
 
-        assert_eq!(dispatcher.borrow().consume_actinos_len(), 1);
+        assert_eq!(dispatcher.borrow().pending_action_count(), 1);
         dispatcher.borrow_mut().consume_action();
         assert_eq!(
             dispatcher.borrow().store().get_issue(3).0.due_date(),
