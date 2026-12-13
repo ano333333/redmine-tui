@@ -94,9 +94,11 @@ CI と同じ層の依存方向の検査を実行します。
 cargo xtask check-architecture
 ```
 
-検査は `src/` の Rust ファイルを読み、[docs/architecture.md](docs/architecture.md) の「層と依存」に反する依存と、`widget.rs`・`src/widgets/` と `focus_state.rs` に入れてはいけない依存（[src/components/AGENTS.md](src/components/AGENTS.md)）を、ファイル位置と規則つきで報告して失敗します。規則と例外は `xtask/src/check_architecture.rs` にあります。`#[test]`、`#[tokio::test]`、`#[cfg(test)]`、`container-tests` と `e2e-tests` の feature の下のコードと、`#[cfg(test)]` で宣言したファイルは対象外です。その他の feature 条件のコードは検査します。
+検査は `src/` の Rust ファイルを読み、[docs/architecture.md](docs/architecture.md) の「層と依存」に反する依存と、`widget.rs`・`src/widgets/` と `focus_state.rs` に入れてはいけない依存（[src/components/AGENTS.md](src/components/AGENTS.md)）を、ファイル位置と規則つきで報告して失敗します。規則と例外は `xtask/src/check_architecture.rs` にあります。`#[test]`、`#[tokio::test]`、`#[cfg(test)]` を付けたか、`container-tests` と `e2e-tests` の feature に限った item、`impl` と trait のメンバー、field、variant、match の arm、文、式と、`#[cfg(test)]` で宣言したファイルは対象外です。その他の feature 条件のコードは検査します。
 
-名前解決はしません。`use` の別名・入れ子・glob と `super`・`self` はファイルの位置から展開しますが、再 export は元の定義まで辿りません。`#[path]` で置いたファイルの `super` はファイルの位置で解決します。`use` で取り込んだ名前はファイル内の scope を区別しません。マクロの本体は `a::b` の並びだけを拾い、展開はしません。`use` を介さずに呼ぶマクロや、型推論で決まる依存は検出できないため、レビューで確認してください。
+共通層は client の実装（HTTP client、native のファイル client、デモの client）を使わず、`clients` の trait を使います。Widget は、`src/` のどこかで `Widget`・`StatefulWidget`・`WidgetRef`・`StatefulWidgetRef` を実装している型です。`focus_state.rs` では、Widget の struct literal と tuple constructor、`default` の呼び出し、receiver を取らずに `Self` かその型を返す関連関数の呼び出しを報告します。Widget と FocusState のファイルでは、receiver が何であっても `dispatch` という名前のメソッドと関連関数を呼べません。
+
+名前解決はしません。`use` の別名（`use crate as x`、`use std as x`、`extern crate x as y` を含む）・入れ子と `super`・`self` はファイルの位置から展開しますが、再 export は元の定義まで辿りません。そのため規則には `DefaultRedmineClient` のような再 export した名前も別に並べています。glob はどの名前を取り込むかが分かりません。2つ以上の segment からなる path はファイル内の各 glob の下でも試すので、`use crate::*;` のあとの `components::App` は報告しますが、glob で取り込んだ1語の名前は glob そのものでしか検査しません。Widget と FocusState のファイルでは、`Dispatcher` と `RequestSink` はどこから来たかによらず名前で判定します。Widget は型名の最後の segment で判定するので、同じ名前の別の型も Widget とみなします。`#[path]` で置いたファイルの `super` はファイルの位置で解決します。`use` で取り込んだ名前はファイル内の scope を区別しません。マクロの本体は `a::b` の並びだけを拾い、展開はしません。`use` を介さずに呼ぶマクロや、`Path` の値に対する `exists()` の呼び出し、Widget を返す関数を FocusState から呼ぶことのように型推論で決まる依存は検出できないため、レビューで確認してください。
 
 Snapshot テストには `cargo-insta` を使います。
 

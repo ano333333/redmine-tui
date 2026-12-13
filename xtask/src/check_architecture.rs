@@ -1,14 +1,14 @@
 //! `src/`の層の依存方向と、Widget・FocusStateの責務を構文から検査する。
 
 use std::{
-    collections::HashSet,
+    collections::{HashMap, HashSet},
     fs,
     path::{Path, PathBuf},
 };
 
 use proc_macro2::{Span, TokenStream, TokenTree};
 use syn::{
-    Attribute, Item, Meta, Token, UseTree,
+    Attribute, Expr, ImplItem, Item, Meta, Stmt, Token, TraitItem, UseTree,
     punctuated::Punctuated,
     spanned::Spanned,
     visit::{self, Visit},
@@ -92,6 +92,10 @@ impl Layer {
             Components | Widgets | Stores | Usecases | Entities | Vos
         )
     }
+
+    fn domain(self) -> bool {
+        matches!(self, Entities | Vos)
+    }
 }
 
 /// 共通層が直接依存してはいけない外部のpathと、その分類。
@@ -106,11 +110,46 @@ const PLATFORM_DEPENDENCIES: &[(&str, &str)] = &[
     ("reqwest", "HTTP implementation"),
     ("std::net", "network"),
     ("std::fs", "filesystem"),
+    ("std::os::unix::fs", "filesystem"),
+    ("std::os::windows::fs", "filesystem"),
+    ("std::os::wasi::fs", "filesystem"),
     ("directories", "filesystem"),
     ("std::process", "process"),
     ("ratatui_image", "native-only image crate"),
     ("image", "native-only image crate"),
 ];
+
+/// `std::path::Path`と`PathBuf`のうち、filesystemを読む関連関数。
+const FILESYSTEM_PATH_FUNCTIONS: &[&str] = &[
+    "exists",
+    "try_exists",
+    "is_file",
+    "is_dir",
+    "is_symlink",
+    "metadata",
+    "symlink_metadata",
+    "canonicalize",
+    "read_dir",
+    "read_link",
+];
+
+/// domain層がUIとして依存してはいけない外部のpath。
+const UI_DEPENDENCIES: &[&str] = &["ratatui"];
+
+/// 共通層がtraitを介さずに使ってはいけないclientsの実装と、その分類。再exportした名前も並べる。
+const CLIENT_IMPLEMENTATIONS: &[(&str, &str)] = &[
+    ("crate::clients::redmine::default", "HTTP implementation"),
+    (
+        "crate::clients::redmine::DefaultRedmineClient",
+        "HTTP implementation",
+    ),
+    ("crate::clients::local_file::native", "filesystem"),
+    ("crate::clients::redmine::demo", "client implementation"),
+    ("crate::clients::local_file::demo", "client implementation"),
+];
+
+/// これらのtraitを実装した型をWidgetとみなす。
+const WIDGET_TRAITS: &[&str] = &["Widget", "StatefulWidget", "WidgetRef", "StatefulWidgetRef"];
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Role {
@@ -200,14 +239,24 @@ fn check_sources(
         .iter()
         .flat_map(|(path, file)| test_module_paths(path, file))
         .collect();
+    let test_file = |path: &Path| {
+        test_modules
+            .iter()
+            .any(|module| module_location(path).starts_with(module))
+    };
+
+    let mut widgets = WidgetCollector::default();
+    for (path, file) in &files {
+        if !test_file(path) && !test_only(&file.attrs) {
+            widgets.visit_file(file);
+        }
+    }
+    let widgets = widgets.finish();
 
     let mut errors = Vec::new();
     let mut used_exceptions = HashSet::new();
     for (path, file) in &files {
-        let test_file = test_modules
-            .iter()
-            .any(|module| module_location(path).starts_with(module));
-        let findings = inspect(path, file, test_file, exceptions);
+        let findings = inspect(path, file, test_file(path), exceptions, &widgets);
         errors.extend(findings.errors);
         used_exceptions.extend(findings.used_exceptions);
     }
@@ -298,10 +347,206 @@ fn cfg_test_only(meta: &Meta) -> bool {
     }
 }
 
+fn item_attrs(item: &Item) -> &[Attribute] {
+    match item {
+        Item::Const(item) => &item.attrs,
+        Item::Enum(item) => &item.attrs,
+        Item::ExternCrate(item) => &item.attrs,
+        Item::Fn(item) => &item.attrs,
+        Item::ForeignMod(item) => &item.attrs,
+        Item::Impl(item) => &item.attrs,
+        Item::Macro(item) => &item.attrs,
+        Item::Mod(item) => &item.attrs,
+        Item::Static(item) => &item.attrs,
+        Item::Struct(item) => &item.attrs,
+        Item::Trait(item) => &item.attrs,
+        Item::TraitAlias(item) => &item.attrs,
+        Item::Type(item) => &item.attrs,
+        Item::Union(item) => &item.attrs,
+        Item::Use(item) => &item.attrs,
+        _ => &[],
+    }
+}
+
+fn impl_item_attrs(item: &ImplItem) -> &[Attribute] {
+    match item {
+        ImplItem::Const(item) => &item.attrs,
+        ImplItem::Fn(item) => &item.attrs,
+        ImplItem::Type(item) => &item.attrs,
+        ImplItem::Macro(item) => &item.attrs,
+        _ => &[],
+    }
+}
+
+fn trait_item_attrs(item: &TraitItem) -> &[Attribute] {
+    match item {
+        TraitItem::Const(item) => &item.attrs,
+        TraitItem::Fn(item) => &item.attrs,
+        TraitItem::Type(item) => &item.attrs,
+        TraitItem::Macro(item) => &item.attrs,
+        _ => &[],
+    }
+}
+
+fn expr_attrs(expr: &Expr) -> &[Attribute] {
+    match expr {
+        Expr::Array(expr) => &expr.attrs,
+        Expr::Assign(expr) => &expr.attrs,
+        Expr::Async(expr) => &expr.attrs,
+        Expr::Await(expr) => &expr.attrs,
+        Expr::Binary(expr) => &expr.attrs,
+        Expr::Block(expr) => &expr.attrs,
+        Expr::Break(expr) => &expr.attrs,
+        Expr::Call(expr) => &expr.attrs,
+        Expr::Cast(expr) => &expr.attrs,
+        Expr::Closure(expr) => &expr.attrs,
+        Expr::Const(expr) => &expr.attrs,
+        Expr::Continue(expr) => &expr.attrs,
+        Expr::Field(expr) => &expr.attrs,
+        Expr::ForLoop(expr) => &expr.attrs,
+        Expr::Group(expr) => &expr.attrs,
+        Expr::If(expr) => &expr.attrs,
+        Expr::Index(expr) => &expr.attrs,
+        Expr::Infer(expr) => &expr.attrs,
+        Expr::Let(expr) => &expr.attrs,
+        Expr::Lit(expr) => &expr.attrs,
+        Expr::Loop(expr) => &expr.attrs,
+        Expr::Macro(expr) => &expr.attrs,
+        Expr::Match(expr) => &expr.attrs,
+        Expr::MethodCall(expr) => &expr.attrs,
+        Expr::Paren(expr) => &expr.attrs,
+        Expr::Path(expr) => &expr.attrs,
+        Expr::Range(expr) => &expr.attrs,
+        Expr::Reference(expr) => &expr.attrs,
+        Expr::Repeat(expr) => &expr.attrs,
+        Expr::Return(expr) => &expr.attrs,
+        Expr::Struct(expr) => &expr.attrs,
+        Expr::Try(expr) => &expr.attrs,
+        Expr::TryBlock(expr) => &expr.attrs,
+        Expr::Tuple(expr) => &expr.attrs,
+        Expr::Unary(expr) => &expr.attrs,
+        Expr::Unsafe(expr) => &expr.attrs,
+        Expr::While(expr) => &expr.attrs,
+        Expr::Yield(expr) => &expr.attrs,
+        _ => &[],
+    }
+}
+
+/// 参照を外した型の、pathの最後の名前。
+fn type_name(ty: &syn::Type) -> Option<String> {
+    match ty {
+        syn::Type::Reference(reference) => type_name(&reference.elem),
+        syn::Type::Paren(paren) => type_name(&paren.elem),
+        syn::Type::Group(group) => type_name(&group.elem),
+        syn::Type::Path(path) => path.path.segments.last().map(|s| s.ident.to_string()),
+        _ => None,
+    }
+}
+
+/// Widgetを実装した型の名前と、それを作る関連関数の名前。
+#[derive(Default)]
+struct WidgetTypes(HashMap<String, HashSet<String>>);
+
+impl WidgetTypes {
+    fn contains(&self, name: &str) -> bool {
+        self.0.contains_key(name)
+    }
+
+    fn constructs(&self, type_name: &str, function: &str) -> bool {
+        self.0
+            .get(type_name)
+            .is_some_and(|functions| function == "default" || functions.contains(function))
+    }
+}
+
+/// Widgetを実装した型と、receiverを取らずに`Self`かその型を返す関連関数を集める。
+#[derive(Default)]
+struct WidgetCollector {
+    widgets: HashSet<String>,
+    constructors: HashMap<String, HashSet<String>>,
+}
+
+impl WidgetCollector {
+    fn finish(mut self) -> WidgetTypes {
+        WidgetTypes(
+            self.widgets
+                .into_iter()
+                .map(|name| {
+                    let functions = self.constructors.remove(&name).unwrap_or_default();
+                    (name, functions)
+                })
+                .collect(),
+        )
+    }
+}
+
+impl Visit<'_> for WidgetCollector {
+    fn visit_item(&mut self, item: &Item) {
+        if !test_only(item_attrs(item)) {
+            visit::visit_item(self, item);
+        }
+    }
+
+    fn visit_item_impl(&mut self, item: &syn::ItemImpl) {
+        let Some(name) = type_name(&item.self_ty) else {
+            return;
+        };
+        if item.trait_.as_ref().is_some_and(|(_, path, _)| {
+            path.segments
+                .last()
+                .is_some_and(|last| WIDGET_TRAITS.iter().any(|t| last.ident == t))
+        }) {
+            self.widgets.insert(name.clone());
+        }
+        for member in &item.items {
+            if let ImplItem::Fn(function) = member
+                && function.sig.receiver().is_none()
+                && !test_only(&function.attrs)
+                && returns_type(&function.sig.output, &name)
+            {
+                self.constructors
+                    .entry(name.clone())
+                    .or_default()
+                    .insert(function.sig.ident.to_string());
+            }
+        }
+    }
+}
+
+/// 戻り値の型に`Self`か`name`が現れるかどうか。`Option<Self>`のように内側に現れる場合も含む。
+fn returns_type(output: &syn::ReturnType, name: &str) -> bool {
+    struct Finder<'a> {
+        name: &'a str,
+        found: bool,
+    }
+    impl Visit<'_> for Finder<'_> {
+        fn visit_ident(&mut self, ident: &proc_macro2::Ident) {
+            self.found |= ident == "Self" || ident == self.name;
+        }
+    }
+    let mut finder = Finder { name, found: false };
+    finder.visit_return_type(output);
+    finder.found
+}
+
 #[derive(Default)]
 struct Findings {
     errors: Vec<String>,
     used_exceptions: Vec<usize>,
+}
+
+enum Verdict {
+    Allowed,
+    Excepted(usize),
+    Forbidden(String),
+}
+
+struct Expanded {
+    path: Vec<String>,
+    /// 先頭の名前が`use`の別名だったときの、その別名が指すpath。
+    alias_target: Option<Vec<String>>,
+    /// `crate`からのpathか、外部crateからのpathだと分かったかどうか。
+    known: bool,
 }
 
 struct Checker<'a> {
@@ -309,11 +554,15 @@ struct Checker<'a> {
     layer: Layer,
     role: Role,
     exceptions: &'a [Exception],
+    widgets: &'a WidgetTypes,
     module: Vec<String>,
-    /// `use`と`mod`でファイルに取り込まれた名前。これで始まるpathは外部crateとみなさない。
-    local_names: HashSet<String>,
+    /// `use`と`extern crate`で付けた名前と、それが指すpath。ファイル内のscopeは区別しない。
+    aliases: HashMap<String, Vec<String>>,
+    globs: Vec<Vec<String>>,
     child_modules: HashSet<String>,
     in_test: bool,
+    /// 1回目の走査で`use`を集めているあいだは報告しない。
+    collecting: bool,
     findings: Findings,
 }
 
@@ -322,7 +571,13 @@ fn file_layer(path: &Path) -> Option<Layer> {
     Layer::of_module(Path::new(first).file_stem()?.to_str()?)
 }
 
-fn inspect(path: &Path, file: &syn::File, test_file: bool, exceptions: &[Exception]) -> Findings {
+fn inspect(
+    path: &Path,
+    file: &syn::File,
+    test_file: bool,
+    exceptions: &[Exception],
+    widgets: &WidgetTypes,
+) -> Findings {
     let Some(layer) = file_layer(path) else {
         return Findings::default();
     };
@@ -335,69 +590,87 @@ fn inspect(path: &Path, file: &syn::File, test_file: bool, exceptions: &[Excepti
             .iter()
             .map(|part| part.to_string_lossy().into_owned()),
     );
-    let mut names = NameCollector::default();
-    names.visit_file(file);
+    let mut modules = ModuleCollector::default();
+    modules.visit_file(file);
     let mut checker = Checker {
         path,
         layer,
         role: Role::of(path),
         exceptions,
+        widgets,
         module,
-        local_names: names.imported.union(&names.modules).cloned().collect(),
-        child_modules: names.modules,
+        aliases: HashMap::new(),
+        globs: Vec::new(),
+        child_modules: modules.0,
         in_test: test_file || test_only(&file.attrs),
+        collecting: true,
         findings: Findings::default(),
     };
+    // `use`は使う場所より後に書けるので、別名を集めてから検査する。
+    checker.visit_file(file);
+    checker.collecting = false;
     checker.visit_file(file);
     checker.findings
 }
 
 #[derive(Default)]
-struct NameCollector {
-    imported: HashSet<String>,
-    modules: HashSet<String>,
-}
+struct ModuleCollector(HashSet<String>);
 
-impl Visit<'_> for NameCollector {
-    fn visit_use_name(&mut self, name: &syn::UseName) {
-        self.imported.insert(name.ident.to_string());
-    }
-
-    fn visit_use_rename(&mut self, rename: &syn::UseRename) {
-        self.imported.insert(rename.rename.to_string());
-    }
-
+impl Visit<'_> for ModuleCollector {
     fn visit_item_mod(&mut self, module: &syn::ItemMod) {
-        self.modules.insert(module.ident.to_string());
+        self.0.insert(module.ident.to_string());
         visit::visit_item_mod(self, module);
-    }
-}
-
-fn item_attrs(item: &Item) -> &[Attribute] {
-    match item {
-        Item::Const(item) => &item.attrs,
-        Item::Enum(item) => &item.attrs,
-        Item::Fn(item) => &item.attrs,
-        Item::Impl(item) => &item.attrs,
-        Item::Macro(item) => &item.attrs,
-        Item::Mod(item) => &item.attrs,
-        Item::Static(item) => &item.attrs,
-        Item::Struct(item) => &item.attrs,
-        Item::Trait(item) => &item.attrs,
-        Item::Type(item) => &item.attrs,
-        Item::Use(item) => &item.attrs,
-        _ => &[],
     }
 }
 
 impl Visit<'_> for Checker<'_> {
     fn visit_item(&mut self, item: &Item) {
-        let previous = self.in_test;
-        self.in_test |= test_only(item_attrs(item));
-        if !self.in_test {
-            visit::visit_item(self, item);
-        }
-        self.in_test = previous;
+        self.unless_test(item_attrs(item), |checker| visit::visit_item(checker, item));
+    }
+
+    fn visit_impl_item(&mut self, item: &ImplItem) {
+        self.unless_test(impl_item_attrs(item), |checker| {
+            visit::visit_impl_item(checker, item)
+        });
+    }
+
+    fn visit_trait_item(&mut self, item: &TraitItem) {
+        self.unless_test(trait_item_attrs(item), |checker| {
+            visit::visit_trait_item(checker, item)
+        });
+    }
+
+    fn visit_stmt(&mut self, stmt: &Stmt) {
+        let attrs: &[Attribute] = match stmt {
+            Stmt::Local(local) => &local.attrs,
+            Stmt::Macro(mac) => &mac.attrs,
+            _ => &[],
+        };
+        self.unless_test(attrs, |checker| visit::visit_stmt(checker, stmt));
+    }
+
+    fn visit_expr(&mut self, expr: &Expr) {
+        self.unless_test(expr_attrs(expr), |checker| visit::visit_expr(checker, expr));
+    }
+
+    fn visit_field(&mut self, field: &syn::Field) {
+        self.unless_test(&field.attrs, |checker| visit::visit_field(checker, field));
+    }
+
+    fn visit_variant(&mut self, variant: &syn::Variant) {
+        self.unless_test(&variant.attrs, |checker| {
+            visit::visit_variant(checker, variant)
+        });
+    }
+
+    fn visit_arm(&mut self, arm: &syn::Arm) {
+        self.unless_test(&arm.attrs, |checker| visit::visit_arm(checker, arm));
+    }
+
+    fn visit_field_value(&mut self, field: &syn::FieldValue) {
+        self.unless_test(&field.attrs, |checker| {
+            visit::visit_field_value(checker, field)
+        });
     }
 
     fn visit_item_mod(&mut self, module: &syn::ItemMod) {
@@ -407,7 +680,20 @@ impl Visit<'_> for Checker<'_> {
     }
 
     fn visit_item_use(&mut self, item: &syn::ItemUse) {
-        self.visit_use_tree_with(&item.tree, Vec::new());
+        if self.collecting {
+            self.collect_use_tree(&item.tree, Vec::new());
+        } else {
+            self.visit_use_tree_with(&item.tree, Vec::new());
+        }
+    }
+
+    fn visit_item_extern_crate(&mut self, item: &syn::ItemExternCrate) {
+        let name = vec![item.ident.to_string()];
+        if !self.collecting {
+            self.check_use(&name, item.ident.span());
+        } else if let Some((_, rename)) = &item.rename {
+            self.collect_alias(rename.to_string(), name);
+        }
     }
 
     fn visit_path(&mut self, path: &syn::Path) {
@@ -433,8 +719,29 @@ impl Visit<'_> for Checker<'_> {
         visit::visit_expr_method_call(self, call);
     }
 
+    fn visit_expr_path(&mut self, expr: &syn::ExprPath) {
+        visit::visit_expr_path(self, expr);
+        let last = expr.path.segments.last();
+        if self.role != Role::Other
+            && (expr.qself.is_some() || expr.path.segments.len() > 1)
+            && let Some(last) = last
+            && last.ident == "dispatch"
+        {
+            let message = format!("{} must not dispatch actions", self.role_name());
+            self.report(last.ident.span(), message);
+        }
+        if self.role == Role::FocusState && self.creates_widget(expr) {
+            self.report(expr.span(), "FocusState must not create widgets".into());
+        }
+    }
+
     fn visit_expr_struct(&mut self, expr: &syn::ExprStruct) {
-        if self.role == Role::FocusState && names_widget(&expr.path, 1) {
+        if self.role == Role::FocusState
+            && self
+                .expanded_names(&expr.path)
+                .last()
+                .is_some_and(|name| self.widgets.contains(name))
+        {
             self.report(
                 expr.path.span(),
                 "FocusState must not create widgets".into(),
@@ -442,33 +749,13 @@ impl Visit<'_> for Checker<'_> {
         }
         visit::visit_expr_struct(self, expr);
     }
-
-    fn visit_expr_call(&mut self, call: &syn::ExprCall) {
-        if self.role == Role::FocusState
-            && let syn::Expr::Path(func) = &*call.func
-            && func
-                .path
-                .segments
-                .last()
-                .is_some_and(|name| name.ident == "new")
-            && names_widget(&func.path, 2)
-        {
-            self.report(
-                func.path.span(),
-                "FocusState must not create widgets".into(),
-            );
-        }
-        visit::visit_expr_call(self, call);
-    }
 }
 
-/// 後ろから`position`番目のsegmentが`Widget`で終わる型名かどうか。
-fn names_widget(path: &syn::Path, position: usize) -> bool {
+fn path_names(path: &syn::Path) -> Vec<String> {
     path.segments
         .iter()
-        .rev()
-        .nth(position - 1)
-        .is_some_and(|segment| segment.ident.to_string().ends_with("Widget"))
+        .map(|segment| segment.ident.to_string())
+        .collect()
 }
 
 impl Checker<'_> {
@@ -477,6 +764,132 @@ impl Checker<'_> {
             Role::Widget => "Widget",
             Role::FocusState => "FocusState",
             Role::Other => self.layer.name(),
+        }
+    }
+
+    fn unless_test(&mut self, attrs: &[Attribute], visit: impl FnOnce(&mut Self)) {
+        let previous = self.in_test;
+        self.in_test |= test_only(attrs);
+        if !self.in_test {
+            visit(self);
+        }
+        self.in_test = previous;
+    }
+
+    /// 別名を展開したpathの名前の並び。展開できなければ書いたとおりの並び。
+    fn expanded_names(&self, path: &syn::Path) -> Vec<String> {
+        let names = path_names(path);
+        if names.is_empty() {
+            names
+        } else {
+            self.expand(&names).path
+        }
+    }
+
+    /// 式に書いたpathが、Widgetの関連関数による生成か、tuple structとしてのWidgetの生成かどうか。
+    fn creates_widget(&self, expr: &syn::ExprPath) -> bool {
+        let names = self.expanded_names(&expr.path);
+        let Some(last) = names.last() else {
+            return false;
+        };
+        let owner = match &expr.qself {
+            Some(qself) => type_name(&qself.ty).map(|name| {
+                self.expand(std::slice::from_ref(&name))
+                    .path
+                    .last()
+                    .cloned()
+                    .unwrap_or(name)
+            }),
+            None => names.iter().rev().nth(1).cloned(),
+        };
+        self.widgets.contains(last)
+            || owner.is_some_and(|owner| self.widgets.constructs(&owner, last))
+    }
+
+    fn collect_use_tree(&mut self, tree: &UseTree, mut prefix: Vec<String>) {
+        match tree {
+            UseTree::Path(path) => {
+                prefix.push(path.ident.to_string());
+                self.collect_use_tree(&path.tree, prefix);
+            }
+            UseTree::Name(name) => {
+                if name.ident != "self" {
+                    prefix.push(name.ident.to_string());
+                }
+                if let Some(last) = prefix.last().cloned() {
+                    self.collect_alias(last, prefix);
+                }
+            }
+            UseTree::Rename(rename) => {
+                if rename.ident != "self" {
+                    prefix.push(rename.ident.to_string());
+                }
+                self.collect_alias(rename.rename.to_string(), prefix);
+            }
+            UseTree::Glob(_) => {
+                let glob = self.locate(&prefix);
+                self.globs.push(glob);
+            }
+            UseTree::Group(group) => {
+                for tree in &group.items {
+                    self.collect_use_tree(tree, prefix.clone());
+                }
+            }
+        }
+    }
+
+    fn collect_alias(&mut self, name: String, segments: Vec<String>) {
+        if segments.is_empty() || self.in_test {
+            return;
+        }
+        let target = self.locate(&segments);
+        if target != [name.as_str()] {
+            self.aliases.insert(name, target);
+        }
+    }
+
+    /// `crate`、`super`、`self`と子moduleで始まるpathを、今いるmoduleから`crate`からのpathにする。
+    fn locate(&self, segments: &[String]) -> Vec<String> {
+        if let Some(path) = self.resolve_relative(segments) {
+            path
+        } else if segments
+            .first()
+            .is_some_and(|first| self.child_modules.contains(first))
+        {
+            let mut path = self.module.clone();
+            path.extend_from_slice(segments);
+            path
+        } else {
+            segments.to_vec()
+        }
+    }
+
+    /// 先頭の別名を、別名でなくなるまで置き換えてから`locate`する。
+    fn expand(&self, segments: &[String]) -> Expanded {
+        let rest = segments.len().saturating_sub(1);
+        let mut path = segments.to_vec();
+        let mut aliased = false;
+        // 別名どうしが循環していても止まるよう、置き換えの回数を限る。
+        for _ in 0..8 {
+            match path.first().and_then(|first| self.aliases.get(first)) {
+                Some(target) if !matches!(path[0].as_str(), "crate" | "self" | "super") => {
+                    path = target.iter().chain(&path[1..]).cloned().collect();
+                    aliased = true;
+                }
+                _ => break,
+            }
+        }
+        let known = aliased
+            || path.first().is_some_and(|first| {
+                matches!(first.as_str(), "crate" | "$crate" | "self" | "super")
+                    || self.child_modules.contains(first)
+            });
+        let path = self.locate(&path);
+        let alias_target = aliased.then(|| path[..path.len() - rest].to_vec());
+        Expanded {
+            path,
+            alias_target,
+            known,
         }
     }
 
@@ -534,27 +947,53 @@ impl Checker<'_> {
     }
 
     fn check_use(&mut self, segments: &[String], span: Span) {
-        let Some(first) = segments.first() else {
+        if segments.is_empty() {
             return;
-        };
-        let resolved = if let Some(path) = self.resolve_relative(segments) {
-            path
-        } else if self.child_modules.contains(first) {
-            let mut path = self.module.clone();
-            path.extend_from_slice(segments);
-            path
-        } else {
-            segments.to_vec()
-        };
-        self.check_dependency(&resolved, span);
+        }
+        let expanded = self.expand(segments);
+        if !self.alias_already_reported(&expanded) {
+            self.apply(&expanded.path, span);
+        }
     }
 
-    /// 式や型に書いたpath。`use`で取り込んだ名前で始まるものは`use`の側で検査済みとして飛ばす。
+    /// 別名が指すpath自体が規則に反するなら、`use`の側で報告済みなので使う場所では報告しない。
+    fn alias_already_reported(&self, expanded: &Expanded) -> bool {
+        expanded
+            .alias_target
+            .as_ref()
+            .is_some_and(|target| !matches!(self.verdict(target), Verdict::Allowed))
+    }
+
+    /// 式や型に書いたpath。
     fn check_written(&mut self, segments: &[String], span: Span) {
-        if let Some(path) = self.resolve_relative(segments) {
-            self.check_dependency(&path, span);
-        } else if segments.len() > 1 && !self.local_names.contains(&segments[0]) {
-            self.check_dependency(segments, span);
+        if segments.is_empty() {
+            return;
+        }
+        let expanded = self.expand(segments);
+        if expanded.known {
+            if !self.alias_already_reported(&expanded) {
+                self.apply(&expanded.path, span);
+            }
+            return;
+        }
+        // 1語だけのpathは変数などと区別できないので、WidgetとFocusStateで禁じた名前だけを見る。
+        if segments.len() == 1 {
+            if let Some(message) = self.forbidden_item(segments) {
+                self.report(span, message);
+            }
+            return;
+        }
+        if self.apply(segments, span) {
+            return;
+        }
+        for glob in self.globs.clone() {
+            let glob = self.expand(&glob).path;
+            if matches!(self.verdict(&glob), Verdict::Allowed) {
+                let path: Vec<String> = glob.iter().chain(segments).cloned().collect();
+                if self.apply(&path, span) {
+                    return;
+                }
+            }
         }
     }
 
@@ -603,17 +1042,40 @@ impl Checker<'_> {
         }
     }
 
-    fn check_dependency(&mut self, path: &[String], span: Span) {
-        if path.first().is_some_and(|first| first == "crate") {
-            self.check_internal(path, span);
-        } else {
-            self.check_external(path, span);
+    /// 規則に反していれば報告し、例外に当たれば記録する。どちらかなら`true`を返す。
+    fn apply(&mut self, path: &[String], span: Span) -> bool {
+        match self.verdict(path) {
+            Verdict::Allowed => false,
+            Verdict::Excepted(index) => {
+                if !self.collecting {
+                    self.findings.used_exceptions.push(index);
+                }
+                true
+            }
+            Verdict::Forbidden(message) => {
+                self.report(span, message);
+                true
+            }
         }
     }
 
-    fn check_internal(&mut self, path: &[String], span: Span) {
+    fn verdict(&self, path: &[String]) -> Verdict {
+        let verdict = if path.first().is_some_and(|first| first == "crate") {
+            self.internal_verdict(path)
+        } else {
+            self.external_verdict(path)
+        };
+        match verdict {
+            Verdict::Allowed => self
+                .forbidden_item(path)
+                .map_or(Verdict::Allowed, Verdict::Forbidden),
+            verdict => verdict,
+        }
+    }
+
+    fn internal_verdict(&self, path: &[String]) -> Verdict {
         let Some(target) = path.get(1).and_then(|name| Layer::of_module(name)) else {
-            return;
+            return Verdict::Allowed;
         };
         let shown = path.join("::");
         if target != self.layer
@@ -622,64 +1084,98 @@ impl Checker<'_> {
                 .allowed()
                 .is_some_and(|allowed| !allowed.contains(&target))
         {
-            let message = format!(
+            return Verdict::Forbidden(format!(
                 "{} must not depend on {} ({shown})",
                 self.layer.name(),
                 target.name()
-            );
-            self.report(span, message);
-            return;
+            ));
         }
-        let (forbidden_layers, forbidden_items): (&[Layer], &[&str]) = match self.role {
-            Role::Widget => (&[Platform, Usecases], &["Dispatcher", "RequestSink"]),
-            Role::FocusState => (
-                &[Stores, Entities, Usecases, Clients, I18n],
-                &["RequestSink"],
-            ),
-            Role::Other => (&[], &[]),
+        let forbidden_layers: &[Layer] = match self.role {
+            Role::Widget => &[Platform, Usecases],
+            Role::FocusState => &[Stores, Entities, Usecases, Clients, I18n],
+            Role::Other => &[],
         };
         if forbidden_layers.contains(&target) {
-            let message = format!(
+            return Verdict::Forbidden(format!(
                 "{} must not depend on {} ({shown})",
                 self.role_name(),
                 target.name()
-            );
-            self.report(span, message);
-        } else if let Some(item) = path
-            .iter()
-            .find(|segment| forbidden_items.contains(&segment.as_str()))
-        {
-            let message = format!("{} must not use {item} ({shown})", self.role_name());
-            self.report(span, message);
+            ));
         }
+        if self.layer.common()
+            && let Some((_, kind)) = CLIENT_IMPLEMENTATIONS
+                .iter()
+                .find(|(prefix, _)| starts_with_path(path, prefix))
+        {
+            return Verdict::Forbidden(format!(
+                "{} must not depend on {kind} directly ({shown})",
+                self.layer.name()
+            ));
+        }
+        Verdict::Allowed
     }
 
-    fn check_external(&mut self, path: &[String], span: Span) {
-        if !self.layer.common() {
-            return;
-        }
-        let Some((_, kind)) = PLATFORM_DEPENDENCIES
+    fn external_verdict(&self, path: &[String]) -> Verdict {
+        let kind = if !self.layer.common() {
+            None
+        } else if let Some((_, kind)) = PLATFORM_DEPENDENCIES
             .iter()
             .find(|(prefix, _)| starts_with_path(path, prefix))
-        else {
-            return;
+        {
+            Some(*kind)
+        } else if matches!(
+            path,
+            [std, path_module, ty, function, ..]
+                if std == "std"
+                    && path_module == "path"
+                    && (ty == "Path" || ty == "PathBuf")
+                    && FILESYSTEM_PATH_FUNCTIONS.contains(&function.as_str())
+        ) {
+            Some("filesystem")
+        } else if self.layer.domain()
+            && UI_DEPENDENCIES
+                .iter()
+                .any(|prefix| starts_with_path(path, prefix))
+        {
+            Some("UI")
+        } else {
+            None
+        };
+        let Some(kind) = kind else {
+            return Verdict::Allowed;
         };
         if let Some(index) = self.exceptions.iter().position(|exception| {
             self.path == Path::new(exception.file) && starts_with_path(path, exception.target)
         }) {
-            self.findings.used_exceptions.push(index);
-            return;
+            return Verdict::Excepted(index);
         }
-        let message = format!(
+        Verdict::Forbidden(format!(
             "{} must not depend on {kind} directly ({})",
             self.layer.name(),
             path.join("::")
-        );
-        self.report(span, message);
+        ))
+    }
+
+    /// WidgetとFocusStateで禁じた型の名前を含むか。名前だけで判定するのでglobの先でも見つかる。
+    fn forbidden_item(&self, path: &[String]) -> Option<String> {
+        let forbidden_items: &[&str] = match self.role {
+            Role::Widget => &["Dispatcher", "RequestSink"],
+            Role::FocusState => &["RequestSink"],
+            Role::Other => &[],
+        };
+        path.iter()
+            .find(|segment| forbidden_items.contains(&segment.as_str()))
+            .map(|item| {
+                format!(
+                    "{} must not use {item} ({})",
+                    self.role_name(),
+                    path.join("::")
+                )
+            })
     }
 
     fn report(&mut self, span: Span, message: String) {
-        if self.in_test {
+        if self.in_test || self.collecting {
             return;
         }
         let start = span.start();
@@ -991,13 +1487,27 @@ fn f(d: &mut D) { d.dispatch(action); }
 
     #[test]
     fn keeps_store_entities_strings_and_widgets_out_of_focus_states() {
-        let found = errors(
-            "src/components/issue/focus_state.rs",
-            r#"use crate::stores::Store;
+        let found = check(
+            &[
+                (
+                    "src/components/issue/widget.rs",
+                    r#"pub struct HeaderWidget { lines: u16 }
+impl Widget for HeaderWidget { fn render(self, area: Rect, buf: &mut Buffer) {} }
+pub struct BodyWidget;
+impl BodyWidget { pub fn new() -> Self { Self } }
+impl<'a> Widget for &'a BodyWidget { fn render(self, area: Rect, buf: &mut Buffer) {} }
+"#,
+                ),
+                (
+                    "src/components/issue/focus_state.rs",
+                    r#"use crate::stores::Store;
 use crate::entities::Issue;
 use crate::i18n::tr;
 fn f() { let _ = HeaderWidget { lines: 1 }; let _ = super::widget::BodyWidget::new(); }
 "#,
+                ),
+            ],
+            &[],
         );
         assert_eq!(
             found,
@@ -1021,6 +1531,248 @@ fn f(width: u16) -> u16 { PropertyWidget::right_column_x(width) + PropertyWidget
         assert_eq!(
             errors("src/components/issue/focus_state.rs", source),
             Vec::<String>::new()
+        );
+    }
+
+    #[test]
+    fn reports_ui_dependencies_of_domain_layers() {
+        assert_eq!(
+            check(
+                &[
+                    ("src/entities/a.rs", "use ratatui::widgets::Widget;"),
+                    ("src/vos/a.rs", "fn f(area: ratatui::layout::Rect) {}"),
+                    ("src/stores/a.rs", "use ratatui::style::Color;"),
+                ],
+                &[]
+            ),
+            [
+                "src/entities/a.rs:1:23: entities must not depend on UI directly (ratatui::widgets::Widget)",
+                "src/vos/a.rs:1:12: vos must not depend on UI directly (ratatui::layout::Rect)",
+            ]
+        );
+    }
+
+    #[test]
+    fn follows_crate_std_and_extern_crate_aliases() {
+        let found = check(
+            &[
+                (
+                    "src/clients/a.rs",
+                    "use crate as app; use app::stores::Store;",
+                ),
+                (
+                    "src/usecases/a.rs",
+                    "use crate as app; fn f() -> app::components::App { todo!() }",
+                ),
+                (
+                    "src/entities/a.rs",
+                    "use std as s; fn f() { s::process::exit(1); }",
+                ),
+                (
+                    "src/stores/a.rs",
+                    "extern crate tokio as rt; fn f() { rt::spawn(async {}); }",
+                ),
+            ],
+            &[],
+        );
+        assert_eq!(
+            found,
+            [
+                "src/clients/a.rs:1:36: clients must not depend on stores (crate::stores::Store)",
+                "src/usecases/a.rs:1:29: usecases must not depend on components (crate::components::App)",
+                "src/entities/a.rs:1:24: entities must not depend on process directly (std::process::exit)",
+                "src/stores/a.rs:1:14: stores must not depend on Tokio directly (tokio)",
+            ]
+        );
+    }
+
+    #[test]
+    fn reports_a_forbidden_alias_once_where_it_is_imported() {
+        assert_eq!(
+            errors(
+                "src/usecases/a.rs",
+                "use crate::components as ui; fn f() -> ui::App { ui::App::new() }"
+            ),
+            ["src/usecases/a.rs:1:12: usecases must not depend on components (crate::components)"]
+        );
+    }
+
+    #[test]
+    fn expands_paths_through_crate_and_external_globs() {
+        let found = check(
+            &[
+                (
+                    "src/usecases/a.rs",
+                    "use crate::*; fn f() -> components::App { todo!() }",
+                ),
+                (
+                    "src/stores/a.rs",
+                    "use std::*; fn f() { let _ = fs::read(\"x\"); }",
+                ),
+            ],
+            &[],
+        );
+        assert_eq!(
+            found,
+            [
+                "src/usecases/a.rs:1:25: usecases must not depend on components (crate::components::App)",
+                "src/stores/a.rs:1:30: stores must not depend on filesystem directly (std::fs::read)",
+            ]
+        );
+    }
+
+    #[test]
+    fn reports_client_implementations_in_common_layers() {
+        let found = check(
+            &[
+                (
+                    "src/usecases/a.rs",
+                    "fn f() { crate::clients::redmine::default::DefaultRedmineClient::new(\"x\", \"y\"); }",
+                ),
+                (
+                    "src/usecases/c.rs",
+                    "use crate::clients::redmine::DefaultRedmineClient;",
+                ),
+                (
+                    "src/components/issue/widget.rs",
+                    "fn f() { crate::clients::local_file::native::NativeTempDir::create(); }",
+                ),
+                (
+                    "src/usecases/b.rs",
+                    "use crate::clients::redmine::demo::DemoRedmineClient;",
+                ),
+                (
+                    "src/entry/native.rs",
+                    "use crate::clients::redmine::DefaultRedmineClient;",
+                ),
+            ],
+            &[],
+        );
+        assert_eq!(
+            found,
+            [
+                "src/usecases/a.rs:1:10: usecases must not depend on HTTP implementation directly (crate::clients::redmine::default::DefaultRedmineClient::new)",
+                "src/usecases/c.rs:1:30: usecases must not depend on HTTP implementation directly (crate::clients::redmine::DefaultRedmineClient)",
+                "src/components/issue/widget.rs:1:10: components must not depend on filesystem directly (crate::clients::local_file::native::NativeTempDir::create)",
+                "src/usecases/b.rs:1:36: usecases must not depend on client implementation directly (crate::clients::redmine::demo::DemoRedmineClient)",
+            ]
+        );
+    }
+
+    #[test]
+    fn keeps_dispatch_out_of_widgets_behind_globs_and_associated_calls() {
+        let found = errors(
+            "src/components/issue/widget.rs",
+            r#"use crate::stores::*;
+use crate::components::*;
+fn f(d: &mut Dispatcher, s: &mut RequestSink, a: Action) { Dispatcher::dispatch(d, a); }
+"#,
+        );
+        assert_eq!(
+            found,
+            [
+                "src/components/issue/widget.rs:3:14: Widget must not use Dispatcher (Dispatcher)",
+                "src/components/issue/widget.rs:3:34: Widget must not use RequestSink (RequestSink)",
+                "src/components/issue/widget.rs:3:60: Widget must not use Dispatcher (Dispatcher::dispatch)",
+                "src/components/issue/widget.rs:3:72: Widget must not dispatch actions",
+            ]
+        );
+    }
+
+    #[test]
+    fn reports_filesystem_queries_through_path_types() {
+        let found = errors(
+            "src/components/issue/focus_state.rs",
+            r#"use std::path::PathBuf;
+fn f(p: &std::path::Path, q: &PathBuf) { std::path::Path::exists(p); PathBuf::metadata(q); }
+fn g(p: &std::path::Path) -> &std::path::Path { std::path::Path::new("x") }
+use std::os::unix::fs::PermissionsExt;
+"#,
+        );
+        assert_eq!(
+            found,
+            [
+                "src/components/issue/focus_state.rs:2:42: components must not depend on filesystem directly (std::path::Path::exists)",
+                "src/components/issue/focus_state.rs:2:70: components must not depend on filesystem directly (std::path::PathBuf::metadata)",
+                "src/components/issue/focus_state.rs:4:24: components must not depend on filesystem directly (std::os::unix::fs::PermissionsExt)",
+            ]
+        );
+    }
+
+    #[test]
+    fn skips_test_only_members_fields_and_statements() {
+        let source = r#"
+struct A {
+    #[cfg(test)]
+    field: crate::components::App,
+}
+enum E {
+    #[cfg(test)]
+    Variant(crate::components::App),
+}
+impl A {
+    #[cfg(test)]
+    fn helper() -> crate::components::App { todo!() }
+}
+trait T {
+    #[cfg(test)]
+    fn sample() -> crate::components::App;
+}
+fn f(x: u8) {
+    #[cfg(test)]
+    let _x: crate::components::App = todo!();
+    #[cfg(test)]
+    crate::components::App::new();
+    match x {
+        #[cfg(test)]
+        0 => crate::components::App::new(),
+        _ => {}
+    }
+}
+"#;
+        assert_eq!(errors("src/usecases/a.rs", source), Vec::<String>::new());
+    }
+
+    #[test]
+    fn reports_widgets_created_in_focus_states_by_what_implements_widget() {
+        let found = check(
+            &[
+                (
+                    "src/widgets/gutter.rs",
+                    r#"pub struct Gutter;
+impl Gutter { pub fn line() -> Self { Gutter } pub fn width() -> u16 { 2 } }
+impl Widget for Gutter { fn render(self, area: Rect, buf: &mut Buffer) {} }
+"#,
+                ),
+                (
+                    "src/components/issue/widget.rs",
+                    r#"#[derive(Default)]
+pub struct SectionHeader;
+impl Widget for SectionHeader { fn render(self, area: Rect, buf: &mut Buffer) {} }
+pub struct NewIssueBody<'a>(&'a str);
+impl<'a> NewIssueBody<'a> { pub fn new(text: &'a str) -> NewIssueBody<'a> { NewIssueBody(text) } }
+impl<'a> StatefulWidget for NewIssueBody<'a> { type State = (); }
+"#,
+                ),
+                (
+                    "src/components/issue/focus_state.rs",
+                    r#"use crate::widgets::gutter::Gutter as G;
+use super::widget::{NewIssueBody, SectionHeader};
+fn f() -> u16 { let _ = G::line(); let _ = SectionHeader::default(); G::width() }
+fn g() { let _ = <NewIssueBody>::new("x"); let _ = NewIssueBody("x"); }
+"#,
+                ),
+            ],
+            &[],
+        );
+        assert_eq!(
+            found,
+            [
+                "src/components/issue/focus_state.rs:3:25: FocusState must not create widgets",
+                "src/components/issue/focus_state.rs:3:44: FocusState must not create widgets",
+                "src/components/issue/focus_state.rs:4:18: FocusState must not create widgets",
+                "src/components/issue/focus_state.rs:4:52: FocusState must not create widgets",
+            ]
         );
     }
 }
