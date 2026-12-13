@@ -4961,6 +4961,7 @@ dependencies = [
  "fixture-data",
  "fluent-syntax",
  "proc-macro2",
+ "pulldown-cmark",
  "sha2 0.11.1",
  "syn 2.0.114",
  "walkdir",

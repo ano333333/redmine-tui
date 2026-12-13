@@ -4,6 +4,7 @@ use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Component, Path, PathBuf};
 
+use pulldown_cmark::{Event, LinkType, Options, Parser, Tag, TagEnd};
 use walkdir::WalkDir;
 
 const DOCS_DIR: &str = "docs";
@@ -39,44 +40,19 @@ pub(crate) fn check_docs(args: Vec<String>) -> Result<(), String> {
     if !Path::new(DOCS_DIR).is_dir() {
         return Err("run check-docs from the workspace root".into());
     }
-    let mut stems = BTreeSet::new();
+    let mut files = BTreeSet::new();
     for entry in WalkDir::new(DOCS_DIR)
         .into_iter()
         .filter_entry(|entry| !entry.path().starts_with(ASSETS_DIR))
     {
         let entry = entry.map_err(|err| err.to_string())?;
-        let path = entry.path();
-        if path
-            .extension()
-            .is_some_and(|ext| ext == "md" || ext == "html")
-        {
-            stems.insert(path.with_extension(""));
-        }
+        files.insert(entry.into_path());
     }
 
-    let mut problems = Vec::new();
+    let (stems, mut problems) = pair_files(&files);
     for stem in stems {
-        let markdown_path = stem.with_extension("md");
-        let html_path = stem.with_extension("html");
-        let (markdown, html) = match (read(&markdown_path)?, read(&html_path)?) {
-            (Some(markdown), Some(html)) => (markdown, html),
-            (Some(_), None) => {
-                problems.push(format!(
-                    "{}: missing {}",
-                    markdown_path.display(),
-                    html_path.display()
-                ));
-                continue;
-            }
-            (None, _) => {
-                problems.push(format!(
-                    "{}: missing {}",
-                    html_path.display(),
-                    markdown_path.display()
-                ));
-                continue;
-            }
-        };
+        let markdown = read(&with_suffix(&stem, "md"))?;
+        let html = read(&with_suffix(&stem, "html"))?;
         problems.extend(check_pair(&stem, &markdown, &html, &|path: &Path| {
             path.exists()
         }));
@@ -89,13 +65,48 @@ pub(crate) fn check_docs(args: Vec<String>) -> Result<(), String> {
     }
 }
 
-fn read(path: &Path) -> Result<Option<String>, String> {
-    if !path.exists() {
-        return Ok(None);
+/// Markdown と HTML が両方ある拡張子抜きのパスと、片方しかないファイルの報告を返す。
+fn pair_files(files: &BTreeSet<PathBuf>) -> (Vec<PathBuf>, Vec<String>) {
+    let stems: BTreeSet<PathBuf> = files
+        .iter()
+        .filter(|path| {
+            path.extension()
+                .is_some_and(|ext| ext == "md" || ext == "html")
+        })
+        .map(|path| path.with_extension(""))
+        .collect();
+    let mut pairs = Vec::new();
+    let mut problems = Vec::new();
+    for stem in stems {
+        let markdown = with_suffix(&stem, "md");
+        let html = with_suffix(&stem, "html");
+        match (files.contains(&markdown), files.contains(&html)) {
+            (true, true) => pairs.push(stem),
+            (true, false) => problems.push(format!(
+                "{}: missing {}",
+                markdown.display(),
+                html.display()
+            )),
+            _ => problems.push(format!(
+                "{}: missing {}",
+                html.display(),
+                markdown.display()
+            )),
+        }
     }
-    fs::read_to_string(path)
-        .map(Some)
-        .map_err(|err| format!("failed to read {}: {err}", path.display()))
+    (pairs, problems)
+}
+
+/// `001.v2` の `.v2` を拡張子として置き換えないよう、末尾に足す。
+fn with_suffix(stem: &Path, extension: &str) -> PathBuf {
+    let mut path = stem.as_os_str().to_owned();
+    path.push(".");
+    path.push(extension);
+    path.into()
+}
+
+fn read(path: &Path) -> Result<String, String> {
+    fs::read_to_string(path).map_err(|err| format!("failed to read {}: {err}", path.display()))
 }
 
 /// `stem` は拡張子を除いたワークスペースからのパスで、リンクの起点と報告の名前に使う。
@@ -105,8 +116,8 @@ fn check_pair(
     html: &str,
     exists: &dyn Fn(&Path) -> bool,
 ) -> Vec<String> {
-    let markdown_label = stem.with_extension("md").display().to_string();
-    let html_label = stem.with_extension("html").display().to_string();
+    let markdown_label = with_suffix(stem, "md").display().to_string();
+    let html_label = with_suffix(stem, "html").display().to_string();
     let dir = stem.parent().unwrap_or(Path::new(""));
     let (markdown_headings, markdown_links) = parse_markdown(markdown);
     let page = parse_html(html);
@@ -115,11 +126,10 @@ fn check_pair(
     if let Some(problem) = compare_headings(&markdown_headings, &page.headings) {
         problems.push(format!("{html_label}: {problem}"));
     }
-    if !page
-        .stylesheets
-        .iter()
-        .any(|href| resolve(dir, href) == Path::new(STYLESHEET))
-    {
+    if !page.stylesheets.iter().any(|href| {
+        local_target(href).and_then(|target| resolve(dir, target))
+            == Some(PathBuf::from(STYLESHEET))
+    }) {
         problems.push(format!("{html_label}: does not load {STYLESHEET}"));
     }
     if page.has_style {
@@ -132,10 +142,17 @@ fn check_pair(
         (&html_label, &page.links),
     ] {
         for link in links {
-            if let Some(target) = local_target(link)
-                && !exists(&resolve(dir, target))
-            {
-                problems.push(format!("{label}: link target `{link}` does not exist"));
+            let Some(target) = local_target(link) else {
+                continue;
+            };
+            match resolve(dir, target) {
+                None => problems.push(format!(
+                    "{label}: link target `{link}` leaves the workspace"
+                )),
+                Some(path) if !exists(&path) => {
+                    problems.push(format!("{label}: link target `{link}` does not exist"));
+                }
+                Some(_) => {}
             }
         }
     }
@@ -170,97 +187,79 @@ fn local_target(link: &str) -> Option<&str> {
     (!path.is_empty() && !has_scheme && !path.starts_with("//")).then_some(path)
 }
 
-fn resolve(dir: &Path, target: &str) -> PathBuf {
+/// ワークスペースの外へ出る `..` を含むと `None`。
+fn resolve(dir: &Path, target: &str) -> Option<PathBuf> {
     let mut resolved = PathBuf::new();
     for component in dir.join(target).components() {
         match component {
             Component::ParentDir => {
-                resolved.pop();
+                if !resolved.pop() {
+                    return None;
+                }
             }
             Component::CurDir => {}
             other => resolved.push(other),
         }
     }
-    resolved
+    Some(resolved)
 }
 
-/// コードブロックとコードスパンの中の見出しやリンクは読まない。
+/// 見出しは HTML に表示される文字列、リンクは参照定義を含めて文書中の順に返す。
 fn parse_markdown(source: &str) -> (Vec<Heading>, Vec<String>) {
+    let options =
+        Options::ENABLE_TABLES | Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TASKLISTS;
+    let parser = Parser::new_ext(source, options).into_offset_iter();
+    // 参照形式のリンクは定義の側で確かめ、使われていない定義の参照先も検査する。
+    let mut links: Vec<(usize, String)> = parser
+        .reference_definitions()
+        .iter()
+        .map(|(_, definition)| (definition.span.start, definition.dest.to_string()))
+        .collect();
     let mut headings = Vec::new();
-    let mut links = Vec::new();
-    let mut fence: Option<&str> = None;
-    for line in source.lines() {
-        let trimmed = line.trim_start();
-        if let Some(marker) = fence {
-            if trimmed.starts_with(marker) {
-                fence = None;
+    let mut heading: Option<Heading> = None;
+    for (event, range) in parser {
+        match event {
+            Event::Start(Tag::Heading { level, .. }) => {
+                heading = Some(Heading {
+                    level: level as usize,
+                    text: String::new(),
+                });
             }
-            continue;
-        }
-        if let Some(marker) = ["```", "~~~"].into_iter().find(|m| trimmed.starts_with(m)) {
-            fence = Some(marker);
-            continue;
-        }
-        let level = line.chars().take_while(|&c| c == '#').count();
-        if (1..=6).contains(&level) && line[level..].starts_with(' ') {
-            let content = line[level..].trim().trim_end_matches('#').trim_end();
-            headings.push(Heading {
-                level,
-                text: normalize(&markdown_inline_text(content)),
-            });
-        }
-        let text = without_code_spans(line);
-        let mut rest = text.as_str();
-        while let Some(start) = rest.find("](") {
-            rest = &rest[start + 2..];
-            let end = rest.find(')').unwrap_or(rest.len());
-            let target = rest[..end].split_whitespace().next().unwrap_or_default();
-            links.push(target.trim_matches(['<', '>']).to_string());
-            rest = &rest[end..];
-        }
-    }
-    (headings, links)
-}
-
-/// コードスパンの中身をリンクとして読まないよう、中身を空白で伏せる。
-fn without_code_spans(line: &str) -> String {
-    let mut result = String::new();
-    let mut in_code = false;
-    for c in line.chars() {
-        if c == '`' {
-            in_code = !in_code;
-            result.push(c);
-        } else if in_code {
-            result.push(' ');
-        } else {
-            result.push(c);
-        }
-    }
-    result
-}
-
-/// 見出しをHTMLで表示される文字列に寄せる。強調とリンクのURL、エスケープの `\` を除く。
-fn markdown_inline_text(source: &str) -> String {
-    let mut text = String::new();
-    let mut chars = source.chars().peekable();
-    let mut in_code = false;
-    while let Some(c) = chars.next() {
-        match c {
-            '`' => in_code = !in_code,
-            _ if in_code => text.push(c),
-            '\\' => text.extend(chars.next()),
-            '*' | '[' => {}
-            ']' if chars.peek() == Some(&'(') => {
-                for c in chars.by_ref() {
-                    if c == ')' {
-                        break;
-                    }
+            Event::End(TagEnd::Heading(_)) => {
+                if let Some(mut finished) = heading.take() {
+                    finished.text = normalize(&finished.text);
+                    headings.push(finished);
                 }
             }
-            _ => text.push(c),
+            Event::Text(text) | Event::Code(text) => {
+                if let Some(heading) = &mut heading {
+                    heading.text.push_str(&text);
+                }
+            }
+            Event::SoftBreak | Event::HardBreak => {
+                if let Some(heading) = &mut heading {
+                    heading.text.push(' ');
+                }
+            }
+            Event::Start(
+                Tag::Link {
+                    link_type,
+                    dest_url,
+                    ..
+                }
+                | Tag::Image {
+                    link_type,
+                    dest_url,
+                    ..
+                },
+            ) if matches!(link_type, LinkType::Inline | LinkType::Autolink) => {
+                links.push((range.start, dest_url.to_string()));
+            }
+            _ => {}
         }
     }
-    text
+    links.sort_by_key(|(offset, _)| *offset);
+    (headings, links.into_iter().map(|(_, link)| link).collect())
 }
 
 fn parse_html(source: &str) -> HtmlPage {
@@ -272,9 +271,8 @@ fn parse_html(source: &str) -> HtmlPage {
             rest = comment.find("-->").map_or("", |end| &comment[end + 3..]);
             continue;
         }
-        let end = rest.find('>').unwrap_or(rest.len() - 1);
-        let tag = &rest[1..end];
-        rest = &rest[end + 1..];
+        let (tag, after) = split_tag(&rest[1..]);
+        rest = after;
         let name: String = tag
             .chars()
             .take_while(|c| c.is_ascii_alphanumeric())
@@ -287,6 +285,11 @@ fn parse_html(source: &str) -> HtmlPage {
                 .find(|(name, _)| name == key)
                 .map(|(_, value)| value.as_str())
         };
+        // 中身が文書として描画されない要素は、開始タグごと読み飛ばす。
+        if matches!(name.as_str(), "script" | "template") {
+            rest = skip_past_end_tag(rest, &name);
+            continue;
+        }
         page.links.extend(
             attributes
                 .iter()
@@ -294,8 +297,17 @@ fn parse_html(source: &str) -> HtmlPage {
                 .map(|(_, value)| value.clone()),
         );
         match name.as_str() {
-            "style" => page.has_style = true,
-            "link" if attribute("rel") == Some("stylesheet") => {
+            "style" => {
+                page.has_style = true;
+                rest = skip_past_end_tag(rest, "style");
+            }
+            "link"
+                if attribute("disabled").is_none()
+                    && attribute("rel").is_some_and(|rel| {
+                        rel.split_whitespace()
+                            .any(|token| token.eq_ignore_ascii_case("stylesheet"))
+                    }) =>
+            {
                 page.stylesheets
                     .extend(attribute("href").map(str::to_string));
             }
@@ -311,6 +323,28 @@ fn parse_html(source: &str) -> HtmlPage {
         }
     }
     page
+}
+
+/// `<` の直後から、引用符の外にある最初の `>` までをタグとして切り出す。
+fn split_tag(source: &str) -> (&str, &str) {
+    let mut quote = None;
+    for (index, c) in source.char_indices() {
+        match (quote, c) {
+            (None, '"' | '\'') => quote = Some(c),
+            (Some(open), _) if open == c => quote = None,
+            (None, '>') => return (&source[..index], &source[index + 1..]),
+            _ => {}
+        }
+    }
+    (source, "")
+}
+
+fn skip_past_end_tag<'a>(source: &'a str, name: &str) -> &'a str {
+    let end_tag = format!("</{name}");
+    match source.to_ascii_lowercase().find(&end_tag) {
+        Some(start) => split_tag(&source[start + 1..]).1,
+        None => "",
+    }
 }
 
 fn parse_attributes(source: &str) -> Vec<(String, String)> {
@@ -351,25 +385,40 @@ fn parse_attributes(source: &str) -> Vec<(String, String)> {
 
 fn html_text(source: &str) -> String {
     let mut text = String::new();
-    let mut in_tag = false;
-    for c in source.chars() {
-        match c {
-            '<' => in_tag = true,
-            '>' => in_tag = false,
-            _ if !in_tag => text.push(c),
-            _ => {}
-        }
+    let mut rest = source;
+    while let Some(start) = rest.find('<') {
+        text.push_str(&rest[..start]);
+        rest = split_tag(&rest[start + 1..]).1;
     }
+    text.push_str(rest);
     decode_entities(&text)
 }
 
+/// 名前付き文字参照の表を持たないため、`&...;` を1つずつ pulldown-cmark に渡し、Markdown 側と同じ表でデコードする。
 fn decode_entities(source: &str) -> String {
-    source
-        .replace("&lt;", "<")
-        .replace("&gt;", ">")
-        .replace("&quot;", "\"")
-        .replace("&#39;", "'")
-        .replace("&amp;", "&")
+    let mut decoded = String::new();
+    let mut rest = source;
+    while let Some(start) = rest.find('&') {
+        decoded.push_str(&rest[..start]);
+        rest = &rest[start..];
+        let reference = rest[1..]
+            .find(|c: char| !(c.is_ascii_alphanumeric() || c == '#'))
+            .filter(|&end| rest[1 + end..].starts_with(';'))
+            .map(|end| &rest[..end + 2]);
+        let Some(reference) = reference else {
+            decoded.push('&');
+            rest = &rest[1..];
+            continue;
+        };
+        for event in Parser::new(reference) {
+            if let Event::Text(text) = event {
+                decoded.push_str(&text);
+            }
+        }
+        rest = &rest[reference.len()..];
+    }
+    decoded.push_str(rest);
+    decoded
 }
 
 fn normalize(text: &str) -> String {
@@ -399,6 +448,7 @@ mod tests {
             Path::new("docs/adrs/002.md"),
             Path::new("docs/adrs/002.html"),
             Path::new("docs/assets/doc.css"),
+            Path::new("README.md"),
         ];
         check_pair(
             Path::new("docs/adrs/001"),
@@ -506,6 +556,159 @@ mod tests {
                 )
             )
             .is_empty()
+        );
+    }
+
+    #[test]
+    fn reports_broken_reference_links() {
+        assert_eq!(
+            problems(
+                &format!("{MARKDOWN}\nSee [ADR 3][adr].\n\n[adr]: 003.md\n"),
+                HTML
+            ),
+            ["docs/adrs/001.md: link target `003.md` does not exist"]
+        );
+    }
+
+    #[test]
+    fn reports_setext_headings_missing_from_the_html() {
+        assert_eq!(
+            problems(&format!("{MARKDOWN}\nContext\n-------\n"), HTML),
+            ["docs/adrs/001.html: heading 3 is nothing, but the markdown has h2 `Context`"]
+        );
+    }
+
+    #[test]
+    fn reports_indented_headings_missing_from_the_html() {
+        assert_eq!(
+            problems(&format!("{MARKDOWN}\n   ## Context\n"), HTML),
+            ["docs/adrs/001.html: heading 3 is nothing, but the markdown has h2 `Context`"]
+        );
+    }
+
+    #[test]
+    fn reports_broken_links_after_a_quoted_greater_than_sign() {
+        assert_eq!(
+            problems(
+                MARKDOWN,
+                &HTML.replace(
+                    "</body>",
+                    "<a title=\"x > y\" href=\"003.html\">c</a></body>"
+                )
+            ),
+            ["docs/adrs/001.html: link target `003.html` does not exist"]
+        );
+    }
+
+    #[test]
+    fn reports_links_that_leave_the_workspace() {
+        assert_eq!(
+            problems(
+                &format!("{MARKDOWN}\n[readme](../../../README.md)\n"),
+                &HTML.replace("</body>", "<a href=\"../../../README.md\">r</a></body>")
+            ),
+            [
+                "docs/adrs/001.md: link target `../../../README.md` leaves the workspace",
+                "docs/adrs/001.html: link target `../../../README.md` leaves the workspace",
+            ]
+        );
+    }
+
+    #[test]
+    fn disabled_stylesheets_do_not_count_as_loading_the_shared_stylesheet() {
+        assert_eq!(
+            problems(MARKDOWN, &HTML.replace("<link ", "<link disabled ")),
+            ["docs/adrs/001.html: does not load docs/assets/doc.css"]
+        );
+    }
+
+    #[test]
+    fn stylesheets_inside_templates_do_not_count_as_loading_the_shared_stylesheet() {
+        assert_eq!(
+            problems(
+                MARKDOWN,
+                &HTML
+                    .replace("<link ", "<template><link ")
+                    .replace("doc.css\" />", "doc.css\" /></template>")
+            ),
+            ["docs/adrs/001.html: does not load docs/assets/doc.css"]
+        );
+    }
+
+    #[test]
+    fn closing_hashes_need_a_preceding_space() {
+        assert!(
+            problems(
+                &format!("{MARKDOWN}\n## C#\n"),
+                &HTML.replace("</body>", "<h2>C#</h2></body>")
+            )
+            .is_empty()
+        );
+    }
+
+    #[test]
+    fn underscore_emphasis_is_removed_from_headings() {
+        assert!(
+            problems(
+                &format!("{MARKDOWN}\n## _Draft_ note\n"),
+                &HTML.replace("</body>", "<h2><em>Draft</em> note</h2></body>")
+            )
+            .is_empty()
+        );
+    }
+
+    #[test]
+    fn a_longer_fence_is_not_closed_by_a_shorter_one() {
+        assert!(
+            problems(
+                &format!("{MARKDOWN}\n````md\n```sh\n# not a heading\n```\n````\n"),
+                HTML
+            )
+            .is_empty()
+        );
+    }
+
+    #[test]
+    fn character_references_in_html_headings_are_decoded() {
+        assert!(
+            problems(
+                &format!("{MARKDOWN}\n## A → B → C\n"),
+                &HTML.replace("</body>", "<h2>A &rarr; B &#x2192; C</h2></body>")
+            )
+            .is_empty()
+        );
+    }
+
+    #[test]
+    fn the_shared_stylesheet_may_have_a_query() {
+        assert!(problems(MARKDOWN, &HTML.replace("doc.css", "doc.css?v=2")).is_empty());
+    }
+
+    #[test]
+    fn headings_inside_markdown_html_comments_are_ignored() {
+        assert!(problems(&format!("{MARKDOWN}\n<!--\n## Draft\n-->\n"), HTML).is_empty());
+    }
+
+    #[test]
+    fn dotted_file_names_pair_with_their_own_counterpart() {
+        let files = [
+            "docs/adrs/001.md",
+            "docs/adrs/001.html",
+            "docs/adrs/001.v2.md",
+            "docs/adrs/002.v2.md",
+            "docs/adrs/002.v2.html",
+        ]
+        .map(PathBuf::from)
+        .into();
+        assert_eq!(
+            pair_files(&files),
+            (
+                vec![
+                    PathBuf::from("docs/adrs/001"),
+                    PathBuf::from("docs/adrs/002.v2")
+                ],
+                vec!["docs/adrs/001.v2.md: missing docs/adrs/001.v2.html".to_string()]
+            )
         );
     }
 }

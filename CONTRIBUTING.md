@@ -86,7 +86,7 @@ After changing design documents (`docs/architecture` and `docs/adrs/`), run the 
 cargo xtask check-docs
 ```
 
-For Markdown and HTML files under `docs/` (excluding `docs/assets/`), the check confirms that each file has a counterpart with the same name, that headings appear in the same order with the same level and text, and that local link targets exist. HTML files must load `docs/assets/doc.css` and must not contain a `<style>` element. Headings are compared after removing inline code and emphasis markers and link URLs. External URLs and in-page anchors are not checked.
+For Markdown and HTML files under `docs/` (excluding `docs/assets/`), the check confirms that each file has a counterpart with the same name, that headings appear in the same order with the same level and text, and that local link targets exist. HTML files must load `docs/assets/doc.css` and must not contain a `<style>` element. A `<link>` with `disabled` and anything inside `<script>` or `<template>` do not count. Markdown is parsed as CommonMark: headings are compared by their rendered text, and reference-style link definitions are checked too. Local links that point outside the repository fail. External URLs and in-page anchors are not checked.
 
 Snapshot tests use `cargo-insta`:
 

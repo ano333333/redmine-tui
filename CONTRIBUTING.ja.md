@@ -86,7 +86,7 @@ cargo xtask check-test-rules
 cargo xtask check-docs
 ```
 
-`docs/assets/` を除く `docs/` の Markdown と HTML について、同名のもう一方があるか、見出しのレベルと文字列が同じ順序で並ぶか、ローカルリンクの参照先があるかを確認します。HTML には `docs/assets/doc.css` の読み込みを求め、`<style>` 要素があると失敗します。見出しはインラインのコードと強調、リンクの URL を除いた文字列で比べます。外部 URL とページ内アンカーの参照先は確認しません。
+`docs/assets/` を除く `docs/` の Markdown と HTML について、同名のもう一方があるか、見出しのレベルと文字列が同じ順序で並ぶか、ローカルリンクの参照先があるかを確認します。HTML には `docs/assets/doc.css` の読み込みを求め、`<style>` 要素があると失敗します。`disabled` を付けた `<link>` と、`<script>`・`<template>` の中身は数えません。Markdown は CommonMark として読み、見出しは表示される文字列で比べ、リンクは参照形式の定義も確かめます。リポジトリの外を指すローカルリンクは失敗します。外部 URL とページ内アンカーの参照先は確認しません。
 
 Snapshot テストには `cargo-insta` を使います。
 
