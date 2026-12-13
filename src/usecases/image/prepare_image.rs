@@ -105,7 +105,7 @@ mod tests {
             key: KEY,
             path: PathBuf::from(PATH),
         });
-        while dispatcher.consume_actinos_len() > 0 {
+        while dispatcher.pending_action_count() > 0 {
             dispatcher.consume_action();
         }
         Rc::new(RefCell::new(dispatcher))

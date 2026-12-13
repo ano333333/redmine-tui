@@ -384,7 +384,7 @@ mod tests {
     fn loaded_dispatcher() -> Dispatcher {
         let mut dispatcher = Dispatcher::new();
         dispatch_sample_masters(&mut dispatcher);
-        while dispatcher.consume_actinos_len() > 0 {
+        while dispatcher.pending_action_count() > 0 {
             dispatcher.consume_action();
         }
         dispatch_loaded_issue(

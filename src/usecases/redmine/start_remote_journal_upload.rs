@@ -375,7 +375,7 @@ pub(super) mod tests {
         for action in actions {
             dispatcher.borrow_mut().dispatch(action);
         }
-        while dispatcher.borrow().consume_actinos_len() > 0 {
+        while dispatcher.borrow().pending_action_count() > 0 {
             dispatcher.borrow_mut().consume_action();
         }
     }

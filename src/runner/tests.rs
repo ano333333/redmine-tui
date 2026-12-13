@@ -170,7 +170,7 @@ fn initial_fetch_request_routes_only_completion_to_worker_channel() {
     };
     start_request(request, dispatcher.clone(), &spawner, client);
 
-    assert_eq!(dispatcher.borrow().consume_actinos_len(), 1);
+    assert_eq!(dispatcher.borrow().pending_action_count(), 1);
     assert_eq!(dispatcher.borrow().store().try_get_issue_state(42), None);
     assert_eq!(
         dispatcher.borrow().store().try_get_issue_fetch_state(42),
@@ -184,12 +184,12 @@ fn initial_fetch_request_routes_only_completion_to_worker_channel() {
             if *id == IssueId::new(42) && issue.issue.id == IssueId::new(42) && issue.journals.is_empty()
     ));
     assert_eq!(
-        dispatcher.borrow().consume_actinos_len(),
+        dispatcher.borrow().pending_action_count(),
         1,
         "the spawned future must not dispatch or consume actions itself"
     );
     dispatcher.borrow_mut().dispatch(completion);
-    while dispatcher.borrow().consume_actinos_len() > 0 {
+    while dispatcher.borrow().pending_action_count() > 0 {
         dispatcher.borrow_mut().consume_action();
     }
     assert!(matches!(
@@ -203,7 +203,7 @@ fn project_page_request_queues_start_loading_and_routes_only_completion_to_worke
     let spawner = TokioBackgroundSpawner::new().unwrap();
     let dispatcher = Rc::new(RefCell::new(Dispatcher::new()));
     crate::test_support::dispatch_sample_masters(&mut dispatcher.borrow_mut());
-    while dispatcher.borrow().consume_actinos_len() > 0 {
+    while dispatcher.borrow().pending_action_count() > 0 {
         dispatcher.borrow_mut().consume_action();
     }
     let mut sink = RequestSink::default();
@@ -231,7 +231,7 @@ fn project_page_request_queues_start_loading_and_routes_only_completion_to_worke
 
     start_request(request, dispatcher.clone(), &spawner, client);
 
-    assert_eq!(dispatcher.borrow().consume_actinos_len(), 1);
+    assert_eq!(dispatcher.borrow().pending_action_count(), 1);
     assert!(
         dispatcher
             .borrow()
@@ -249,7 +249,7 @@ fn project_page_request_queues_start_loading_and_routes_only_completion_to_worke
         }) if project_id == vos::ProjectId::new(1)
             && page == std::num::NonZeroUsize::MIN
     ));
-    assert_eq!(dispatcher.borrow().consume_actinos_len(), 1);
+    assert_eq!(dispatcher.borrow().pending_action_count(), 1);
 }
 
 #[test]
@@ -276,7 +276,7 @@ fn background_completion_panic_is_reported_by_the_main_loop_acceptor() {
     );
 
     assert_eq!(message.as_deref(), Some("worker panic marker"));
-    assert_eq!(dispatcher.borrow().consume_actinos_len(), 1);
+    assert_eq!(dispatcher.borrow().pending_action_count(), 1);
     dispatcher.borrow_mut().consume_action();
     assert_eq!(
         dispatcher.borrow().store().try_get_issue_fetch_state(2),
@@ -503,7 +503,7 @@ fn move_worker_action_dispatches_a_remote_upload_failure() {
     );
 
     assert!(panic_message.is_none());
-    while dispatcher.borrow().consume_actinos_len() > 0 {
+    while dispatcher.borrow().pending_action_count() > 0 {
         dispatcher.borrow_mut().consume_action();
     }
     let dispatcher = dispatcher.borrow();
@@ -548,7 +548,7 @@ fn move_worker_action_dispatches_a_completed_remote_upload() {
     );
 
     assert!(panic_message.is_none());
-    while dispatcher.borrow().consume_actinos_len() > 0 {
+    while dispatcher.borrow().pending_action_count() > 0 {
         dispatcher.borrow_mut().consume_action();
     }
     assert!(matches!(
@@ -579,7 +579,7 @@ fn editor_worker_actions_are_consumed_without_component_updates() {
     );
 
     assert!(panic_message.is_none());
-    assert_eq!(dispatcher.borrow().consume_actinos_len(), 0);
+    assert_eq!(dispatcher.borrow().pending_action_count(), 0);
     assert_eq!(
         dispatcher.borrow().store().try_get_issue_fetch_state(2),
         Some(stores::IssueFetchState::Fetching)
@@ -607,7 +607,7 @@ fn remote_journal_upload_request_routes_the_upload_completion_to_worker_channel(
         client.clone(),
     );
 
-    assert_eq!(dispatcher.borrow().consume_actinos_len(), 1);
+    assert_eq!(dispatcher.borrow().pending_action_count(), 1);
     let completion = recv_actions(&spawner, 1).remove(0);
     assert!(matches!(
         completion,
@@ -693,7 +693,7 @@ fn local_journal_upload_request_routes_the_upload_completion_to_worker_channel()
         client.clone(),
     );
 
-    assert_eq!(dispatcher.borrow().consume_actinos_len(), 1);
+    assert_eq!(dispatcher.borrow().pending_action_count(), 1);
     let completion = recv_actions(&spawner, 1).remove(0);
     let Action::JournalFetched(JournalFetchedAction::CompleteLocalUploadWithFetched {
         issue, ..
@@ -768,7 +768,7 @@ fn loaded_journal_upload_dispatcher() -> Dispatcher {
     for action in crate::test_support::fetch_sample_parent_issue_actions(vec![]) {
         dispatcher.dispatch(action);
     }
-    while dispatcher.consume_actinos_len() > 0 {
+    while dispatcher.pending_action_count() > 0 {
         dispatcher.consume_action();
     }
     dispatcher
@@ -782,7 +782,7 @@ fn edited_remote_journal_dispatcher() -> Dispatcher {
     ) {
         dispatcher.dispatch(action);
     }
-    while dispatcher.consume_actinos_len() > 0 {
+    while dispatcher.pending_action_count() > 0 {
         dispatcher.consume_action();
     }
     dispatcher.dispatch(JournalAction::EditRemoteNotes {
@@ -1269,7 +1269,7 @@ impl PlatformHost for RunnerHost {
                 )
             })
             .collect();
-        let pending_actions = dispatcher.consume_actinos_len();
+        let pending_actions = dispatcher.pending_action_count();
         drop(dispatcher);
         self.draws.push(DrawRecord {
             rendered,
@@ -1312,7 +1312,7 @@ fn quit_event() -> HostEvent {
 async fn run_accepts_completion_events_then_ticks_updates_draws_and_reads_input() {
     let dispatcher = Rc::new(RefCell::new(Dispatcher::new()));
     crate::test_support::dispatch_sample_masters(&mut dispatcher.borrow_mut());
-    while dispatcher.borrow().consume_actinos_len() > 0 {
+    while dispatcher.borrow().pending_action_count() > 0 {
         dispatcher.borrow_mut().consume_action();
     }
     let spawner = CompletionSpawner::from_completions(vec![
@@ -1351,7 +1351,7 @@ async fn run_starts_completion_requests_after_consuming_the_completion_actions()
     dispatcher
         .borrow_mut()
         .dispatch(IssueAction::StartFetching { id: 2.into() });
-    while dispatcher.borrow().consume_actinos_len() > 0 {
+    while dispatcher.borrow().pending_action_count() > 0 {
         dispatcher.borrow_mut().consume_action();
     }
     // 取得中のIssue 2は要求しても起動しないが、FetchFailedを消費した後なら再取得が起動する。
@@ -1412,7 +1412,7 @@ fn drain_requests_does_not_start_a_second_fetch_of_the_same_issue() {
 
     assert!(usecases.requests.is_empty());
     assert_eq!(spawner.spawned.get(), 1);
-    assert_eq!(dispatcher.borrow().consume_actinos_len(), 0);
+    assert_eq!(dispatcher.borrow().pending_action_count(), 0);
 }
 
 #[test]
@@ -1480,7 +1480,7 @@ fn issue_upload_failed_output(message: &str) -> UsecaseOutput {
 async fn run_starts_startup_and_input_requests_before_drawing() {
     let dispatcher = Rc::new(RefCell::new(Dispatcher::new()));
     crate::test_support::dispatch_sample_masters(&mut dispatcher.borrow_mut());
-    while dispatcher.borrow().consume_actinos_len() > 0 {
+    while dispatcher.borrow().pending_action_count() > 0 {
         dispatcher.borrow_mut().consume_action();
     }
     let spawner = CompletionSpawner::from_completions(vec![]);

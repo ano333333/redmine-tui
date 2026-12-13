@@ -75,7 +75,7 @@ mod tests {
         let _future =
             fetch_project_issues_page(dispatcher.clone(), client.clone(), PROJECT_ID, page(1));
 
-        assert_eq!(dispatcher.borrow().consume_actinos_len(), 1);
+        assert_eq!(dispatcher.borrow().pending_action_count(), 1);
         assert!(
             dispatcher
                 .borrow()
@@ -115,7 +115,7 @@ mod tests {
         let second_request_id = consume_start_id(&dispatcher);
 
         assert_ne!(second_request_id, first_request_id);
-        assert_eq!(dispatcher.borrow().consume_actinos_len(), 0);
+        assert_eq!(dispatcher.borrow().pending_action_count(), 0);
         assert_eq!(
             dispatcher
                 .borrow()
@@ -142,7 +142,7 @@ mod tests {
         let second_request_id = consume_start_id(&dispatcher);
 
         assert_ne!(second_request_id, first_request_id);
-        assert_eq!(dispatcher.borrow().consume_actinos_len(), 0);
+        assert_eq!(dispatcher.borrow().pending_action_count(), 0);
         assert_eq!(
             dispatcher
                 .borrow()
@@ -176,7 +176,7 @@ mod tests {
         let second_request_id = consume_start_id(&dispatcher);
 
         assert_ne!(second_request_id, first_request_id);
-        assert_eq!(dispatcher.borrow().consume_actinos_len(), 0);
+        assert_eq!(dispatcher.borrow().pending_action_count(), 0);
         assert_eq!(
             dispatcher
                 .borrow()

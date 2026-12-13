@@ -209,7 +209,7 @@ mod tests {
     }
 
     fn consume_all(dispatcher: &mut Dispatcher) {
-        while dispatcher.consume_actinos_len() > 0 {
+        while dispatcher.pending_action_count() > 0 {
             dispatcher.consume_action();
         }
     }
@@ -527,7 +527,7 @@ mod tests {
                 Some(EventProcessResult::ComputedPropertyNotEditable { property })
                     if property == expected
             ));
-            assert_eq!(dispatcher.borrow().consume_actinos_len(), 0);
+            assert_eq!(dispatcher.borrow().pending_action_count(), 0);
         }
     }
 
@@ -541,7 +541,7 @@ mod tests {
             result,
             Some(EventProcessResult::OpenPriorityPopup)
         ));
-        assert_eq!(dispatcher.borrow().consume_actinos_len(), 0);
+        assert_eq!(dispatcher.borrow().pending_action_count(), 0);
     }
 
     #[test]
@@ -554,6 +554,6 @@ mod tests {
             result,
             Some(EventProcessResult::OpenCategoryPopup)
         ));
-        assert_eq!(dispatcher.borrow().consume_actinos_len(), 0);
+        assert_eq!(dispatcher.borrow().pending_action_count(), 0);
     }
 }

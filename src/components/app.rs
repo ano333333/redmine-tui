@@ -10,25 +10,15 @@ use crate::components::RequestSink;
 use crate::components::issue::{
     EventProcessResult as IssueEventProcessResult, IssueComponent, IssueDetailEventProcessResult,
 };
-use crate::components::issue_property_conflict_popup::{
-    EventProcessResult as IssuePropertyConflictEventProcessResult, IssuePropertyConflictComponent,
-};
-use crate::components::issue_select_popup::component::EventProcessResult as IssueSelectPopupEventProcessResult;
+use crate::components::issue_property_conflict_popup::IssuePropertyConflictComponent;
 use crate::components::issue_select_popup::component::IssueSelectPopupComponent;
-use crate::components::new_issue::{
-    DraftField, EventProcessResult as NewIssueEventProcessResult, NewIssueComponent,
-};
-use crate::components::remote_journal_conflict_popup::{
-    EventProcessResult as RemoteJournalConflictEventProcessResult, RemoteJournalConflictComponent,
-};
+use crate::components::new_issue::NewIssueComponent;
+use crate::components::remote_journal_conflict_popup::RemoteJournalConflictComponent;
 use crate::i18n::tr;
 use crate::platform::editor::EditorRequest;
 use crate::platform::host::CursorRendering;
 use crate::platform::input::{InputEvent, KeyCode};
-use crate::stores::{
-    Action, DeletedJournalState, Dispatcher, IssueAction, IssueState, JournalAction,
-    LocalJournalState, RemoteJournalState, Store,
-};
+use crate::stores::{Action, Dispatcher, JournalAction, RemoteJournalState, Store};
 use crate::usecases::issue_popup_options::{
     assigned_to_popup_observer, build_assigned_to_options, build_category_options,
     build_done_ratio_options, build_issue_status_options, build_priority_options,
@@ -39,26 +29,22 @@ use crate::usecases::issue_popup_options::{
     start_date_popup_observer, target_version_popup_observer, tracker_popup_observer,
 };
 use crate::usecases::{
-    DraftAttachment, IssueCreationId, NewIssueDraft, UsecaseEvent, UsecaseFailure, UsecaseRequest,
+    IssueCreationId, NewIssueDraft, UsecaseEvent, UsecaseFailure, UsecaseRequest,
 };
-use crate::vos::{EntityIdValue, IssueId, JournalId, TimeEntityActivityId};
+use crate::vos::{IssueId, JournalId};
 
-use super::attachment_input_popup::{
-    AttachmentInputPopupComponent, EventProcessResult as AttachmentInputPopupEventProcessResult,
-};
-use super::date_picker_popup::component::{
-    DatePickerPopupComponent, EventProcessResult as DatePickerPopupEventProcessResult,
-};
-use super::number_input_popup::{
-    EventProcessResult as NumberInputPopupEventProcessResult, NumberInputPopupComponent,
-};
-use super::select_box_popup::{
-    EventProcessResult as SelectBoxPopupEventProcessResult, SelectBoxPopupComponent,
-};
-use super::spent_time_input_popup::{
-    EventProcessResult as SpentTimeInputPopupEventProcessResult, SpentTimeInputPopupComponent,
-};
+use super::attachment_input_popup::AttachmentInputPopupComponent;
+use super::date_picker_popup::component::DatePickerPopupComponent;
+use super::number_input_popup::NumberInputPopupComponent;
+use super::select_box_popup::SelectBoxPopupComponent;
+use super::spent_time_input_popup::SpentTimeInputPopupComponent;
 use super::toast_list::ToastListComponent;
+
+mod editor;
+mod new_issue;
+mod popup;
+
+use editor::can_start_editing;
 
 enum PendingEditorContext {
     IssueBody {
@@ -81,45 +67,6 @@ enum PendingEditorContext {
     NewIssueDescription {
         creation_id: IssueCreationId,
     },
-}
-
-/// Storeの状態遷移違反とeditor sessionの二重起動を防ぐため、editorの起動を要求できる状態かを最終確認する。
-///
-/// 各Componentの操作可否判定はUIイベントを抑制する責務として残し、この境界でも検査する。
-fn can_start_editing(context: &PendingEditorContext, editor_open: bool, store: &Store) -> bool {
-    if editor_open {
-        return false;
-    }
-    match context {
-        PendingEditorContext::IssueBody { id } => {
-            !matches!(store.try_get_issue_state(*id), Some(IssueState::Uploading))
-        }
-        PendingEditorContext::RemoteJournal {
-            issue_id,
-            journal_id,
-        } => !matches!(
-            store.get_remote_journal(*issue_id, *journal_id).state,
-            RemoteJournalState::Uploading { .. } | RemoteJournalState::Conflicted { .. }
-        ),
-        PendingEditorContext::LocalJournal { issue_id } => matches!(
-            store.try_get_local_journal(*issue_id),
-            Some(entry) if matches!(entry.state, LocalJournalState::LocalOnly { .. })
-        ),
-        PendingEditorContext::DeletedJournal {
-            issue_id,
-            original_id,
-        } => matches!(
-            store.get_deleted_journal(*issue_id, *original_id).state,
-            DeletedJournalState::Pending { .. }
-        ),
-        PendingEditorContext::NewIssueSubject { .. }
-        | PendingEditorContext::NewIssueDescription { .. } => true,
-    }
-}
-
-/// 題名は1行のため、editorで入力した改行と連続する空白を1つの空白にまとめ、前後の空白を除く。
-fn single_line(text: &str) -> String {
-    text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 /// 添付入力popupで入力したファイルの送り先。
@@ -215,274 +162,6 @@ impl<'a> AppComponent<'a> {
             Some(MainComponent::NewIssue(_)) => self.process_new_issue_event(event, sink),
             None => false,
         }
-    }
-
-    /// 最前面のpopupへイベントを渡し、結果に応じてpopup stackを更新する。
-    /// popupがイベントを使った場合にtrueを返す。
-    fn process_popup_event(
-        &mut self,
-        event: InputEvent,
-        dispatcher: Rc<RefCell<Dispatcher>>,
-        sink: &mut RequestSink,
-    ) -> bool {
-        let popup_component_rc = self
-            .popup_components
-            .back()
-            .expect("caller checked that a popup exists")
-            .clone();
-        match &mut *(popup_component_rc.borrow_mut()) {
-            PopupComponent::AttachmentInput {
-                destination,
-                component,
-            } => {
-                let Some(result) = component.process_event(event) else {
-                    return false;
-                };
-                match result {
-                    AttachmentInputPopupEventProcessResult::Entered { filename, path } => {
-                        match destination {
-                            AttachmentDestination::Issue(issue_id) => {
-                                sink.request_usecase(UsecaseRequest::StartAttachmentUpload {
-                                    issue_id: *issue_id,
-                                    filename,
-                                    path,
-                                });
-                            }
-                            AttachmentDestination::Draft(draft) => {
-                                draft
-                                    .borrow_mut()
-                                    .attachments
-                                    .push(DraftAttachment { filename, path });
-                            }
-                        }
-                        self.popup_components.pop_back();
-                    }
-                    AttachmentInputPopupEventProcessResult::Canceled => {
-                        self.popup_components.pop_back();
-                    }
-                    AttachmentInputPopupEventProcessResult::Handled => {}
-                }
-            }
-            PopupComponent::SelectBox(popup_component) => {
-                let Some(result) = popup_component.process_event(event) else {
-                    return false;
-                };
-                match result {
-                    SelectBoxPopupEventProcessResult::Entered
-                    | SelectBoxPopupEventProcessResult::Quited => {
-                        self.popup_components.pop_back();
-                    }
-                    SelectBoxPopupEventProcessResult::Handled => {}
-                }
-            }
-            PopupComponent::SpentTimeInput(popup_component) => {
-                let Some(result) = popup_component.process_event(event) else {
-                    return false;
-                };
-                match result {
-                    SpentTimeInputPopupEventProcessResult::Quited => {
-                        self.popup_components.pop_back();
-                    }
-                    SpentTimeInputPopupEventProcessResult::OpenTimeEntityActivitiesPopup => {
-                        let popup_component = Self::create_spent_time_input_popup_component(
-                            dispatcher.clone(),
-                            popup_component_rc.clone(),
-                        );
-                        self.popup_components.push_back(popup_component);
-                    }
-                    SpentTimeInputPopupEventProcessResult::Submited => {
-                        // FIXME: Storeの更新
-                        self.popup_components.pop_back();
-                    }
-                    SpentTimeInputPopupEventProcessResult::Handled => {}
-                }
-            }
-            PopupComponent::DatePicker(popup_component) => {
-                let Some(result) = popup_component.process_event(event) else {
-                    return false;
-                };
-                match result {
-                    DatePickerPopupEventProcessResult::Entered
-                    | DatePickerPopupEventProcessResult::Canceled => {
-                        self.popup_components.pop_back();
-                    }
-                    DatePickerPopupEventProcessResult::Handled => {}
-                }
-            }
-            PopupComponent::NumberInput(popup_component) => {
-                let Some(result) = popup_component.process_event(event) else {
-                    return false;
-                };
-                match result {
-                    NumberInputPopupEventProcessResult::Entered
-                    | NumberInputPopupEventProcessResult::Canceled => {
-                        self.popup_components.pop_back();
-                    }
-                    NumberInputPopupEventProcessResult::Handled => {}
-                }
-            }
-            PopupComponent::IssueSelect(popup_component) => {
-                let result = {
-                    let dispatcher = dispatcher.borrow();
-                    popup_component.process_event(event, dispatcher.store(), sink)
-                };
-                let Some(result) = result else {
-                    return false;
-                };
-                match result {
-                    IssueSelectPopupEventProcessResult::Selected { issue_id } => {
-                        self.select_issue(issue_id, sink);
-                    }
-                    IssueSelectPopupEventProcessResult::CreateRequested { project_id } => {
-                        self.popup_components.pop_back();
-                        self.main_component = Some(MainComponent::NewIssue(
-                            NewIssueComponent::new(project_id, None),
-                        ));
-                    }
-                    IssueSelectPopupEventProcessResult::Quited => {
-                        self.close_issue_select_popup();
-                    }
-                    IssueSelectPopupEventProcessResult::Handled => {}
-                }
-            }
-            PopupComponent::IssuePropertyConflict {
-                issue_id,
-                component,
-            } => {
-                let Some(result) = component.process_event(event) else {
-                    return false;
-                };
-                match result {
-                    IssuePropertyConflictEventProcessResult::Canceled => {
-                        sink.request_usecase(UsecaseRequest::CancelIssueUpload { id: *issue_id });
-                        self.popup_components.pop_back();
-                    }
-                    IssuePropertyConflictEventProcessResult::Continued { diffs } => {
-                        sink.request_usecase(UsecaseRequest::ContinueIssueUpload {
-                            id: *issue_id,
-                            selected_local_diffs: diffs,
-                        });
-                        self.popup_components.pop_back();
-                    }
-                    IssuePropertyConflictEventProcessResult::Handled => {}
-                }
-            }
-            PopupComponent::RemoteJournalConflict {
-                issue_id,
-                journal_id,
-                component,
-            } => {
-                let Some(result) = component.process_event(event) else {
-                    return false;
-                };
-                match result {
-                    RemoteJournalConflictEventProcessResult::Canceled => {
-                        sink.request_usecase(UsecaseRequest::CancelRemoteJournalUpload {
-                            issue_id: *issue_id,
-                            journal_id: *journal_id,
-                        });
-                        self.popup_components.pop_back();
-                    }
-                    RemoteJournalConflictEventProcessResult::Continued { resolved_notes } => {
-                        sink.request_usecase(UsecaseRequest::ContinueRemoteJournalUpload {
-                            issue_id: *issue_id,
-                            journal_id: *journal_id,
-                            resolved_notes,
-                        });
-                        self.popup_components.pop_back();
-                    }
-                    RemoteJournalConflictEventProcessResult::Handled => {}
-                }
-            }
-        }
-        true
-    }
-
-    /// NewIssueComponentへイベントを渡し、結果に応じてpopupを開く。
-    /// NewIssueComponentがイベントを使った場合にtrueを返す。
-    fn process_new_issue_event(&mut self, event: InputEvent, sink: &mut RequestSink) -> bool {
-        let Some(MainComponent::NewIssue(new_issue_component)) = &mut self.main_component else {
-            unreachable!("caller checked that NewIssueComponent exists");
-        };
-        let Some(result) = new_issue_component.process_event(&event) else {
-            return false;
-        };
-        let creation_id = new_issue_component.creation_id();
-        let draft = new_issue_component.draft();
-        match result {
-            NewIssueEventProcessResult::EditFieldRequested { field } => {
-                let (context, initial_text) = match field {
-                    DraftField::Subject => (
-                        PendingEditorContext::NewIssueSubject { creation_id },
-                        draft.borrow().subject.clone(),
-                    ),
-                    DraftField::Description => (
-                        PendingEditorContext::NewIssueDescription { creation_id },
-                        draft.borrow().description.clone(),
-                    ),
-                    DraftField::StartDate | DraftField::DueDate => {
-                        let (selected_date, observer) = new_issue_component.date_popup(field);
-                        self.popup_components.push_back(Rc::new(RefCell::new(
-                            PopupComponent::DatePicker(DatePickerPopupComponent::new(
-                                selected_date,
-                                observer,
-                            )),
-                        )));
-                        return true;
-                    }
-                    DraftField::EstimatedHours => {
-                        let (estimated_hours, observer) =
-                            new_issue_component.estimated_hours_popup();
-                        self.popup_components.push_back(Rc::new(RefCell::new(
-                            PopupComponent::NumberInput(NumberInputPopupComponent::new(
-                                tr!("property-estimated-hours"),
-                                estimated_hours,
-                                observer,
-                            )),
-                        )));
-                        return true;
-                    }
-                    field => {
-                        let select_box = {
-                            let dispatcher = self.dispatcher.borrow();
-                            new_issue_component.select_box(dispatcher.store(), field)
-                        };
-                        if let Some(select_box) = select_box {
-                            let popup = SelectBoxPopupComponent::new(
-                                &select_box.items,
-                                select_box.focused_index.unwrap_or(0),
-                                true,
-                                select_box.observer,
-                            );
-                            let popup = if select_box.focused_index.is_none() {
-                                popup.focus_none_choice()
-                            } else {
-                                popup
-                            };
-                            self.popup_components
-                                .push_back(Rc::new(RefCell::new(PopupComponent::SelectBox(popup))));
-                        }
-                        return true;
-                    }
-                };
-                self.start_editing(context, initial_text, sink);
-            }
-            NewIssueEventProcessResult::SubmitRequested => {
-                let draft = draft.borrow().clone();
-                sink.request_usecase(UsecaseRequest::CreateIssue { creation_id, draft });
-            }
-            NewIssueEventProcessResult::SubjectRequired => {
-                self.toast_list.push_new_issue_subject_required();
-            }
-            NewIssueEventProcessResult::AddAttachmentRequested => {
-                self.push_attachment_input_popup(AttachmentDestination::Draft(draft));
-            }
-            NewIssueEventProcessResult::OpenIssueSelectPopup => {
-                self.open_issue_select_popup(None, sink);
-            }
-            NewIssueEventProcessResult::Handled => {}
-        }
-        true
     }
 
     /// IssueComponentへイベントを渡し、結果に応じてpopupの開閉や要求の発行を行う。
@@ -865,23 +544,6 @@ impl<'a> AppComponent<'a> {
         }
     }
 
-    /// editorの起動を要求できる状態なら、文脈を保持してeditorを起動する。
-    fn start_editing(
-        &mut self,
-        context: PendingEditorContext,
-        initial_text: String,
-        sink: &mut RequestSink,
-    ) {
-        if can_start_editing(
-            &context,
-            self.pending_editor_context.is_some(),
-            self.dispatcher.borrow().store(),
-        ) {
-            self.pending_editor_context = Some(context);
-            sink.request_editor(EditorRequest { initial_text });
-        }
-    }
-
     fn select_issue(&mut self, issue_id: IssueId, sink: &mut RequestSink) {
         self.popup_components.pop_back();
         self.open_issue(issue_id, sink);
@@ -913,45 +575,6 @@ impl<'a> AppComponent<'a> {
                 with_parent: false,
             });
         }
-    }
-
-    fn open_issue_select_popup(
-        &mut self,
-        focused_issue_id: Option<IssueId>,
-        sink: &mut RequestSink,
-    ) {
-        let popup = {
-            let dispatcher = self.dispatcher.borrow();
-            IssueSelectPopupComponent::new(dispatcher.store(), focused_issue_id, sink)
-        };
-        self.popup_components
-            .push_back(Rc::new(RefCell::new(PopupComponent::IssueSelect(popup))));
-    }
-
-    fn close_issue_select_popup(&mut self) {
-        self.popup_components.pop_back();
-    }
-
-    fn push_attachment_input_popup(&mut self, destination: AttachmentDestination) {
-        self.popup_components
-            .push_back(Rc::new(RefCell::new(PopupComponent::AttachmentInput {
-                destination,
-                component: AttachmentInputPopupComponent::new(),
-            })));
-    }
-
-    /// SelectBoxPopupComponentを構築し、popup stackへ積む。
-    fn push_select_box_popup(
-        &mut self,
-        items: &[(u32, String)],
-        focused_index: usize,
-        include_none: bool,
-        observer: Box<dyn FnMut(Option<u32>) + 'a>,
-    ) {
-        self.popup_components
-            .push_back(Rc::new(RefCell::new(PopupComponent::SelectBox(
-                SelectBoxPopupComponent::new(items, focused_index, include_none, observer),
-            ))));
     }
 
     /// どのComponentも使わなかったqだけをアプリ終了としてfalseを返す。
@@ -998,69 +621,6 @@ impl<'a> AppComponent<'a> {
                 &mut *popup_component.borrow_mut()
             {
                 component.update(area);
-            }
-        }
-    }
-
-    fn open_issue_property_conflict_popup_if_needed(&mut self, store: &Store) {
-        if let Some(issue_component) = self.issue_component()
-            && let Some((server_issue, conflicts)) =
-                store.try_get_issue_upload_conflict(issue_component.issue_id())
-            && !self.popup_components.iter().any(|popup| {
-                matches!(
-                    &*popup.borrow(),
-                    PopupComponent::IssuePropertyConflict { issue_id, .. }
-                        if *issue_id == issue_component.issue_id()
-                )
-            })
-        {
-            self.popup_components.push_back(Rc::new(RefCell::new(
-                PopupComponent::IssuePropertyConflict {
-                    issue_id: issue_component.issue_id(),
-                    component: IssuePropertyConflictComponent::new(
-                        server_issue.clone(),
-                        conflicts.to_vec(),
-                    ),
-                },
-            )));
-        }
-    }
-
-    fn open_remote_journal_conflict_popups_if_needed(&mut self, store: &Store) {
-        if let Some(issue_component) = self.issue_component() {
-            let issue_id = issue_component.issue_id();
-            for entry in store.get_remote_journals(issue_id) {
-                let journal_id = entry.journal.id;
-                let Some((diff, conflict)) =
-                    store.try_get_remote_journal_upload_conflict(issue_id, journal_id)
-                else {
-                    continue;
-                };
-                if !self.popup_components.iter().any(|popup| {
-                    matches!(
-                        &*popup.borrow(),
-                        PopupComponent::RemoteJournalConflict {
-                            issue_id: popup_issue_id,
-                            journal_id: popup_journal_id,
-                            ..
-                        }
-                            if *popup_issue_id == issue_id
-                                && *popup_journal_id == journal_id
-                    )
-                }) {
-                    let diff = diff.clone();
-                    let conflict = conflict.clone();
-                    self.popup_components.push_back(Rc::new(RefCell::new(
-                        PopupComponent::RemoteJournalConflict {
-                            issue_id,
-                            journal_id,
-                            component: RemoteJournalConflictComponent::new(
-                                diff,
-                                conflict.server_notes.clone(),
-                            ),
-                        },
-                    )));
-                }
             }
         }
     }
@@ -1120,139 +680,8 @@ impl<'a> AppComponent<'a> {
         }
     }
 
-    /// 表示中の新規作成画面が`creation_id`の下書きなら返す。
-    fn new_issue_component_mut(
-        &mut self,
-        creation_id: IssueCreationId,
-    ) -> Option<&mut NewIssueComponent> {
-        match &mut self.main_component {
-            Some(MainComponent::NewIssue(new_issue_component))
-                if new_issue_component.creation_id() == creation_id =>
-            {
-                Some(new_issue_component)
-            }
-            _ => None,
-        }
-    }
-
     pub fn notify_image_display_unavailable(&mut self, reason: &str) {
         self.toast_list.push_image_display_unavailable(reason);
-    }
-
-    /// 成否にかかわらずeditor contextを解放し、通常入力へ戻す。
-    pub fn handle_editor_completion(&mut self, result: Result<String, &dyn std::fmt::Display>) {
-        let context = self.pending_editor_context.take();
-        let edited_text = match result {
-            Ok(edited_text) => edited_text,
-            Err(error) => {
-                self.toast_list.push_editor_failure(error);
-                return;
-            }
-        };
-        match context {
-            Some(PendingEditorContext::IssueBody { id }) => {
-                self.dispatcher
-                    .borrow_mut()
-                    .dispatch(IssueAction::UpdateDescription {
-                        id,
-                        body: edited_text,
-                    });
-            }
-            Some(PendingEditorContext::RemoteJournal {
-                issue_id,
-                journal_id,
-            }) => {
-                self.dispatcher.borrow_mut().dispatch(Action::Journal(
-                    JournalAction::EditRemoteNotes {
-                        issue_id,
-                        journal_id,
-                        notes: edited_text,
-                    },
-                ));
-            }
-            Some(PendingEditorContext::LocalJournal { issue_id }) => {
-                self.dispatcher.borrow_mut().dispatch(Action::Journal(
-                    JournalAction::EditLocalNotes {
-                        issue_id,
-                        notes: edited_text,
-                    },
-                ));
-            }
-            Some(PendingEditorContext::DeletedJournal {
-                issue_id,
-                original_id,
-            }) => {
-                self.dispatcher.borrow_mut().dispatch(Action::Journal(
-                    JournalAction::EditDeletedNotes {
-                        issue_id,
-                        original_id,
-                        notes: edited_text,
-                    },
-                ));
-            }
-            Some(
-                context @ (PendingEditorContext::NewIssueSubject { creation_id }
-                | PendingEditorContext::NewIssueDescription { creation_id }),
-            ) => {
-                // editor中は入力を受け付けないため、下書きは編集を始めたときのまま表示中である。
-                let Some(MainComponent::NewIssue(new_issue_component)) = &self.main_component
-                else {
-                    return;
-                };
-                if new_issue_component.creation_id() != creation_id {
-                    return;
-                }
-                let draft = new_issue_component.draft();
-                let mut draft = draft.borrow_mut();
-                match context {
-                    PendingEditorContext::NewIssueSubject { .. } => {
-                        draft.subject = single_line(&edited_text);
-                    }
-                    _ => draft.description = edited_text,
-                }
-            }
-            None => {}
-        }
-    }
-
-    fn render_popup_component(&self, frame: &mut Frame, area: Rect, store: &Store) {
-        for popup_component in &self.popup_components {
-            let popup_component = popup_component.clone();
-            match &mut *(popup_component.borrow_mut()) {
-                PopupComponent::AttachmentInput { component, .. } => {
-                    let widget = component.create_widget();
-                    frame.render_widget(widget, area);
-                }
-                PopupComponent::SelectBox(popup_component) => {
-                    let widget = popup_component.create_widget();
-                    frame.render_widget(widget, area);
-                }
-                PopupComponent::SpentTimeInput(popup_component) => {
-                    let widget = popup_component.create_widget(store);
-                    frame.render_widget(widget, area);
-                }
-                PopupComponent::DatePicker(popup_component) => {
-                    let widget = popup_component.create_widget();
-                    frame.render_widget(widget, area);
-                }
-                PopupComponent::NumberInput(popup_component) => {
-                    let widget = popup_component.create_widget();
-                    frame.render_widget(widget, area);
-                }
-                PopupComponent::IssueSelect(popup_component) => {
-                    let widget = popup_component.create_widget(store);
-                    frame.render_widget(widget, area);
-                }
-                PopupComponent::IssuePropertyConflict { component, .. } => {
-                    let widget = component.create_widget(area);
-                    frame.render_widget(widget, area);
-                }
-                PopupComponent::RemoteJournalConflict { component, .. } => {
-                    let widget = component.create_widget(area);
-                    frame.render_widget(widget, area);
-                }
-            }
-        }
     }
 
     fn cursor_position(&self, store: &Store, area: Rect) -> Option<Position> {
@@ -1282,44 +711,6 @@ impl<'a> AppComponent<'a> {
             None
         }
     }
-
-    fn create_spent_time_input_popup_component(
-        dispatcher: Rc<RefCell<Dispatcher>>,
-        popup_component: Rc<RefCell<PopupComponent<'a>>>,
-    ) -> Rc<RefCell<PopupComponent<'a>>> {
-        let dispatcher = dispatcher.borrow();
-        let acts = dispatcher.store().get_time_entity_activities();
-        let act_names = acts
-            .iter()
-            .map(|(id, status)| (id.get(), status.name.clone()))
-            .collect::<Vec<_>>();
-        let focused_index = acts
-            .iter()
-            .enumerate()
-            .find(|(_, (_, act))| act.is_default)
-            .map_or(0, |(id, _)| id);
-        drop(dispatcher);
-        let popup_component_weak = Rc::downgrade(&popup_component);
-        Rc::new(RefCell::new(PopupComponent::SelectBox(
-            SelectBoxPopupComponent::new(
-                &act_names,
-                focused_index,
-                false,
-                Box::new(move |act_id| {
-                    if let (Some(act_id), Some(popup_component)) =
-                        (act_id, popup_component_weak.upgrade())
-                    {
-                        let popup_component = &mut *popup_component.borrow_mut();
-                        if let PopupComponent::SpentTimeInput(popup_component) = popup_component {
-                            popup_component.on_time_entity_activity_selected(
-                                TimeEntityActivityId::new(act_id),
-                            );
-                        }
-                    }
-                }),
-            ),
-        )))
-    }
 }
 
 #[cfg(test)]
@@ -1329,7 +720,8 @@ mod tests {
 
     use crate::entities::{Issue, ProjectIssuesPage};
     use crate::platform::input::{InputEvent, KeyCode, KeyEvent, KeyModifiers};
-    use crate::stores::{JournalAction, JournalFetchedAction, ProjectIssuesAction};
+    use crate::stores::{IssueAction, JournalAction, JournalFetchedAction, ProjectIssuesAction};
+    use crate::usecases::DraftAttachment;
     use crate::vos::ProjectId;
 
     const AREA: Rect = Rect {
@@ -1414,7 +806,7 @@ mod tests {
             app.handle_editor_completion(Err(&"boom"));
             assert!(app.pending_editor_context.is_none());
         }
-        assert_eq!(dispatcher.borrow().consume_actinos_len(), 0);
+        assert_eq!(dispatcher.borrow().pending_action_count(), 0);
     }
 
     #[test]
@@ -1482,7 +874,7 @@ mod tests {
             {
                 dispatcher_ref.dispatch(action);
             }
-            while dispatcher_ref.consume_actinos_len() > 0 {
+            while dispatcher_ref.pending_action_count() > 0 {
                 dispatcher_ref.consume_action();
             }
         }
@@ -1518,7 +910,7 @@ mod tests {
                     dispatcher_ref.dispatch(action);
                 }
             }
-            while dispatcher_ref.consume_actinos_len() > 0 {
+            while dispatcher_ref.pending_action_count() > 0 {
                 dispatcher_ref.consume_action();
             }
             let request_id = crate::stores::ProjectIssuesRequestId::new();
@@ -1567,7 +959,7 @@ mod tests {
         else {
             panic!("expected the popup's initial project page request")
         };
-        assert_eq!(dispatcher.borrow().consume_actinos_len(), 0);
+        assert_eq!(dispatcher.borrow().pending_action_count(), 0);
         let request_id = crate::stores::ProjectIssuesRequestId::new();
         dispatcher
             .borrow_mut()
@@ -1600,7 +992,7 @@ mod tests {
             ) {
                 dispatcher_ref.dispatch(action);
             }
-            while dispatcher_ref.consume_actinos_len() > 0 {
+            while dispatcher_ref.pending_action_count() > 0 {
                 dispatcher_ref.consume_action();
             }
         }
@@ -1722,7 +1114,7 @@ mod tests {
                 before,
                 "{event:?}"
             );
-            assert_eq!(dispatcher.borrow().consume_actinos_len(), 0, "{event:?}");
+            assert_eq!(dispatcher.borrow().pending_action_count(), 0, "{event:?}");
         }
     }
 
@@ -1929,7 +1321,7 @@ mod tests {
         app.process_event(ctrl_s_event(), dispatcher.clone(), &mut sink);
 
         assert_no_requests(&mut sink);
-        assert_eq!(dispatcher.borrow().consume_actinos_len(), 0);
+        assert_eq!(dispatcher.borrow().pending_action_count(), 0);
     }
 
     #[test]
@@ -1999,7 +1391,7 @@ mod tests {
                     dispatcher_ref.dispatch(action);
                 }
             }
-            while dispatcher_ref.consume_actinos_len() > 0 {
+            while dispatcher_ref.pending_action_count() > 0 {
                 dispatcher_ref.consume_action();
             }
         }
@@ -2026,7 +1418,7 @@ mod tests {
             &mut sink,
         );
 
-        assert_eq!(dispatcher.borrow().consume_actinos_len(), 0);
+        assert_eq!(dispatcher.borrow().pending_action_count(), 0);
         assert_eq!(
             sink.take_usecases(),
             [UsecaseRequest::FetchProjectIssuesPage {
@@ -2034,7 +1426,7 @@ mod tests {
                 page: NonZeroUsize::MIN,
             }]
         );
-        assert_eq!(dispatcher.borrow().consume_actinos_len(), 0);
+        assert_eq!(dispatcher.borrow().pending_action_count(), 0);
     }
 
     fn new_issue_component<'b>(app: &'b AppComponent<'_>) -> Option<&'b NewIssueComponent> {
@@ -2407,7 +1799,7 @@ mod tests {
 
         assert!(should_continue);
         assert!(app.popup_components.is_empty());
-        assert_eq!(dispatcher.borrow().consume_actinos_len(), 0);
+        assert_eq!(dispatcher.borrow().pending_action_count(), 0);
     }
 
     #[test]

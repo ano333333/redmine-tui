@@ -6,12 +6,8 @@
 use std::collections::{HashMap, HashSet};
 
 use super::image_store::ImageKey;
-use super::issue_attachments::{AttachmentAction, AttachmentUpload, AttachmentUploadStage};
-use super::issue_journals::{IssueJournalStates, JournalAction, JournalFetchedAction};
-use super::journal_state::{
-    DeletedJournalEntry, LocalJournalEntry, RemoteJournalState, RemoteJournalUploadConflict,
-    RemoteJournalView,
-};
+use super::issue_attachments::AttachmentUpload;
+use super::issue_journals::IssueJournalStates;
 use crate::entities::{IssueAggregate, IssueChild, IssueView, Journal};
 use crate::vos::issue_property_diff::{
     IssueAssignedToIdDiff, IssueCategoryIdDiff, IssueDescriptionDiff, IssueDoneRatioDiff,
@@ -20,9 +16,12 @@ use crate::vos::issue_property_diff::{
     fold_property_diffs,
 };
 use crate::vos::{
-    AttachmentId, CategoryId, IssueId, IssuePropertyDiff, IssueStatusId, JournalId,
-    JournalNotesDiff, PriorityId, ProjectId, TargetVersionId, TrackerId, UserId,
+    AttachmentId, CategoryId, IssueId, IssuePropertyDiff, IssueStatusId, JournalId, PriorityId,
+    ProjectId, TargetVersionId, TrackerId, UserId,
 };
+
+mod attachment;
+mod journal;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum IssueState {
@@ -296,14 +295,6 @@ impl IssueStore {
             attachment_uploads: HashMap::new(),
             attachment_images: HashMap::new(),
         }
-    }
-
-    pub(super) fn try_get_attachment_image_key(&self, id: AttachmentId) -> Option<ImageKey> {
-        self.attachment_images.get(&id).copied()
-    }
-
-    pub(super) fn set_attachment_image_key(&mut self, id: AttachmentId, key: ImageKey) {
-        self.attachment_images.insert(id, key);
     }
 
     pub(super) fn consume_action(&mut self, action: IssueAction) {
@@ -661,183 +652,6 @@ impl IssueStore {
             .unwrap_or(&[])
     }
 
-    pub(super) fn consume_journal_fetched_action(&mut self, action: JournalFetchedAction) {
-        let issue_id = action.issue_id();
-        match action {
-            JournalFetchedAction::CompleteRemoteUpload {
-                journal_id,
-                issue,
-                children,
-            } => self.take_in_upload_fetch(issue, children, |journal_states| {
-                journal_states.complete_remote_upload(issue_id, journal_id)
-            }),
-            JournalFetchedAction::DetectRemoteUploadConflict {
-                journal_id,
-                issue,
-                children,
-            } => {
-                let server_notes = issue
-                    .journals
-                    .iter()
-                    .find(|journal| journal.id == journal_id)
-                    .unwrap_or_else(|| {
-                        panic!("fetched issue {issue_id} does not contain journal {journal_id}")
-                    })
-                    .notes
-                    .clone();
-                self.take_in_upload_fetch(issue, children, |journal_states| {
-                    journal_states.detect_remote_upload_conflict(issue_id, journal_id, server_notes)
-                })
-            }
-            JournalFetchedAction::EvacuateMissingRemoteUpload {
-                journal_id,
-                notes,
-                issue,
-                children,
-            } => {
-                if issue
-                    .journals
-                    .iter()
-                    .any(|journal| journal.id == journal_id)
-                {
-                    panic!("fetched issue {issue_id} still contains journal {journal_id}");
-                }
-                self.take_in_upload_fetch(issue, children, |journal_states| {
-                    journal_states.return_missing_remote_upload(issue_id, journal_id, notes)
-                })
-            }
-            JournalFetchedAction::CompleteLocalUploadWithFetched { issue, children } => self
-                .take_in_upload_fetch(issue, children, |journal_states| {
-                    journal_states.complete_local_upload(issue_id)
-                }),
-            JournalFetchedAction::CompleteDeletedUploadWithFetched {
-                original_id,
-                issue,
-                children,
-            } => self.take_in_upload_fetch(issue, children, |journal_states| {
-                journal_states.complete_deleted_upload(issue_id, original_id)
-            }),
-        }
-    }
-
-    pub(super) fn consume_journal_action(&mut self, action: JournalAction) {
-        let issue_id = action.issue_id();
-        if matches!(
-            action,
-            JournalAction::StartLocalUpload { .. }
-                | JournalAction::StartRemoteUpload { .. }
-                | JournalAction::StartDeletedUpload { .. }
-        ) {
-            assert!(
-                !self.attachment_uploads.contains_key(&issue_id),
-                "cannot start journal upload while an attachment of issue {issue_id} is uploading"
-            );
-        }
-        match &action {
-            JournalAction::StartLocalUpload { .. } => assert!(
-                !matches!(self.entries.get(&issue_id), Some(IssueEntry::Uploading(_))),
-                "cannot start local journal upload while issue {issue_id} is uploading"
-            ),
-            JournalAction::StartRemoteUpload { .. } => assert!(
-                !matches!(self.entries.get(&issue_id), Some(IssueEntry::Uploading(_))),
-                "cannot start remote journal upload while issue {issue_id} is uploading"
-            ),
-            JournalAction::StartDeletedUpload { .. } => assert!(
-                !matches!(self.entries.get(&issue_id), Some(IssueEntry::Uploading(_))),
-                "cannot start deleted journal upload while issue {issue_id} is uploading"
-            ),
-            _ => {}
-        }
-        let state_name = Self::entry_state_name(self.entries.get(&issue_id));
-        let Some(LoadedIssue {
-            issue,
-            journal_states,
-        }) = self
-            .entries
-            .get_mut(&issue_id)
-            .and_then(IssueEntry::loaded_mut)
-        else {
-            panic!("cannot update journals of issue {issue_id} while it is {state_name}");
-        };
-        journal_states.consume_action(&mut issue.journals, action);
-    }
-
-    pub(super) fn consume_attachment_action(&mut self, action: AttachmentAction) {
-        match action {
-            AttachmentAction::StartUpload { issue_id, filename } => {
-                let entry = self.entries.get(&issue_id);
-                match entry {
-                    Some(IssueEntry::Synced(IssueEntrySynced { loaded, .. }))
-                    | Some(IssueEntry::Edited(IssueEntryEdited { loaded, .. })) => assert!(
-                        !loaded.journal_states.has_uploading(),
-                        "cannot start attachment upload while a journal of issue {issue_id} is uploading"
-                    ),
-                    _ => panic!(
-                        "cannot start attachment upload while issue {issue_id} is {}",
-                        Self::entry_state_name(entry)
-                    ),
-                }
-                assert!(
-                    !self.attachment_uploads.contains_key(&issue_id),
-                    "cannot start attachment upload while another attachment of issue {issue_id} is uploading"
-                );
-                self.attachment_uploads.insert(
-                    issue_id,
-                    AttachmentUpload {
-                        filename,
-                        stage: AttachmentUploadStage::Uploading,
-                    },
-                );
-            }
-            AttachmentAction::UploadSucceeded { issue_id } => self.advance_attachment_upload(
-                issue_id,
-                AttachmentUploadStage::Uploading,
-                AttachmentUploadStage::Attaching,
-            ),
-            AttachmentAction::AttachSucceeded { issue_id } => self.advance_attachment_upload(
-                issue_id,
-                AttachmentUploadStage::Attaching,
-                AttachmentUploadStage::Confirming,
-            ),
-            AttachmentAction::ConfirmSucceeded { issue, children } => {
-                let issue_id = issue.issue.id;
-                let stage = self
-                    .attachment_uploads
-                    .get(&issue_id)
-                    .map(|upload| upload.stage);
-                assert_eq!(
-                    stage,
-                    Some(AttachmentUploadStage::Confirming),
-                    "cannot confirm attachment upload of issue {issue_id} at {stage:?}"
-                );
-                self.take_in_upload_fetch(issue, children, |_| {});
-                self.attachment_uploads.remove(&issue_id);
-            }
-            AttachmentAction::FailUpload { issue_id } => {
-                assert!(
-                    self.attachment_uploads.remove(&issue_id).is_some(),
-                    "cannot fail attachment upload of issue {issue_id} without an upload"
-                );
-            }
-        }
-    }
-
-    fn advance_attachment_upload(
-        &mut self,
-        issue_id: IssueId,
-        from: AttachmentUploadStage,
-        to: AttachmentUploadStage,
-    ) {
-        let upload = self.attachment_uploads.get_mut(&issue_id);
-        let stage = upload.as_ref().map(|upload| upload.stage);
-        assert_eq!(
-            stage,
-            Some(from),
-            "cannot advance attachment upload of issue {issue_id} from {from:?} at {stage:?}"
-        );
-        upload.unwrap().stage = to;
-    }
-
     /// Journal保存または添付ファイル追加の取得結果を取り込む。`transition`で対象Journalの状態を
     /// 遷移させてから、Issue本体・Journal・子一覧を取得値にする。
     ///
@@ -988,91 +802,6 @@ impl IssueStore {
             Some(IssueEntry::FetchFailed { message }) => Some(IssueFetchState::FetchFailed {
                 message: message.clone(),
             }),
-            _ => None,
-        }
-    }
-
-    /// Issueが取得済みでない場合は空のVecを返す。
-    pub(super) fn get_remote_journals(
-        &self,
-        issue_id: impl Into<IssueId>,
-    ) -> Vec<RemoteJournalView<'_>> {
-        let issue_id = issue_id.into();
-        let Some(LoadedIssue {
-            issue,
-            journal_states,
-        }) = self.try_get_loaded(issue_id)
-        else {
-            return Vec::new();
-        };
-        issue
-            .journals
-            .iter()
-            .map(|journal| RemoteJournalView {
-                journal,
-                state: journal_states
-                    .remote_state(journal.id)
-                    .expect("every journal of a loaded issue has a state"),
-            })
-            .collect()
-    }
-
-    #[track_caller]
-    pub(super) fn get_remote_journal(
-        &self,
-        issue_id: impl Into<IssueId>,
-        journal_id: impl Into<JournalId>,
-    ) -> RemoteJournalView<'_> {
-        let issue_id = issue_id.into();
-        let journal_id = journal_id.into();
-        match self
-            .get_remote_journals(issue_id)
-            .into_iter()
-            .find(|entry| entry.journal.id == journal_id)
-        {
-            Some(entry) => entry,
-            None => panic!("remote journal {journal_id} is not registered for issue {issue_id}"),
-        }
-    }
-
-    pub(super) fn try_get_local_journal(
-        &self,
-        issue_id: impl Into<IssueId>,
-    ) -> Option<&LocalJournalEntry> {
-        self.try_get_loaded(issue_id.into())
-            .and_then(|loaded| loaded.journal_states.local())
-    }
-
-    /// Issueが取得済みでない場合は空のsliceを返す。
-    pub(super) fn get_deleted_journals(
-        &self,
-        issue_id: impl Into<IssueId>,
-    ) -> &[DeletedJournalEntry] {
-        self.try_get_loaded(issue_id.into())
-            .map(|loaded| loaded.journal_states.deleted())
-            .unwrap_or(&[])
-    }
-
-    pub(super) fn try_get_attachment_upload(
-        &self,
-        issue_id: impl Into<IssueId>,
-    ) -> Option<&AttachmentUpload> {
-        self.attachment_uploads.get(&issue_id.into())
-    }
-
-    pub(super) fn has_uploading_journal(&self, issue_id: impl Into<IssueId>) -> bool {
-        self.try_get_loaded(issue_id.into())
-            .is_some_and(|loaded| loaded.journal_states.has_uploading())
-    }
-
-    pub(super) fn try_get_remote_journal_upload_conflict(
-        &self,
-        issue_id: impl Into<IssueId>,
-        journal_id: impl Into<JournalId>,
-    ) -> Option<(&JournalNotesDiff, &RemoteJournalUploadConflict)> {
-        let loaded = self.try_get_loaded(issue_id.into())?;
-        match loaded.journal_states.remote_state(journal_id.into())? {
-            RemoteJournalState::Conflicted { diff, conflict } => Some((diff, conflict)),
             _ => None,
         }
     }
