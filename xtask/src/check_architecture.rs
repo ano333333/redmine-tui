@@ -19,6 +19,9 @@ use walkdir::WalkDir;
 
 const SOURCE_ROOT: &str = "src";
 
+/// 先頭の`::`を表すsegment。外部crateからのpathなので、別名や子moduleに置き換えない。
+const EXTERN_ROOT: &str = "::";
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Layer {
     Boot,
@@ -272,7 +275,7 @@ pub(crate) fn check_architecture(args: Vec<String>) -> Result<(), String> {
             sources.push((path.to_path_buf(), source));
         }
     }
-    let errors = check_sources(&sources, EXCEPTIONS)?;
+    let errors = check_sources(Some(Path::new(".")), &sources, EXCEPTIONS)?;
     if errors.is_empty() {
         Ok(())
     } else {
@@ -280,7 +283,9 @@ pub(crate) fn check_architecture(args: Vec<String>) -> Result<(), String> {
     }
 }
 
+/// `workspace`は`sources`のpathの基準になるディレクトリ。`None`ならファイルを開かず、pathを書いたとおりに比べる。
 fn check_sources(
+    workspace: Option<&Path>,
     sources: &[(PathBuf, String)],
     exceptions: &[Exception],
 ) -> Result<Vec<String>, String> {
@@ -289,12 +294,22 @@ fn check_sources(
         let file = syn::parse_file(source).map_err(|err| format!("{}: {err}", path.display()))?;
         files.push((path.as_path(), file));
     }
-    let production = production_locations(&files);
-    let test_file = |path: &Path| !production.contains(&module_location(path));
+    // `#[path]`の`..`はsymlinkをまたぎうるので、文字列ではなくファイルシステムで同じファイルかを決める。
+    let identify = |path: &Path| {
+        workspace
+            .and_then(|root| fs::canonicalize(root.join(path)).ok())
+            .unwrap_or_else(|| path.to_path_buf())
+    };
+    let identified: Vec<(PathBuf, &syn::File)> = files
+        .iter()
+        .map(|(path, file)| (identify(path), file))
+        .collect();
+    let production = production_locations(&identified, &identify);
+    let test_file = |index: usize| !production.contains(&module_location(&identified[index].0));
 
     let mut widgets = WidgetCollector::default();
-    for (path, file) in &files {
-        if !test_file(path) && !test_only(&file.attrs) {
+    for (index, (_, file)) in files.iter().enumerate() {
+        if !test_file(index) && !test_only(&file.attrs) {
             widgets.visit_file(file);
         }
     }
@@ -302,8 +317,8 @@ fn check_sources(
 
     let mut errors = Vec::new();
     let mut used_exceptions = HashSet::new();
-    for (path, file) in &files {
-        let findings = inspect(path, file, test_file(path), exceptions, &widgets);
+    for (index, (path, file)) in files.iter().enumerate() {
+        let findings = inspect(path, file, test_file(index), exceptions, &widgets);
         errors.extend(findings.errors);
         used_exceptions.extend(findings.used_exceptions);
     }
@@ -336,7 +351,10 @@ struct ModuleDeclaration {
 ///
 /// どこからも宣言されていないファイルは、宣言された最も近い祖先のmoduleに従い、祖先もなければ根として本番に含める。
 /// 本番の宣言が1つでもあれば、テスト用の宣言が同じファイルを指していても本番に含める。
-fn production_locations(files: &[(&Path, syn::File)]) -> HashSet<PathBuf> {
+fn production_locations(
+    files: &[(PathBuf, &syn::File)],
+    identify: &dyn Fn(&Path) -> PathBuf,
+) -> HashSet<PathBuf> {
     let declarations: Vec<(PathBuf, Vec<ModuleDeclaration>)> = files
         .iter()
         .map(|(path, file)| {
@@ -346,6 +364,7 @@ fn production_locations(files: &[(&Path, syn::File)]) -> HashSet<PathBuf> {
                 path.parent().unwrap(),
                 &module_location(path),
                 test_only(&file.attrs),
+                identify,
                 &mut found,
             );
             (module_location(path), found)
@@ -395,6 +414,7 @@ fn collect_declarations(
     directory: &Path,
     base: &Path,
     in_test: bool,
+    identify: &dyn Fn(&Path) -> PathBuf,
     found: &mut Vec<ModuleDeclaration>,
 ) {
     for item in items {
@@ -402,31 +422,34 @@ fn collect_declarations(
             continue;
         };
         let in_test = in_test || test_only(&module.attrs);
-        let name = name_of(&module.ident);
+        let declared = declared_path(&module.attrs);
         match &module.content {
             Some((_, items)) => {
-                let base = base.join(&name);
-                collect_declarations(items, &base, &base, in_test, found);
+                let base = base.join(declared.unwrap_or_else(|| name_of(&module.ident)));
+                collect_declarations(items, &base, &base, in_test, identify, found);
             }
             None => {
-                let declared = module.attrs.iter().find_map(|attr| match &attr.meta {
-                    Meta::NameValue(value) if attr.path().is_ident("path") => match &value.value {
-                        syn::Expr::Lit(syn::ExprLit {
-                            lit: syn::Lit::Str(literal),
-                            ..
-                        }) => Some(literal.value()),
-                        _ => None,
-                    },
-                    _ => None,
-                });
                 let target = match declared {
-                    Some(relative) => module_location(&directory.join(relative)),
-                    None => base.join(name),
+                    Some(relative) => module_location(&identify(&directory.join(relative))),
+                    None => base.join(name_of(&module.ident)),
                 };
                 found.push(ModuleDeclaration { target, in_test });
             }
         }
     }
+}
+
+fn declared_path(attrs: &[Attribute]) -> Option<String> {
+    attrs.iter().find_map(|attr| match &attr.meta {
+        Meta::NameValue(value) if attr.path().is_ident("path") => match &value.value {
+            syn::Expr::Lit(syn::ExprLit {
+                lit: syn::Lit::Str(literal),
+                ..
+            }) => Some(literal.value()),
+            _ => None,
+        },
+        _ => None,
+    })
 }
 
 fn test_only(attrs: &[Attribute]) -> bool {
@@ -587,6 +610,8 @@ impl WidgetTypes {
 struct WidgetCollector {
     widgets: HashSet<String>,
     constructors: HashMap<String, HashSet<String>>,
+    /// 今のファイルで`use`したWidgetのtraitの別名。
+    trait_aliases: HashSet<String>,
 }
 
 impl WidgetCollector {
@@ -604,6 +629,22 @@ impl WidgetCollector {
 }
 
 impl Visit<'_> for WidgetCollector {
+    fn visit_file(&mut self, file: &syn::File) {
+        struct Aliases(HashSet<String>);
+        impl Visit<'_> for Aliases {
+            fn visit_use_rename(&mut self, rename: &syn::UseRename) {
+                if WIDGET_TRAITS.contains(&name_of(&rename.ident).as_str()) {
+                    self.0.insert(name_of(&rename.rename));
+                }
+            }
+        }
+        // `use`は`impl`より後に書けるので、先にファイル全体から集める。
+        let mut aliases = Aliases(HashSet::new());
+        aliases.visit_file(file);
+        self.trait_aliases = aliases.0;
+        visit::visit_file(self, file);
+    }
+
     fn visit_item(&mut self, item: &Item) {
         if !test_only(item_attrs(item)) {
             visit::visit_item(self, item);
@@ -615,9 +656,10 @@ impl Visit<'_> for WidgetCollector {
             return;
         };
         if item.trait_.as_ref().is_some_and(|(_, path, _)| {
-            path.segments
-                .last()
-                .is_some_and(|last| WIDGET_TRAITS.iter().any(|t| name_of(&last.ident) == *t))
+            path.segments.last().is_some_and(|last| {
+                let last = name_of(&last.ident);
+                WIDGET_TRAITS.contains(&last.as_str()) || self.trait_aliases.contains(&last)
+            })
         }) {
             self.widgets.insert(name.clone());
         }
@@ -812,10 +854,14 @@ impl Visit<'_> for Checker<'_> {
     }
 
     fn visit_item_use(&mut self, item: &syn::ItemUse) {
+        let prefix = item
+            .leading_colon
+            .map(|_| vec![EXTERN_ROOT.to_string()])
+            .unwrap_or_default();
         if self.collecting {
-            self.collect_use_tree(&item.tree, Vec::new());
+            self.collect_use_tree(&item.tree, prefix);
         } else {
-            self.visit_use_tree_with(&item.tree, Vec::new());
+            self.visit_use_tree_with(&item.tree, prefix);
         }
     }
 
@@ -830,9 +876,10 @@ impl Visit<'_> for Checker<'_> {
 
     fn visit_path(&mut self, path: &syn::Path) {
         let segments: Vec<String> = path
-            .segments
-            .iter()
-            .map(|segment| name_of(&segment.ident))
+            .leading_colon
+            .map(|_| EXTERN_ROOT.to_string())
+            .into_iter()
+            .chain(path.segments.iter().map(|segment| name_of(&segment.ident)))
             .collect();
         self.check_written(&segments, path.span());
         visit::visit_path(self, path);
@@ -840,7 +887,7 @@ impl Visit<'_> for Checker<'_> {
 
     fn visit_macro(&mut self, mac: &syn::Macro) {
         visit::visit_macro(self, mac);
-        let names = path_names(&mac.path);
+        let names = self.expanded_names(&mac.path);
         if self.role == Role::Widget
             && (names.len() == 1 || names.first().is_some_and(|first| first == "std"))
             && let Some(last) = names.last()
@@ -1057,10 +1104,15 @@ impl Checker<'_> {
         }
         let known = aliased
             || path.first().is_some_and(|first| {
-                matches!(first.as_str(), "crate" | "$crate" | "self" | "super")
-                    || self.child_modules.contains(first)
+                matches!(
+                    first.as_str(),
+                    "crate" | "$crate" | "self" | "super" | EXTERN_ROOT
+                ) || self.child_modules.contains(first)
             });
-        let path = self.locate(&path);
+        let mut path = self.locate(&path);
+        if path.first().is_some_and(|first| first == EXTERN_ROOT) {
+            path.remove(0);
+        }
         let alias_target = aliased.then(|| path[..path.len() - rest].to_vec());
         Expanded {
             path,
@@ -1338,7 +1390,7 @@ impl Checker<'_> {
     fn forbidden_item(&self, path: &[String]) -> Option<String> {
         let forbidden_items: &[&str] = match self.role {
             Role::Widget => &["Dispatcher", "RequestSink"],
-            Role::FocusState => &["RequestSink"],
+            Role::FocusState => &["Dispatcher", "RequestSink"],
             Role::Other => &[],
         };
         path.iter()
@@ -1415,7 +1467,7 @@ mod tests {
             .iter()
             .map(|(path, source)| (PathBuf::from(path), source.to_string()))
             .collect();
-        check_sources(&sources, exceptions).unwrap()
+        check_sources(None, &sources, exceptions).unwrap()
     }
 
     fn errors(path: &str, source: &str) -> Vec<String> {
@@ -1669,6 +1721,60 @@ use crate::components::Demo;
             ],
             &[],
         );
+        assert_eq!(
+            found,
+            [
+                "src/entities/probe.rs:1:14: entities must not depend on process directly (std::process::exit)"
+            ]
+        );
+    }
+
+    #[test]
+    fn locates_children_of_inline_modules_by_their_path_attribute() {
+        let found = check(
+            &[
+                (
+                    "src/entities/mod.rs",
+                    "#[path = \"test_files\"] mod checks { #[cfg(test)] #[path = \"helper.rs\"] mod helper; }",
+                ),
+                (
+                    "src/entities/test_files/helper.rs",
+                    "fn f() { std::process::exit(1); }",
+                ),
+            ],
+            &[],
+        );
+        assert_eq!(found, [] as [&str; 0]);
+    }
+
+    #[test]
+    fn matches_files_declared_through_different_path_spellings() {
+        let root = std::env::temp_dir().join(format!(
+            "xtask-check-architecture-path-spellings-{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&root);
+        let files = [
+            ("src/entities/mod.rs", "#[cfg(test)] mod probe;"),
+            (
+                "src/stores/mod.rs",
+                "#[path = \"../entities/probe.rs\"] mod probe;",
+            ),
+            (
+                "src/entities/probe.rs",
+                "fn probe() { std::process::exit(1); }",
+            ),
+        ];
+        for (path, source) in files {
+            fs::create_dir_all(root.join(path).parent().unwrap()).unwrap();
+            fs::write(root.join(path), source).unwrap();
+        }
+        let sources: Vec<(PathBuf, String)> = files
+            .iter()
+            .map(|(path, source)| (PathBuf::from(path), source.to_string()))
+            .collect();
+        let found = check_sources(Some(&root), &sources, &[]).unwrap();
+        fs::remove_dir_all(&root).unwrap();
         assert_eq!(
             found,
             [
@@ -2098,6 +2204,68 @@ fn f() { io::stdout().write_all(b"x"); std::io::stdin().read_line(&mut s); print
                 "src/components/issue/widget.rs:2:10: Widget must not do terminal I/O (std::io::stdout)",
                 "src/components/issue/widget.rs:2:40: Widget must not do terminal I/O (std::io::stdin)",
                 "src/components/issue/widget.rs:2:76: Widget must not do terminal I/O (println)",
+            ]
+        );
+    }
+
+    #[test]
+    fn reports_terminal_output_macros_under_aliases() {
+        assert_eq!(
+            errors(
+                "src/components/issue/widget.rs",
+                "use std::println as say; fn f() { say!(\"x\"); }"
+            ),
+            ["src/components/issue/widget.rs:1:35: Widget must not do terminal I/O (std::println)"]
+        );
+    }
+
+    #[test]
+    fn collects_widgets_implemented_through_trait_aliases() {
+        let found = check(
+            &[
+                (
+                    "src/components/issue/widget.rs",
+                    r#"use ratatui::widgets::Widget as RenderWidget;
+pub struct Banner;
+impl RenderWidget for Banner { fn render(self, area: Rect, buf: &mut Buffer) {} }
+"#,
+                ),
+                (
+                    "src/components/issue/focus_state.rs",
+                    "fn f() { let _ = Banner; }",
+                ),
+            ],
+            &[],
+        );
+        assert_eq!(
+            found,
+            ["src/components/issue/focus_state.rs:1:18: FocusState must not create widgets"]
+        );
+    }
+
+    #[test]
+    fn keeps_paths_with_leading_colons_external() {
+        assert_eq!(
+            errors(
+                "src/stores/a.rs",
+                "mod std {} use ::std::fs as f; fn f() { ::std::process::exit(1); f::read(\"x\"); }"
+            ),
+            [
+                "src/stores/a.rs:1:23: stores must not depend on filesystem directly (std::fs)",
+                "src/stores/a.rs:1:41: stores must not depend on process directly (std::process::exit)",
+            ]
+        );
+    }
+
+    #[test]
+    fn keeps_dispatcher_out_of_focus_states_by_name() {
+        assert_eq!(
+            errors(
+                "src/components/issue/focus_state.rs",
+                "use super::Dispatcher; fn f(d: &mut Dispatcher) {}"
+            ),
+            [
+                "src/components/issue/focus_state.rs:1:12: FocusState must not use Dispatcher (crate::components::issue::Dispatcher)",
             ]
         );
     }
