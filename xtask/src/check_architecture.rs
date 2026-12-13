@@ -9,6 +9,8 @@ use std::{
 use proc_macro2::{Span, TokenStream, TokenTree};
 use syn::{
     Attribute, Expr, ImplItem, Item, Meta, Stmt, Token, TraitItem, UseTree,
+    ext::IdentExt,
+    parse::{ParseStream, Parser},
     punctuated::Punctuated,
     spanned::Spanned,
     visit::{self, Visit},
@@ -101,6 +103,20 @@ impl Layer {
 /// 共通層が直接依存してはいけない外部のpathと、その分類。
 const PLATFORM_DEPENDENCIES: &[(&str, &str)] = &[
     ("crossterm", "crossterm"),
+    ("ratatui_crossterm", "crossterm"),
+    // ratatuiがcrosstermを再exportしたものと、crosstermで端末を初期化・復元する関数。
+    ("ratatui::crossterm", "crossterm"),
+    ("ratatui::backend::CrosstermBackend", "crossterm"),
+    ("ratatui::backend::FromCrossterm", "crossterm"),
+    ("ratatui::backend::IntoCrossterm", "crossterm"),
+    ("ratatui::DefaultTerminal", "crossterm"),
+    ("ratatui::init", "crossterm"),
+    ("ratatui::try_init", "crossterm"),
+    ("ratatui::init_with_options", "crossterm"),
+    ("ratatui::try_init_with_options", "crossterm"),
+    ("ratatui::restore", "crossterm"),
+    ("ratatui::try_restore", "crossterm"),
+    ("ratatui::run", "crossterm"),
     ("ratzilla", "Ratzilla"),
     ("web_sys", "DOM"),
     ("js_sys", "DOM"),
@@ -109,12 +125,21 @@ const PLATFORM_DEPENDENCIES: &[(&str, &str)] = &[
     ("tokio", "Tokio"),
     ("reqwest", "HTTP implementation"),
     ("std::net", "network"),
+    ("std::os::unix::net", "network"),
+    ("std::os::windows::net", "network"),
+    ("std::os::wasi::net", "network"),
+    ("std::os::linux::net", "network"),
+    ("std::os::android::net", "network"),
     ("std::fs", "filesystem"),
     ("std::os::unix::fs", "filesystem"),
     ("std::os::windows::fs", "filesystem"),
     ("std::os::wasi::fs", "filesystem"),
     ("directories", "filesystem"),
     ("std::process", "process"),
+    // 環境変数の読み取りは許し、プロセス全体の状態を書き換えるものだけを禁じる。
+    ("std::env::set_current_dir", "process"),
+    ("std::env::set_var", "process"),
+    ("std::env::remove_var", "process"),
     ("ratatui_image", "native-only image crate"),
     ("image", "native-only image crate"),
 ];
@@ -132,6 +157,22 @@ const FILESYSTEM_PATH_FUNCTIONS: &[&str] = &[
     "read_dir",
     "read_link",
 ];
+
+/// Widgetが使ってはいけない、標準入出力を扱うpath。
+const TERMINAL_IO: &[&str] = &[
+    "std::io::stdin",
+    "std::io::stdout",
+    "std::io::stderr",
+    "std::io::Stdin",
+    "std::io::Stdout",
+    "std::io::Stderr",
+    "std::io::StdinLock",
+    "std::io::StdoutLock",
+    "std::io::StderrLock",
+];
+
+/// Widgetが使ってはいけない、標準出力か標準エラー出力に書くマクロ。
+const TERMINAL_IO_MACROS: &[&str] = &["print", "println", "eprint", "eprintln", "dbg"];
 
 /// domain層がUIとして依存してはいけない外部のpath。
 const UI_DEPENDENCIES: &[&str] = &["ratatui"];
@@ -175,23 +216,36 @@ impl Role {
     }
 }
 
-/// 規則に反するが理由があって許す依存。対象のファイルとpathの前方一致で限定する。
+/// 規則に反するが理由があって許す依存。対象のファイルと、完全に一致するpathで限定する。
 struct Exception {
     file: &'static str,
     target: &'static str,
 }
 
 /// architecture.mdが、wasm32でbuildできない画像crateを`stores/terminal_image.rs`の型からだけ使うと定めている。
+/// 型と、filesystemや端末に触れずにdecode・encodeする関連関数だけを並べる。
 const EXCEPTIONS: &[Exception] = &[
-    Exception {
-        file: "src/stores/terminal_image.rs",
-        target: "ratatui_image",
-    },
-    Exception {
-        file: "src/stores/terminal_image.rs",
-        target: "image",
-    },
+    exception("image::DynamicImage"),
+    exception("image::imageops::FilterType"),
+    exception("image::imageops::FilterType::Triangle"),
+    exception("image::ImageReader::new"),
+    exception("image::Limits::default"),
+    exception("ratatui_image::Resize"),
+    exception("ratatui_image::Resize::Fit"),
+    exception("ratatui_image::picker::Picker"),
+    exception("ratatui_image::sliced::SignedPosition"),
+    exception("ratatui_image::sliced::SlicedImage"),
+    exception("ratatui_image::sliced::SlicedImage::new"),
+    exception("ratatui_image::sliced::SlicedProtocol"),
+    exception("ratatui_image::sliced::SlicedProtocol::new_with_resize"),
 ];
+
+const fn exception(target: &'static str) -> Exception {
+    Exception {
+        file: "src/stores/terminal_image.rs",
+        target,
+    }
+}
 
 pub(crate) fn check_architecture(args: Vec<String>) -> Result<(), String> {
     if let Some(arg) = args.first() {
@@ -298,7 +352,7 @@ fn test_module_paths(path: &Path, file: &syn::File) -> Vec<PathBuf> {
                 });
                 Some(match declared {
                     Some(relative) => module_location(&path.parent().unwrap().join(relative)),
-                    None => base.join(module.ident.to_string()),
+                    None => base.join(name_of(&module.ident)),
                 })
             }
             _ => None,
@@ -438,7 +492,7 @@ fn type_name(ty: &syn::Type) -> Option<String> {
         syn::Type::Reference(reference) => type_name(&reference.elem),
         syn::Type::Paren(paren) => type_name(&paren.elem),
         syn::Type::Group(group) => type_name(&group.elem),
-        syn::Type::Path(path) => path.path.segments.last().map(|s| s.ident.to_string()),
+        syn::Type::Path(path) => path.path.segments.last().map(|s| name_of(&s.ident)),
         _ => None,
     }
 }
@@ -494,7 +548,7 @@ impl Visit<'_> for WidgetCollector {
         if item.trait_.as_ref().is_some_and(|(_, path, _)| {
             path.segments
                 .last()
-                .is_some_and(|last| WIDGET_TRAITS.iter().any(|t| last.ident == t))
+                .is_some_and(|last| WIDGET_TRAITS.iter().any(|t| name_of(&last.ident) == *t))
         }) {
             self.widgets.insert(name.clone());
         }
@@ -507,7 +561,7 @@ impl Visit<'_> for WidgetCollector {
                 self.constructors
                     .entry(name.clone())
                     .or_default()
-                    .insert(function.sig.ident.to_string());
+                    .insert(name_of(&function.sig.ident));
             }
         }
     }
@@ -521,6 +575,7 @@ fn returns_type(output: &syn::ReturnType, name: &str) -> bool {
     }
     impl Visit<'_> for Finder<'_> {
         fn visit_ident(&mut self, ident: &proc_macro2::Ident) {
+            let ident = name_of(ident);
             self.found |= ident == "Self" || ident == self.name;
         }
     }
@@ -618,7 +673,7 @@ struct ModuleCollector(HashSet<String>);
 
 impl Visit<'_> for ModuleCollector {
     fn visit_item_mod(&mut self, module: &syn::ItemMod) {
-        self.0.insert(module.ident.to_string());
+        self.0.insert(name_of(&module.ident));
         visit::visit_item_mod(self, module);
     }
 }
@@ -673,8 +728,16 @@ impl Visit<'_> for Checker<'_> {
         });
     }
 
+    fn visit_attribute(&mut self, attr: &Attribute) {
+        visit::visit_attribute(self, attr);
+        if attr.path().is_ident("serde") {
+            // serdeの属性は、呼ぶ関数やmoduleのpathを文字列で書く。
+            let _ = attr.parse_nested_meta(|meta| self.visit_serde_meta(meta));
+        }
+    }
+
     fn visit_item_mod(&mut self, module: &syn::ItemMod) {
-        self.module.push(module.ident.to_string());
+        self.module.push(name_of(&module.ident));
         visit::visit_item_mod(self, module);
         self.module.pop();
     }
@@ -688,11 +751,11 @@ impl Visit<'_> for Checker<'_> {
     }
 
     fn visit_item_extern_crate(&mut self, item: &syn::ItemExternCrate) {
-        let name = vec![item.ident.to_string()];
+        let name = vec![name_of(&item.ident)];
         if !self.collecting {
             self.check_use(&name, item.ident.span());
         } else if let Some((_, rename)) = &item.rename {
-            self.collect_alias(rename.to_string(), name);
+            self.collect_alias(name_of(rename), name);
         }
     }
 
@@ -700,7 +763,7 @@ impl Visit<'_> for Checker<'_> {
         let segments: Vec<String> = path
             .segments
             .iter()
-            .map(|segment| segment.ident.to_string())
+            .map(|segment| name_of(&segment.ident))
             .collect();
         self.check_written(&segments, path.span());
         visit::visit_path(self, path);
@@ -708,11 +771,30 @@ impl Visit<'_> for Checker<'_> {
 
     fn visit_macro(&mut self, mac: &syn::Macro) {
         visit::visit_macro(self, mac);
-        self.check_tokens(mac.tokens.clone());
+        let names = path_names(&mac.path);
+        if self.role == Role::Widget
+            && (names.len() == 1 || names.first().is_some_and(|first| first == "std"))
+            && let Some(last) = names.last()
+            && TERMINAL_IO_MACROS.contains(&last.as_str())
+        {
+            self.report(
+                mac.path.span(),
+                format!("Widget must not do terminal I/O ({})", names.join("::")),
+            );
+        }
+        // `format!`や`vec!`のように式を並べた本体は、マクロの外と同じく検査する。
+        match macro_exprs.parse2(mac.tokens.clone()) {
+            Ok(exprs) => {
+                for expr in &exprs {
+                    self.visit_expr(expr);
+                }
+            }
+            Err(_) => self.check_tokens(mac.tokens.clone()),
+        }
     }
 
     fn visit_expr_method_call(&mut self, call: &syn::ExprMethodCall) {
-        if call.method == "dispatch" && self.role != Role::Other {
+        if name_of(&call.method) == "dispatch" && self.role != Role::Other {
             let message = format!("{} must not dispatch actions", self.role_name());
             self.report(call.method.span(), message);
         }
@@ -725,7 +807,7 @@ impl Visit<'_> for Checker<'_> {
         if self.role != Role::Other
             && (expr.qself.is_some() || expr.path.segments.len() > 1)
             && let Some(last) = last
-            && last.ident == "dispatch"
+            && name_of(&last.ident) == "dispatch"
         {
             let message = format!("{} must not dispatch actions", self.role_name());
             self.report(last.ident.span(), message);
@@ -751,10 +833,35 @@ impl Visit<'_> for Checker<'_> {
     }
 }
 
+/// `,`か`;`で区切った式の並び。`vec![x; n]`も含む。
+fn macro_exprs(input: ParseStream) -> syn::Result<Vec<Expr>> {
+    let mut exprs = Vec::new();
+    while !input.is_empty() {
+        exprs.push(input.parse()?);
+        if input.is_empty() {
+            break;
+        }
+        let lookahead = input.lookahead1();
+        if lookahead.peek(Token![,]) {
+            input.parse::<Token![,]>()?;
+        } else if lookahead.peek(Token![;]) {
+            input.parse::<Token![;]>()?;
+        } else {
+            return Err(lookahead.error());
+        }
+    }
+    Ok(exprs)
+}
+
+/// `r#`を除いた名前。
+fn name_of(ident: &proc_macro2::Ident) -> String {
+    ident.unraw().to_string()
+}
+
 fn path_names(path: &syn::Path) -> Vec<String> {
     path.segments
         .iter()
-        .map(|segment| segment.ident.to_string())
+        .map(|segment| name_of(&segment.ident))
         .collect()
 }
 
@@ -809,12 +916,12 @@ impl Checker<'_> {
     fn collect_use_tree(&mut self, tree: &UseTree, mut prefix: Vec<String>) {
         match tree {
             UseTree::Path(path) => {
-                prefix.push(path.ident.to_string());
+                prefix.push(name_of(&path.ident));
                 self.collect_use_tree(&path.tree, prefix);
             }
             UseTree::Name(name) => {
                 if name.ident != "self" {
-                    prefix.push(name.ident.to_string());
+                    prefix.push(name_of(&name.ident));
                 }
                 if let Some(last) = prefix.last().cloned() {
                     self.collect_alias(last, prefix);
@@ -822,9 +929,9 @@ impl Checker<'_> {
             }
             UseTree::Rename(rename) => {
                 if rename.ident != "self" {
-                    prefix.push(rename.ident.to_string());
+                    prefix.push(name_of(&rename.ident));
                 }
-                self.collect_alias(rename.rename.to_string(), prefix);
+                self.collect_alias(name_of(&rename.rename), prefix);
             }
             UseTree::Glob(_) => {
                 let glob = self.locate(&prefix);
@@ -896,18 +1003,18 @@ impl Checker<'_> {
     fn visit_use_tree_with(&mut self, tree: &UseTree, mut prefix: Vec<String>) {
         match tree {
             UseTree::Path(path) => {
-                prefix.push(path.ident.to_string());
+                prefix.push(name_of(&path.ident));
                 self.visit_use_tree_with(&path.tree, prefix);
             }
             UseTree::Name(name) => {
                 if name.ident != "self" {
-                    prefix.push(name.ident.to_string());
+                    prefix.push(name_of(&name.ident));
                 }
                 self.check_use(&prefix, name.ident.span());
             }
             UseTree::Rename(rename) => {
                 if rename.ident != "self" {
-                    prefix.push(rename.ident.to_string());
+                    prefix.push(name_of(&rename.ident));
                 }
                 self.check_use(&prefix, rename.ident.span());
             }
@@ -957,11 +1064,12 @@ impl Checker<'_> {
     }
 
     /// 別名が指すpath自体が規則に反するなら、`use`の側で報告済みなので使う場所では報告しない。
+    /// 例外は完全に一致するpathだけを許すので、例外に当たる別名の先は使う場所で検査し直す。
     fn alias_already_reported(&self, expanded: &Expanded) -> bool {
         expanded
             .alias_target
             .as_ref()
-            .is_some_and(|target| !matches!(self.verdict(target), Verdict::Allowed))
+            .is_some_and(|target| matches!(self.verdict(target), Verdict::Forbidden(_)))
     }
 
     /// 式や型に書いたpath。
@@ -997,7 +1105,7 @@ impl Checker<'_> {
         }
     }
 
-    /// マクロの本体は構文木にならないので、`a::b`の並びをpathとして拾う。
+    /// 式の並びとして読めないマクロの本体から、`a::b`の並びをpathとして拾う。
     fn check_tokens(&mut self, tokens: TokenStream) {
         let tokens: Vec<TokenTree> = tokens.into_iter().collect();
         let mut index = 0;
@@ -1016,7 +1124,7 @@ impl Checker<'_> {
                 }
                 (TokenTree::Ident(ident), _) => {
                     index += 1;
-                    (ident.to_string(), ident.span())
+                    (name_of(ident), ident.span())
                 }
                 _ => {
                     index += 1;
@@ -1035,7 +1143,7 @@ impl Checker<'_> {
             ) && colon.as_char() == ':'
                 && colon.spacing() == proc_macro2::Spacing::Joint
             {
-                segments.push(next.to_string());
+                segments.push(name_of(next));
                 index += 3;
             }
             self.check_written(&segments, span);
@@ -1068,6 +1176,7 @@ impl Checker<'_> {
         match verdict {
             Verdict::Allowed => self
                 .forbidden_item(path)
+                .or_else(|| self.terminal_io(path))
                 .map_or(Verdict::Allowed, Verdict::Forbidden),
             verdict => verdict,
         }
@@ -1090,18 +1199,6 @@ impl Checker<'_> {
                 target.name()
             ));
         }
-        let forbidden_layers: &[Layer] = match self.role {
-            Role::Widget => &[Platform, Usecases],
-            Role::FocusState => &[Stores, Entities, Usecases, Clients, I18n],
-            Role::Other => &[],
-        };
-        if forbidden_layers.contains(&target) {
-            return Verdict::Forbidden(format!(
-                "{} must not depend on {} ({shown})",
-                self.role_name(),
-                target.name()
-            ));
-        }
         if self.layer.common()
             && let Some((_, kind)) = CLIENT_IMPLEMENTATIONS
                 .iter()
@@ -1110,6 +1207,18 @@ impl Checker<'_> {
             return Verdict::Forbidden(format!(
                 "{} must not depend on {kind} directly ({shown})",
                 self.layer.name()
+            ));
+        }
+        let forbidden_layers: &[Layer] = match self.role {
+            Role::Widget => &[Platform, Usecases, Clients],
+            Role::FocusState => &[Stores, Entities, Usecases, Clients, I18n],
+            Role::Other => &[],
+        };
+        if forbidden_layers.contains(&target) {
+            return Verdict::Forbidden(format!(
+                "{} must not depend on {} ({shown})",
+                self.role_name(),
+                target.name()
             ));
         }
         Verdict::Allowed
@@ -1145,7 +1254,7 @@ impl Checker<'_> {
             return Verdict::Allowed;
         };
         if let Some(index) = self.exceptions.iter().position(|exception| {
-            self.path == Path::new(exception.file) && starts_with_path(path, exception.target)
+            self.path == Path::new(exception.file) && path.join("::") == exception.target
         }) {
             return Verdict::Excepted(index);
         }
@@ -1172,6 +1281,38 @@ impl Checker<'_> {
                     path.join("::")
                 )
             })
+    }
+
+    fn visit_serde_meta(&mut self, meta: syn::meta::ParseNestedMeta) -> syn::Result<()> {
+        const PATH_KEYS: &[&str] = &[
+            "with",
+            "serialize_with",
+            "deserialize_with",
+            "default",
+            "skip_serializing_if",
+            "getter",
+        ];
+        const TYPE_KEYS: &[&str] = &["from", "try_from", "into", "remote"];
+        let key = meta.path.get_ident().map(name_of).unwrap_or_default();
+        if meta.input.peek(Token![=]) {
+            let value: syn::LitStr = meta.value()?.parse()?;
+            if PATH_KEYS.contains(&key.as_str()) {
+                self.visit_path(&value.parse()?);
+            } else if TYPE_KEYS.contains(&key.as_str()) {
+                self.visit_type(&value.parse()?);
+            }
+        } else if meta.input.peek(syn::token::Paren) {
+            meta.parse_nested_meta(|nested| self.visit_serde_meta(nested))?;
+        }
+        Ok(())
+    }
+
+    fn terminal_io(&self, path: &[String]) -> Option<String> {
+        (self.role == Role::Widget
+            && TERMINAL_IO
+                .iter()
+                .any(|prefix| starts_with_path(path, prefix)))
+        .then(|| format!("Widget must not do terminal I/O ({})", path.join("::")))
     }
 
     fn report(&mut self, span: Span, message: String) {
@@ -1431,7 +1572,7 @@ use crate::components::Demo;
     fn limits_exceptions_to_the_listed_file_and_path() {
         const EXCEPTIONS: &[Exception] = &[Exception {
             file: "src/stores/terminal_image.rs",
-            target: "ratatui_image",
+            target: "ratatui_image::Image",
         }];
         let found = check(
             &[
@@ -1773,6 +1914,181 @@ fn g() { let _ = <NewIssueBody>::new("x"); let _ = NewIssueBody("x"); }
                 "src/components/issue/focus_state.rs:4:18: FocusState must not create widgets",
                 "src/components/issue/focus_state.rs:4:52: FocusState must not create widgets",
             ]
+        );
+    }
+
+    #[test]
+    fn reports_crossterm_reexported_by_ratatui() {
+        assert_eq!(
+            errors(
+                "src/stores/a.rs",
+                "fn f() { let _ = ratatui::crossterm::event::read(); }"
+            ),
+            [
+                "src/stores/a.rs:1:18: stores must not depend on crossterm directly (ratatui::crossterm::event::read)"
+            ]
+        );
+    }
+
+    #[test]
+    fn limits_exceptions_to_the_listed_items() {
+        const EXCEPTIONS: &[Exception] = &[
+            Exception {
+                file: "src/stores/terminal_image.rs",
+                target: "image::DynamicImage",
+            },
+            Exception {
+                file: "src/stores/terminal_image.rs",
+                target: "image::ImageReader",
+            },
+            Exception {
+                file: "src/stores/terminal_image.rs",
+                target: "image::ImageReader::new",
+            },
+            Exception {
+                file: "src/stores/terminal_image.rs",
+                target: "ratatui_image::picker::Picker",
+            },
+        ];
+        let source = r#"use image::ImageReader;
+use ratatui_image::picker::Picker;
+fn f(c: C) -> image::DynamicImage { ImageReader::new(c).decode() }
+fn g() { image::open("x"); ImageReader::open("x"); Picker::from_query_stdio(); }
+"#;
+        assert_eq!(
+            check(&[("src/stores/terminal_image.rs", source)], EXCEPTIONS),
+            [
+                "src/stores/terminal_image.rs:4:10: stores must not depend on native-only image crate directly (image::open)",
+                "src/stores/terminal_image.rs:4:28: stores must not depend on native-only image crate directly (image::ImageReader::open)",
+                "src/stores/terminal_image.rs:4:52: stores must not depend on native-only image crate directly (ratatui_image::picker::Picker::from_query_stdio)",
+            ]
+        );
+    }
+
+    #[test]
+    fn reports_platform_specific_sockets_as_network() {
+        assert_eq!(
+            errors(
+                "src/usecases/a.rs",
+                "fn f() { std::os::unix::net::UnixStream::connect(\"x\"); }"
+            ),
+            [
+                "src/usecases/a.rs:1:10: usecases must not depend on network directly (std::os::unix::net::UnixStream::connect)"
+            ]
+        );
+    }
+
+    #[test]
+    fn keeps_terminal_io_out_of_widgets() {
+        let source = r#"use std::io::{self, Write};
+fn f() { io::stdout().write_all(b"x"); std::io::stdin().read_line(&mut s); println!("x"); }
+"#;
+        assert_eq!(
+            errors("src/components/issue/widget.rs", source),
+            [
+                "src/components/issue/widget.rs:2:10: Widget must not do terminal I/O (std::io::stdout)",
+                "src/components/issue/widget.rs:2:40: Widget must not do terminal I/O (std::io::stdin)",
+                "src/components/issue/widget.rs:2:76: Widget must not do terminal I/O (println)",
+            ]
+        );
+    }
+
+    #[test]
+    fn checks_macro_bodies_that_parse_as_expressions() {
+        let found = check(
+            &[
+                (
+                    "src/components/issue/widget.rs",
+                    r#"pub struct HeaderWidget { lines: u16 }
+impl Widget for HeaderWidget { fn render(self, area: Rect, buf: &mut Buffer) {} }
+fn f(d: &mut D) { let _ = format!("{:?}", d.dispatch(1)); }
+"#,
+                ),
+                (
+                    "src/components/issue/focus_state.rs",
+                    r#"fn f() { let _ = vec![super::widget::HeaderWidget::default(); 2]; }
+fn g() { let _ = vec![HeaderWidget { lines: 1 }]; }
+"#,
+                ),
+            ],
+            &[],
+        );
+        assert_eq!(
+            found,
+            [
+                "src/components/issue/widget.rs:3:45: Widget must not dispatch actions",
+                "src/components/issue/focus_state.rs:1:23: FocusState must not create widgets",
+                "src/components/issue/focus_state.rs:2:23: FocusState must not create widgets",
+            ]
+        );
+    }
+
+    #[test]
+    fn keeps_clients_out_of_widgets() {
+        let found = check(
+            &[
+                (
+                    "src/components/issue/widget.rs",
+                    "use crate::clients::local_file::LocalFileClient;",
+                ),
+                (
+                    "src/widgets/a.rs",
+                    "fn f(c: &C) { crate::clients::local_file::LocalFileClient::read_file(c, p); }",
+                ),
+            ],
+            &[],
+        );
+        assert_eq!(
+            found,
+            [
+                "src/components/issue/widget.rs:1:33: Widget must not depend on clients (crate::clients::local_file::LocalFileClient)",
+                "src/widgets/a.rs:1:15: Widget must not depend on clients (crate::clients::local_file::LocalFileClient::read_file)",
+            ]
+        );
+    }
+
+    #[test]
+    fn reads_raw_identifiers_as_plain_names() {
+        let found = check(
+            &[
+                ("src/usecases/a.rs", "use crate::r#components::app;"),
+                (
+                    "src/components/issue/widget.rs",
+                    "fn f(d: &mut D) { d.r#dispatch(1); }",
+                ),
+            ],
+            &[],
+        );
+        assert_eq!(
+            found,
+            [
+                "src/usecases/a.rs:1:26: usecases must not depend on components (crate::components::app)",
+                "src/components/issue/widget.rs:1:21: Widget must not dispatch actions",
+            ]
+        );
+    }
+
+    #[test]
+    fn reports_changes_to_process_state_through_env() {
+        assert_eq!(
+            errors(
+                "src/entities/a.rs",
+                "fn f() { std::env::set_current_dir(\"/\"); std::env::var(\"X\"); }"
+            ),
+            [
+                "src/entities/a.rs:1:10: entities must not depend on process directly (std::env::set_current_dir)"
+            ]
+        );
+    }
+
+    #[test]
+    fn checks_paths_written_in_serde_attributes() {
+        let source = r#"#[derive(Deserialize)]
+struct A { #[serde(deserialize_with = "crate::stores::parse", rename = "crate::stores::x")] a: u8 }
+"#;
+        assert_eq!(
+            errors("src/entities/a.rs", source),
+            ["src/entities/a.rs:2:39: entities must not depend on stores (crate::stores::parse)"]
         );
     }
 }
