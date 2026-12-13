@@ -5,7 +5,7 @@ use crate::platform::host::{CursorRendering, HostEvent, PlatformHost};
 use crate::platform::input::{InputEvent, KeyCode, KeyEvent, KeyModifiers};
 use crate::platform::runtime::tokio_spawner::TokioBackgroundSpawner;
 use crate::platform::runtime::{BackgroundCompletion, BackgroundSpawner};
-use crate::runner::effect::{drain_requests, handle_component_requests, handle_input};
+use crate::runner::effect::{EditorSlot, UsecaseQueue, handle_component_requests, handle_input};
 use crate::runner::lifecycle::{
     consume_editor_worker_actions, deliver_usecase_events, move_worker_action, tick_since, update,
 };
@@ -876,16 +876,9 @@ fn route_completions_with_follow_ups<C>(
     C: RedmineClient + Send + Sync + 'static,
 {
     for _ in 0..completions {
-        let mut requests = VecDeque::new();
-        accept_completion(spawner, dispatcher.clone(), app, &mut requests);
-        drain_requests(
-            &mut requests,
-            app,
-            dispatcher.clone(),
-            spawner,
-            usecase_clients(client.clone()),
-            Rect::new(0, 0, 80, 24),
-        );
+        let mut usecases = UsecaseQueue::new(spawner, usecase_clients(client.clone()));
+        accept_completion(spawner, dispatcher.clone(), app, &mut usecases.requests);
+        usecases.drain(app, dispatcher.clone(), Rect::new(0, 0, 80, 24));
     }
 }
 
@@ -1412,18 +1405,12 @@ fn drain_requests_does_not_start_a_second_fetch_of_the_same_issue() {
         id: 2.into(),
         with_parent: false,
     };
-    let mut requests = VecDeque::from([request.clone(), request]);
+    let mut usecases = UsecaseQueue::new(&spawner, usecase_clients(Arc::new(FailingClient)));
+    usecases.requests.extend([request.clone(), request]);
 
-    drain_requests(
-        &mut requests,
-        &mut app,
-        dispatcher.clone(),
-        &spawner,
-        usecase_clients(Arc::new(FailingClient)),
-        Rect::new(0, 0, 80, 24),
-    );
+    usecases.drain(&mut app, dispatcher.clone(), Rect::new(0, 0, 80, 24));
 
-    assert!(requests.is_empty());
+    assert!(usecases.requests.is_empty());
     assert_eq!(spawner.spawned.get(), 1);
     assert_eq!(dispatcher.borrow().consume_actinos_len(), 0);
 }
@@ -1544,21 +1531,18 @@ fn component_requests_start_usecases_before_the_editor() {
     });
     let spawner = CompletionSpawner::from_completions(vec![]);
     let mut host = RunnerHost::new(dispatcher.clone());
-    let mut editor_session = None;
+    let mut editor = EditorSlot::new(&RunnerEditor);
 
     handle_component_requests(
         &mut sink,
-        &mut VecDeque::new(),
+        &mut UsecaseQueue::new(&spawner, usecase_clients(Arc::new(FailingClient))),
+        &mut editor,
         &mut app,
         dispatcher,
-        &spawner,
-        usecase_clients(Arc::new(FailingClient)),
-        &RunnerEditor,
-        &mut editor_session,
         &mut host,
     );
 
-    assert!(editor_session.is_some());
+    assert!(editor.session.is_some());
     assert_eq!(
         host.issue_2_fetch_states_at_suspend,
         [Some(stores::IssueFetchState::Fetching)]
@@ -1608,7 +1592,8 @@ fn continuing_an_issue_conflict_does_not_reopen_the_conflict_popup() {
     let spawner = CompletionSpawner::from_completions(vec![]);
     let client = Arc::new(IssueUploadClient::new(server_issue));
     let mut host = RunnerHost::new(dispatcher.clone());
-    let mut editor_session = None;
+    let mut usecases = UsecaseQueue::new(&spawner, usecase_clients(client));
+    let mut editor = EditorSlot::new(&RunnerEditor);
     let mut sink = RequestSink::default();
 
     // 続行ボタンへ移動してEnterを押す。
@@ -1616,13 +1601,10 @@ fn continuing_an_issue_conflict_does_not_reopen_the_conflict_popup() {
         handle_input(
             HostEvent::Input(InputEvent::Key(KeyEvent::new(code, KeyModifiers::none()))),
             &mut sink,
-            &mut VecDeque::new(),
+            &mut usecases,
+            &mut editor,
             &mut app,
             dispatcher.clone(),
-            &spawner,
-            usecase_clients(client.clone()),
-            &RunnerEditor,
-            &mut editor_session,
             &mut host,
         );
     }
@@ -1682,27 +1664,26 @@ fn issue_upload_applies_the_put_before_starting_the_confirmation_fetch() {
         get_requests: std::sync::atomic::AtomicUsize::new(0),
     });
     let area = Rect::new(0, 0, 80, 24);
-    let mut requests = VecDeque::from([UsecaseRequest::StartIssueUpload { id: 3.into() }]);
-    drain_requests(
-        &mut requests,
-        &mut app,
-        dispatcher.clone(),
+    let mut usecases = UsecaseQueue::new(&spawner, usecase_clients(client.clone()));
+    usecases
+        .requests
+        .push_back(UsecaseRequest::StartIssueUpload { id: 3.into() });
+    usecases.drain(&mut app, dispatcher.clone(), area);
+    accept_completion(
         &spawner,
-        usecase_clients(client.clone()),
-        area,
-    );
-    accept_completion(&spawner, dispatcher.clone(), &mut app, &mut requests);
-    drain_requests(
-        &mut requests,
-        &mut app,
         dispatcher.clone(),
-        &spawner,
-        usecase_clients(client.clone()),
-        area,
+        &mut app,
+        &mut usecases.requests,
     );
+    usecases.drain(&mut app, dispatcher.clone(), area);
 
     client.put_gate.add_permits(1);
-    accept_completion(&spawner, dispatcher.clone(), &mut app, &mut requests);
+    accept_completion(
+        &spawner,
+        dispatcher.clone(),
+        &mut app,
+        &mut usecases.requests,
+    );
 
     assert_eq!(client.get_requests(), 1);
     {
@@ -1718,14 +1699,7 @@ fn issue_upload_applies_the_put_before_starting_the_confirmation_fetch() {
             "locally edited description"
         );
     }
-    drain_requests(
-        &mut requests,
-        &mut app,
-        dispatcher.clone(),
-        &spawner,
-        usecase_clients(client.clone()),
-        area,
-    );
+    usecases.drain(&mut app, dispatcher.clone(), area);
     let deadline = Instant::now() + Duration::from_secs(2);
     while client.get_requests() < 2 {
         assert!(
@@ -1736,7 +1710,12 @@ fn issue_upload_applies_the_put_before_starting_the_confirmation_fetch() {
     }
 
     client.confirm_gate.add_permits(1);
-    accept_completion(&spawner, dispatcher.clone(), &mut app, &mut requests);
+    accept_completion(
+        &spawner,
+        dispatcher.clone(),
+        &mut app,
+        &mut usecases.requests,
+    );
 
     assert_eq!(
         dispatcher.borrow().store().try_get_issue_state(3),
