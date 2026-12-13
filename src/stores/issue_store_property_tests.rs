@@ -2,7 +2,8 @@
 
 use proptest::collection::vec;
 use proptest::prelude::*;
-use proptest::test_runner::TestCaseError;
+use proptest::strategy::{NewTree, ValueTree};
+use proptest::test_runner::{TestCaseError, TestRunner};
 
 use super::{
     Action, DeletedJournalState, IssueAction, IssueFetchState, IssueState, JournalAction,
@@ -124,7 +125,7 @@ struct Deleted {
     failed: bool,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 enum Op {
     StartFetching(usize),
     FailFetch(usize),
@@ -698,6 +699,13 @@ impl World {
                 .collect(),
         );
         families
+    }
+
+    fn can_apply(&self, op: &Op) -> bool {
+        self.executable_ops()
+            .iter()
+            .flatten()
+            .any(|executable| executable == op)
     }
 
     fn pick(&self, seed: u32) -> Op {
@@ -1531,19 +1539,104 @@ fn diffs(edits: &Edits) -> Vec<IssuePropertyDiff> {
     diffs
 }
 
+/// 生成時の状態で発行できる操作を並べる。縮小では操作を1つずつ取り除き、残る操作の意味は変えない。
+#[derive(Debug)]
+struct OpSequence;
+
+impl Strategy for OpSequence {
+    type Tree = OpSequenceTree;
+    type Value = Vec<Op>;
+
+    fn new_tree(&self, runner: &mut TestRunner) -> NewTree<Self> {
+        let seeds = vec(any::<u32>(), 1..80).new_tree(runner)?.current();
+        let mut world = World::new();
+        let ops: Vec<Op> = seeds
+            .into_iter()
+            .map(|seed| {
+                let op = world.pick(seed);
+                world.apply(&op);
+                op
+            })
+            .collect();
+        Ok(OpSequenceTree {
+            included: vec![true; ops.len()],
+            ops,
+            next: 0,
+            removed: None,
+            removed_in_pass: false,
+        })
+    }
+}
+
+#[derive(Debug)]
+struct OpSequenceTree {
+    ops: Vec<Op>,
+    included: Vec<bool>,
+    next: usize,
+    removed: Option<usize>,
+    removed_in_pass: bool,
+}
+
+impl ValueTree for OpSequenceTree {
+    type Value = Vec<Op>;
+
+    fn current(&self) -> Vec<Op> {
+        self.ops
+            .iter()
+            .zip(&self.included)
+            .filter(|(_, included)| **included)
+            .map(|(op, _)| op.clone())
+            .collect()
+    }
+
+    fn simplify(&mut self) -> bool {
+        // 直前に取り除いた操作は、取り除いても失敗したので戻さない。
+        if self.removed.take().is_some() {
+            self.removed_in_pass = true;
+        }
+        loop {
+            if let Some(index) = (self.next..self.ops.len()).find(|index| self.included[*index]) {
+                self.included[index] = false;
+                self.removed = Some(index);
+                self.next = index + 1;
+                return true;
+            }
+            if !self.removed_in_pass {
+                return false;
+            }
+            // 後ろの操作を除いたことで不要になった前の操作を除けるよう、先頭からやり直す。
+            self.removed_in_pass = false;
+            self.next = 0;
+        }
+    }
+
+    fn complicate(&mut self) -> bool {
+        match self.removed.take() {
+            Some(index) => {
+                self.included[index] = true;
+                true
+            }
+            None => false,
+        }
+    }
+}
+
 proptest! {
-    // 1件は最大80操作で約0.5ms。通常のcargo testで1秒未満に収まる件数にする。
+    // 1件は最大80操作で約0.6ms。通常のcargo testで1秒未満に収まる件数にする。
     #![proptest_config(ProptestConfig::with_cases(1024))]
 
     #[test]
     fn local_changes_survive_fetch_edit_upload_failure_and_retry(
-        seeds in vec(any::<u32>(), 1..80)
+        ops in OpSequence
     ) {
         let mut world = World::new();
         let mut store = Store::new();
         let mut history = Vec::new();
-        for seed in seeds {
-            let op = world.pick(seed);
+        for op in ops {
+            // 縮小で前の操作が除かれ、この状態では発行できなくなった操作は飛ばす。
+            if !world.can_apply(&op) {
+                continue;
+            }
             history.push(op.clone());
             for action in world.apply(&op) {
                 store.consume_action(action);
