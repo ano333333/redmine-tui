@@ -13,24 +13,89 @@ use crate::{
         runtime::{BackgroundSpawner, LocalTask},
     },
     stores::Dispatcher,
-    usecases::{UsecaseClients, UsecaseOutput, UsecaseRequest, UsecaseTask, start_usecase},
+    usecases::{UsecaseClients, UsecaseOutput, UsecaseRequest, start_usecase},
 };
 
 use super::lifecycle::{handle_host_event, update};
 
-pub(crate) type EditorSession<'a> = LocalTask<'a, io::Result<String>>;
+type EditorSession<'a> = LocalTask<'a, io::Result<String>>;
+
+pub(crate) struct UsecaseQueue<'s, S, C, F> {
+    pub(super) requests: VecDeque<UsecaseRequest>,
+    pub(super) spawner: &'s S,
+    pub(super) clients: UsecaseClients<C, F>,
+}
+
+impl<'s, S, C, F> UsecaseQueue<'s, S, C, F>
+where
+    S: BackgroundSpawner<Output = UsecaseOutput>,
+    C: RedmineClient + Send + Sync + 'static,
+    F: LocalFileClient + Send + Sync + 'static,
+{
+    pub(crate) fn new(spawner: &'s S, clients: UsecaseClients<C, F>) -> Self {
+        Self {
+            requests: VecDeque::new(),
+            spawner,
+            clients,
+        }
+    }
+
+    /// `requests`を先頭から1件ずつ起動し、起動するたびにupdateする。
+    ///
+    /// 次の要求を起動する時点で前の要求の起動Actionを消費済みにするため、同じIssueへの
+    /// `FetchIssue`が続いても、2件目は1件目の取得開始を観測して起動しない。
+    pub(crate) fn drain(
+        &mut self,
+        app_component: &mut AppComponent,
+        dispatcher: Rc<RefCell<Dispatcher>>,
+        area: Rect,
+    ) {
+        while let Some(request) = self.requests.pop_front() {
+            if let Some(task) = start_usecase(request, dispatcher.clone(), self.clients.clone()) {
+                self.spawner.spawn(task);
+            }
+            update(dispatcher.clone(), app_component, area);
+        }
+    }
+}
+
+pub(crate) struct EditorSlot<'a, E> {
+    editor: &'a E,
+    pub(super) session: Option<EditorSession<'a>>,
+}
+
+impl<'a, E: TextEditor> EditorSlot<'a, E> {
+    pub(crate) fn new(editor: &'a E) -> Self {
+        Self {
+            editor,
+            session: None,
+        }
+    }
+
+    fn open<H: PlatformHost>(
+        &mut self,
+        request: EditorRequest,
+        app_component: &mut AppComponent,
+        host: &mut H,
+    ) {
+        // FIXME: 実terminalとexternal editor processを使い、editorの成否にかかわらず長時間滞在後もtoastが残ることをE2E testで確認する。
+        // FIXME: 実terminalとexternal editor processを使い、editor失敗時のtoast追加とfocus/cursor維持をE2E testで確認する。
+        // FIXME: 実terminalとexternal editor processを使い、アプリ終了時にterminal状態が復元されeditor processがkillされることをE2E testで確認する。
+        if let Err(error) = host.suspend_for_editor() {
+            handle_editor_failure(app_component, &error, "failed to leave terminal for editor");
+        } else {
+            self.session = Some(LocalTask::new(self.editor.edit(request)));
+        }
+    }
+}
 
 /// Componentが`sink`に書いた要求を処理する。Usecaseの要求をすべて起動した後にeditorを起動する。
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn handle_component_requests<'a, S, C, F, E, H>(
+pub(crate) fn handle_component_requests<S, C, F, E, H>(
     sink: &mut RequestSink,
-    requests: &mut VecDeque<UsecaseRequest>,
+    usecases: &mut UsecaseQueue<'_, S, C, F>,
+    editor: &mut EditorSlot<'_, E>,
     app_component: &mut AppComponent,
     dispatcher: Rc<RefCell<Dispatcher>>,
-    spawner: &S,
-    clients: UsecaseClients<C, F>,
-    editor: &'a E,
-    editor_session: &mut Option<EditorSession<'a>>,
     host: &mut H,
 ) where
     S: BackgroundSpawner<Output = UsecaseOutput>,
@@ -39,18 +104,10 @@ pub(crate) fn handle_component_requests<'a, S, C, F, E, H>(
     E: TextEditor,
     H: PlatformHost,
 {
-    requests.extend(sink.take_usecases());
-    let area = host.area();
-    drain_requests(
-        requests,
-        app_component,
-        dispatcher.clone(),
-        spawner,
-        clients,
-        area,
-    );
+    usecases.requests.extend(sink.take_usecases());
+    usecases.drain(app_component, dispatcher, host.area());
     if let Some(request) = sink.take_editor() {
-        open_editor(request, app_component, editor, editor_session, host);
+        editor.open(request, app_component, host);
     }
 }
 
@@ -58,17 +115,13 @@ pub(crate) fn handle_component_requests<'a, S, C, F, E, H>(
 ///
 /// Usecaseが起動時にdispatchするActionを、この入力の後のupdateで反映済みにするため、
 /// updateより先に要求を起動する。アプリを続ける場合にtrueを返す。
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn handle_input<'a, S, C, F, E, H>(
+pub(crate) fn handle_input<S, C, F, E, H>(
     event: HostEvent,
     sink: &mut RequestSink,
-    requests: &mut VecDeque<UsecaseRequest>,
+    usecases: &mut UsecaseQueue<'_, S, C, F>,
+    editor: &mut EditorSlot<'_, E>,
     app_component: &mut AppComponent,
     dispatcher: Rc<RefCell<Dispatcher>>,
-    spawner: &S,
-    clients: UsecaseClients<C, F>,
-    editor: &'a E,
-    editor_session: &mut Option<EditorSession<'a>>,
     host: &mut H,
 ) -> bool
 where
@@ -81,13 +134,10 @@ where
     let should_continue = handle_host_event(event, app_component, dispatcher.clone(), sink);
     handle_component_requests(
         sink,
-        requests,
+        usecases,
+        editor,
         app_component,
         dispatcher.clone(),
-        spawner,
-        clients,
-        editor,
-        editor_session,
         host,
     );
     if should_continue {
@@ -98,26 +148,6 @@ where
     should_continue
 }
 
-fn open_editor<'a, E, H>(
-    request: EditorRequest,
-    app_component: &mut AppComponent,
-    editor: &'a E,
-    editor_session: &mut Option<EditorSession<'a>>,
-    host: &mut H,
-) where
-    E: TextEditor,
-    H: PlatformHost,
-{
-    // FIXME: 実terminalとexternal editor processを使い、editorの成否にかかわらず長時間滞在後もtoastが残ることをE2E testで確認する。
-    // FIXME: 実terminalとexternal editor processを使い、editor失敗時のtoast追加とfocus/cursor維持をE2E testで確認する。
-    // FIXME: 実terminalとexternal editor processを使い、アプリ終了時にterminal状態が復元されeditor processがkillされることをE2E testで確認する。
-    if let Err(error) = host.suspend_for_editor() {
-        handle_editor_failure(app_component, &error, "failed to leave terminal for editor");
-    } else {
-        *editor_session = Some(LocalTask::new(editor.edit(request)));
-    }
-}
-
 pub(crate) fn handle_editor_failure(
     app_component: &mut AppComponent,
     error: &dyn std::fmt::Display,
@@ -125,38 +155,4 @@ pub(crate) fn handle_editor_failure(
 ) {
     tracing::event!(target: module_path!(), tracing::Level::ERROR, error = %error, "{message}");
     app_component.handle_editor_completion(Err(error));
-}
-
-/// `requests`を先頭から1件ずつ起動し、起動するたびにupdateする。
-///
-/// 次の要求を起動する時点で前の要求の起動Actionを消費済みにするため、同じIssueへの
-/// `FetchIssue`が続いても、2件目は1件目の取得開始を観測して起動しない。
-pub(crate) fn drain_requests<S, C, F>(
-    requests: &mut VecDeque<UsecaseRequest>,
-    app_component: &mut AppComponent,
-    dispatcher: Rc<RefCell<Dispatcher>>,
-    spawner: &S,
-    clients: UsecaseClients<C, F>,
-    area: Rect,
-) where
-    S: BackgroundSpawner<Output = UsecaseOutput>,
-    C: RedmineClient + Send + Sync + 'static,
-    F: LocalFileClient + Send + Sync + 'static,
-{
-    while let Some(request) = requests.pop_front() {
-        spawn_usecase(
-            spawner,
-            start_usecase(request, dispatcher.clone(), clients.clone()),
-        );
-        update(dispatcher.clone(), app_component, area);
-    }
-}
-
-fn spawn_usecase<S>(spawner: &S, task: Option<UsecaseTask>)
-where
-    S: BackgroundSpawner<Output = UsecaseOutput>,
-{
-    if let Some(task) = task {
-        spawner.spawn(task);
-    }
 }

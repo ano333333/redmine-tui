@@ -1,6 +1,6 @@
 //! native版とWeb版でapplication lifecycleを共有するrunner。
 
-use std::{cell::RefCell, collections::VecDeque, io, rc::Rc, time::Duration};
+use std::{cell::RefCell, io, rc::Rc, time::Duration};
 
 use crate::{
     clients::{local_file::LocalFileClient, redmine::RedmineClient},
@@ -18,7 +18,7 @@ pub(crate) mod lifecycle;
 mod tests;
 
 use effect::{
-    EditorSession, drain_requests, handle_component_requests, handle_editor_failure, handle_input,
+    EditorSlot, UsecaseQueue, handle_component_requests, handle_editor_failure, handle_input,
 };
 use lifecycle::{
     consume_editor_worker_actions, deliver_usecase_events, draw, move_worker_action, tick_since,
@@ -49,8 +49,8 @@ where
     C: RedmineClient + Send + Sync + 'static,
     F: LocalFileClient + Send + Sync + 'static,
 {
-    let mut editor_session: Option<EditorSession<'_>> = None;
-    let mut requests = VecDeque::new();
+    let mut editor = EditorSlot::new(editor);
+    let mut usecases = UsecaseQueue::new(spawner, clients);
     let mut events = Vec::new();
     let mut sink = RequestSink::default();
     let mut app_component =
@@ -61,13 +61,10 @@ where
     // 初期表示に必要な取得を、最初の描画と入力より前に始める。
     handle_component_requests(
         &mut sink,
-        &mut requests,
+        &mut usecases,
+        &mut editor,
         &mut app_component,
         dispatcher.clone(),
-        spawner,
-        clients.clone(),
-        editor,
-        &mut editor_session,
         host,
     );
     app_component.update(dispatcher.clone(), dispatcher.borrow().store(), host.area());
@@ -76,12 +73,12 @@ where
     loop {
         // editor中もworker完了はStoreへ取り込むが、Component更新・イベントの受け渡し・描画・入力と
         // toastの経過時間更新はeditor終了まで遅延する。
-        if let Some(session) = editor_session.as_mut() {
+        if let Some(session) = editor.session.as_mut() {
             // 後続要求の起動はComponentの更新を伴うため、editorから戻るまでqueueに残す。
             if let Some(message) = consume_editor_worker_actions(
                 spawner,
                 dispatcher.clone(),
-                &mut requests,
+                &mut usecases.requests,
                 &mut events,
             ) {
                 return Err(RunError::WorkerPanicked(message));
@@ -93,7 +90,7 @@ where
                 }
                 Some(outcome) => outcome,
             };
-            editor_session = None;
+            editor.session = None;
             match host.resume_after_editor() {
                 Ok(()) => match outcome {
                     Ok(edited_text) => app_component.handle_editor_completion(Ok(edited_text)),
@@ -114,9 +111,12 @@ where
             // editor滞在時間を次のtickへ混ぜないよう、通常loopへ戻る前にresetする。
             last_tick = host.elapsed();
         }
-        if let Some(message) =
-            move_worker_action(spawner, dispatcher.clone(), &mut requests, &mut events)
-        {
+        if let Some(message) = move_worker_action(
+            spawner,
+            dispatcher.clone(),
+            &mut usecases.requests,
+            &mut events,
+        ) {
             return Err(RunError::WorkerPanicked(message));
         }
         let now = host.elapsed();
@@ -133,14 +133,7 @@ where
             host.area(),
         );
         // 後続要求の起動条件はcompletionを反映した後のStoreで判定する。
-        drain_requests(
-            &mut requests,
-            &mut app_component,
-            dispatcher.clone(),
-            spawner,
-            clients.clone(),
-            host.area(),
-        );
+        usecases.drain(&mut app_component, dispatcher.clone(), host.area());
         if let Err(error) = host.draw(|frame| draw(frame, &app_component, dispatcher.clone())) {
             trace_dbg!(level: tracing::Level::ERROR, "failed to draw frame");
             return Err(RunError::Draw(error));
@@ -151,13 +144,10 @@ where
                 if !handle_input(
                     event,
                     &mut sink,
-                    &mut requests,
+                    &mut usecases,
+                    &mut editor,
                     &mut app_component,
                     dispatcher.clone(),
-                    spawner,
-                    clients.clone(),
-                    editor,
-                    &mut editor_session,
                     host,
                 ) {
                     break;
