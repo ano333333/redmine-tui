@@ -88,6 +88,16 @@ cargo xtask check-docs
 
 `docs/assets/` を除く `docs/` の Markdown と HTML について、同名のもう一方があるか、見出しのレベルと文字列が同じ順序で並ぶか、ローカルリンクの参照先があるかを確認します。HTML には `docs/assets/doc.css` の読み込みを求め、`<style>` 要素があると失敗します。`<script>` を含むすべての要素の `href` と `src` を確かめます。HTML はスクリプト無効の HTML5 として読むため、`<template>` の中身は数えず、`<noscript>` の中身はほかの要素と同じく確かめます。`disabled` や `alternate` を付けた `<link>`、`type` が `text/css` 以外の `<link>`、`<noscript>` の中の `<link>` は CSS の読み込みとみなしません。リンクはファイルの場所を起点に確かめるため、`href` を持つ `<base>` 要素がある HTML は失敗します。Markdown は CommonMark として読み、見出しは表示される文字列で比べ、リンクは参照形式の定義も確かめます。Markdown にコメント以外の生の HTML を書くと失敗します。リポジトリの外を指すローカルリンクと `/` で始まるリンクは失敗します。外部 URL とページ内アンカーの参照先は確認しません。リンクのパスはパーセントエンコードをデコードしてから確かめ、`/` で終わるパスはディレクトリでなければ失敗します。`<link>` の `media` は見ません。`docs/` の書き方の規約は [AGENTS.md](AGENTS.md) にあります。
 
+CI と同じ層の依存方向の検査を実行します。
+
+```sh
+cargo xtask check-architecture
+```
+
+検査は `src/` の Rust ファイルを読み、[docs/architecture.md](docs/architecture.md) の「層と依存」に反する依存と、`widget.rs`・`src/widgets/` と `focus_state.rs` に入れてはいけない依存（[src/components/AGENTS.md](src/components/AGENTS.md)）を、ファイル位置と規則つきで報告して失敗します。規則と例外は `xtask/src/check_architecture.rs` にあります。`#[test]`、`#[tokio::test]`、`#[cfg(test)]`、`container-tests` と `e2e-tests` の feature の下のコードと、`#[cfg(test)]` で宣言したファイルは対象外です。その他の feature 条件のコードは検査します。
+
+名前解決はしません。`use` の別名・入れ子・glob と `super`・`self` はファイルの位置から展開しますが、再 export は元の定義まで辿りません。`#[path]` で置いたファイルの `super` はファイルの位置で解決します。`use` で取り込んだ名前はファイル内の scope を区別しません。マクロの本体は `a::b` の並びだけを拾い、展開はしません。`use` を介さずに呼ぶマクロや、型推論で決まる依存は検出できないため、レビューで確認してください。
+
 Snapshot テストには `cargo-insta` を使います。
 
 ```sh

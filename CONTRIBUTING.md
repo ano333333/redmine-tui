@@ -88,6 +88,16 @@ cargo xtask check-docs
 
 For Markdown and HTML files under `docs/` (excluding `docs/assets/`), the check confirms that each file has a counterpart with the same name, that headings appear in the same order with the same level and text, and that local link targets exist. HTML files must load `docs/assets/doc.css` and must not contain a `<style>` element. `href` and `src` of every element, including `<script>`, are checked. HTML is parsed as HTML5 with scripting disabled, so the contents of `<template>` are ignored and `<noscript>` is checked like other elements. A `<link>` with `disabled`, `alternate`, or a `type` other than `text/css`, or inside `<noscript>`, does not count as loading the stylesheet. HTML with a `<base>` element that has `href` fails, because links are checked relative to the file. Markdown is parsed as CommonMark: headings are compared by their rendered text, and reference-style link definitions are checked too. Raw HTML in Markdown fails, except comments. Local links that point outside the repository or start with `/` fail. External URLs and in-page anchors are not checked. Link paths are percent-decoded before they are checked, and a path that ends with `/` must be a directory. `media` on `<link>` is not considered. The writing rules for `docs/` are in [AGENTS.md](AGENTS.md).
 
+Run the same layer dependency check as CI.
+
+```sh
+cargo xtask check-architecture
+```
+
+The check scans Rust files under `src/`. It fails on dependencies that break the layers in the "層と依存" section of [docs/architecture.md](docs/architecture.md), and on dependencies that `widget.rs`, `src/widgets/`, and `focus_state.rs` must not have ([src/components/AGENTS.md](src/components/AGENTS.md)), and reports each one with its file position and rule. The rules and exceptions are in `xtask/src/check_architecture.rs`. The check skips code under `#[test]`, `#[tokio::test]`, `#[cfg(test)]`, and the `container-tests` and `e2e-tests` features, and files declared with `#[cfg(test)]`. It still checks code behind other features.
+
+The check does not resolve names. It expands `use` aliases, nested groups, globs, `super`, and `self` from the file position, but it does not follow re-exports to the original definition. For a file placed with `#[path]`, it resolves `super` from the file position. Names imported with `use` are not scoped within a file. In macro bodies, it picks up `a::b` sequences without expanding the macro. It cannot see macros called without `use` or dependencies decided by type inference. Review those manually.
+
 Snapshot tests use `cargo-insta`:
 
 ```sh
