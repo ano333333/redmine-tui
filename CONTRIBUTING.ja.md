@@ -86,7 +86,7 @@ cargo xtask check-test-rules
 cargo xtask check-docs
 ```
 
-`docs/assets/` を除く `docs/` の Markdown と HTML について、同名のもう一方があるか、見出しのレベルと文字列が同じ順序で並ぶか、ローカルリンクの参照先があるかを確認します。HTML には `docs/assets/doc.css` の読み込みを求め、`<style>` 要素があると失敗します。`<script>` を含むすべての要素の `href` と `src` を確かめます。HTML はスクリプト無効の HTML5 として読むため、`<template>` の中身は数えず、`<noscript>` の中身はほかの要素と同じく確かめます。`disabled` や `alternate` を付けた `<link>`、`type` が `text/css` 以外の `<link>`、`<noscript>` の中の `<link>` は CSS の読み込みとみなしません。リンクはファイルの場所を起点に確かめるため、`href` を持つ `<base>` 要素がある HTML は失敗します。Markdown は CommonMark として読み、見出しは表示される文字列で比べ、リンクは参照形式の定義も確かめます。Markdown 中の生の HTML は確かめません。リポジトリの外を指すローカルリンクと `/` で始まるリンクは失敗します。外部 URL とページ内アンカーの参照先は確認しません。パーセントエンコードしたリンクのパスはデコードせず、`<link>` の `media` も見ません。
+`docs/assets/` を除く `docs/` の Markdown と HTML について、同名のもう一方があるか、見出しのレベルと文字列が同じ順序で並ぶか、ローカルリンクの参照先があるかを確認します。HTML には `docs/assets/doc.css` の読み込みを求め、`<style>` 要素があると失敗します。`<script>` を含むすべての要素の `href` と `src` を確かめます。HTML はスクリプト無効の HTML5 として読むため、`<template>` の中身は数えず、`<noscript>` の中身はほかの要素と同じく確かめます。`disabled` や `alternate` を付けた `<link>`、`type` が `text/css` 以外の `<link>`、`<noscript>` の中の `<link>` は CSS の読み込みとみなしません。リンクはファイルの場所を起点に確かめるため、`href` を持つ `<base>` 要素がある HTML は失敗します。Markdown は CommonMark として読み、見出しは表示される文字列で比べ、リンクは参照形式の定義も確かめます。Markdown にコメント以外の生の HTML を書くと失敗します。図は Mermaid で書きます。リポジトリの外を指すローカルリンクと `/` で始まるリンクは失敗します。外部 URL とページ内アンカーの参照先は確認しません。パーセントエンコードしたリンクのパスはデコードせず、`<link>` の `media` も見ません。
 
 Snapshot テストには `cargo-insta` を使います。
 

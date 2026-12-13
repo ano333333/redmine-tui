@@ -21,6 +21,12 @@ struct Heading {
     text: String,
 }
 
+struct MarkdownPage {
+    headings: Vec<Heading>,
+    links: Vec<String>,
+    raw_html_lines: Vec<usize>,
+}
+
 #[derive(Default)]
 struct HtmlPage {
     headings: Vec<Heading>,
@@ -153,11 +159,19 @@ fn check_pair(
     let markdown_label = with_suffix(stem, "md").display().to_string();
     let html_label = with_suffix(stem, "html").display().to_string();
     let dir = stem.parent().unwrap_or(Path::new(""));
-    let (markdown_headings, markdown_links) = parse_markdown(markdown);
+    let markdown = parse_markdown(markdown);
     let page = parse_html(html);
-    let mut problems = Vec::new();
+    let mut problems: Vec<String> = markdown
+        .raw_html_lines
+        .iter()
+        .map(|line| {
+            format!(
+                "{markdown_label}:{line}: raw HTML is not allowed in Markdown; write diagrams in Mermaid"
+            )
+        })
+        .collect();
 
-    if let Some(problem) = compare_headings(&markdown_headings, &page.headings) {
+    if let Some(problem) = compare_headings(&markdown.headings, &page.headings) {
         problems.push(format!("{html_label}: {problem}"));
     }
     if !page.stylesheets.iter().any(|href| {
@@ -177,7 +191,7 @@ fn check_pair(
         ));
     }
     for (label, links) in [
-        (&markdown_label, &markdown_links),
+        (&markdown_label, &markdown.links),
         (&html_label, &page.links),
     ] {
         for link in links {
@@ -250,8 +264,8 @@ fn resolve(dir: &Path, target: &str) -> Option<PathBuf> {
     Some(resolved)
 }
 
-/// 見出しは HTML に表示される文字列、リンクは参照定義を含めて文書中の順に返す。生の HTML は正しい HTML とは限らないため読まない。
-fn parse_markdown(source: &str) -> (Vec<Heading>, Vec<String>) {
+/// 見出しは HTML に表示される文字列、リンクは参照定義を含めて文書中の順に返す。生の HTML は中身を読まず、コメントだけのものを除いて書いた行を返す。
+fn parse_markdown(source: &str) -> MarkdownPage {
     let options =
         Options::ENABLE_TABLES | Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TASKLISTS;
     let parser = Parser::new_ext(source, options).into_offset_iter();
@@ -263,8 +277,28 @@ fn parse_markdown(source: &str) -> (Vec<Heading>, Vec<String>) {
         .collect();
     let mut headings = Vec::new();
     let mut heading: Option<Heading> = None;
+    let mut raw_html_lines = Vec::new();
+    let mut html_block: Option<(usize, String)> = None;
+    let line_of = |offset: usize| source[..offset].matches('\n').count() + 1;
     for (event, range) in parser {
         match event {
+            // HTML ブロックの `Html` は行ごとに届くため、複数行のコメントもブロック全体で判定する。
+            Event::Start(Tag::HtmlBlock) => html_block = Some((range.start, String::new())),
+            Event::End(TagEnd::HtmlBlock) => {
+                if let Some((offset, block)) = html_block.take()
+                    && !is_only_comments(&block)
+                {
+                    raw_html_lines.push(line_of(offset));
+                }
+            }
+            Event::Html(html) | Event::InlineHtml(html) => match &mut html_block {
+                Some((_, block)) => block.push_str(&html),
+                None => {
+                    if !is_only_comments(&html) {
+                        raw_html_lines.push(line_of(range.start));
+                    }
+                }
+            },
             Event::Start(Tag::Heading { level, .. }) => {
                 heading = Some(Heading {
                     level: level as usize,
@@ -305,7 +339,23 @@ fn parse_markdown(source: &str) -> (Vec<Heading>, Vec<String>) {
         }
     }
     links.sort_by_key(|(offset, _)| *offset);
-    (headings, links.into_iter().map(|(_, link)| link).collect())
+    raw_html_lines.dedup();
+    MarkdownPage {
+        headings,
+        links: links.into_iter().map(|(_, link)| link).collect(),
+        raw_html_lines,
+    }
+}
+
+fn is_only_comments(html: &str) -> bool {
+    let mut rest = html.trim_start();
+    while let Some(comment) = rest.strip_prefix("<!--") {
+        let Some(end) = comment.find("-->") else {
+            return false;
+        };
+        rest = comment[end + 3..].trim_start();
+    }
+    rest.is_empty()
 }
 
 fn parse_html(source: &str) -> HtmlPage {
@@ -832,10 +882,45 @@ mod tests {
     }
 
     #[test]
-    fn raw_html_in_markdown_is_not_checked() {
+    fn reports_raw_html_blocks_in_markdown() {
+        assert_eq!(
+            problems(&format!("{MARKDOWN}\n<div>\nA\n</div>\n"), HTML),
+            [
+                // MARKDOWN の5行と空行の次の7行目。
+                "docs/adrs/001.md:7: raw HTML is not allowed in Markdown; write diagrams in Mermaid"
+            ]
+        );
+    }
+
+    #[test]
+    fn reports_inline_raw_html_in_markdown() {
+        assert_eq!(
+            problems(
+                &format!("{MARKDOWN}\nSee <a href=\"missing.md\">ADR 3.\n"),
+                HTML
+            ),
+            ["docs/adrs/001.md:7: raw HTML is not allowed in Markdown; write diagrams in Mermaid"]
+        );
+    }
+
+    #[test]
+    fn comment_only_html_blocks_in_markdown_are_allowed() {
         assert!(
             problems(
-                &format!("{MARKDOWN}\n<h2>Context\n\nSee <a href=\"missing.md\">ADR 3.\n"),
+                &format!("{MARKDOWN}\n<!-- a -->\n<!--\nb\n-->\n\nText <!-- c --> here.\n"),
+                HTML
+            )
+            .is_empty()
+        );
+    }
+
+    #[test]
+    fn html_inside_markdown_code_is_allowed() {
+        assert!(
+            problems(
+                &format!(
+                    "{MARKDOWN}\n```mermaid\nflowchart LR\n  A[\"a<br/>b\"] --> B\n```\n\n`<br/>`\n"
+                ),
                 HTML
             )
             .is_empty()
