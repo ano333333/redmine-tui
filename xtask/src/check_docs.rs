@@ -4,6 +4,10 @@ use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Component, Path, PathBuf};
 
+use html5ever::ParseOpts;
+use html5ever::tendril::TendrilSink;
+use html5ever::tree_builder::TreeBuilderOpts;
+use markup5ever_rcdom::{Handle, NodeData, RcDom};
 use pulldown_cmark::{Event, LinkType, Options, Parser, Tag, TagEnd};
 use walkdir::WalkDir;
 
@@ -246,7 +250,7 @@ fn resolve(dir: &Path, target: &str) -> Option<PathBuf> {
     Some(resolved)
 }
 
-/// 見出しは HTML に表示される文字列、リンクは参照定義を含めて文書中の順に返す。生の HTML は HTML と同じ規則で読むが、見出しは HTML ブロックからだけ拾う。
+/// 見出しは HTML に表示される文字列、リンクは参照定義を含めて文書中の順に返す。生の HTML は正しい HTML とは限らないため読まない。
 fn parse_markdown(source: &str) -> (Vec<Heading>, Vec<String>) {
     let options =
         Options::ENABLE_TABLES | Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TASKLISTS;
@@ -259,30 +263,8 @@ fn parse_markdown(source: &str) -> (Vec<Heading>, Vec<String>) {
         .collect();
     let mut headings = Vec::new();
     let mut heading: Option<Heading> = None;
-    let mut html_block: Option<(usize, String)> = None;
     for (event, range) in parser {
         match event {
-            Event::Start(Tag::HtmlBlock) => html_block = Some((range.start, String::new())),
-            Event::Html(html) if html_block.is_some() => {
-                if let Some((_, block)) = &mut html_block {
-                    block.push_str(&html);
-                }
-            }
-            Event::End(TagEnd::HtmlBlock) => {
-                if let Some((offset, block)) = html_block.take() {
-                    let page = parse_html(&block);
-                    headings.extend(page.headings);
-                    links.extend(page.links.into_iter().map(|link| (offset, link)));
-                }
-            }
-            Event::Html(html) | Event::InlineHtml(html) => {
-                links.extend(
-                    parse_html(&html)
-                        .links
-                        .into_iter()
-                        .map(|link| (range.start, link)),
-                );
-            }
             Event::Start(Tag::Heading { level, .. }) => {
                 heading = Some(Heading {
                     level: level as usize,
@@ -327,51 +309,52 @@ fn parse_markdown(source: &str) -> (Vec<Heading>, Vec<String>) {
 }
 
 fn parse_html(source: &str) -> HtmlPage {
+    let dom = html5ever::parse_document(RcDom::default(), parse_options()).one(source);
+    collect(&dom.document)
+}
+
+/// スクリプトを無効として読み、`<noscript>` の中身も要素として検査する。
+fn parse_options() -> ParseOpts {
+    ParseOpts {
+        tree_builder: TreeBuilderOpts {
+            scripting_enabled: false,
+            ..Default::default()
+        },
+        ..Default::default()
+    }
+}
+
+fn collect(document: &Handle) -> HtmlPage {
     let mut page = HtmlPage::default();
-    let mut rest = source;
-    while let Some(start) = rest.find('<') {
-        rest = &rest[start..];
-        if let Some(comment) = rest.strip_prefix("<!--") {
-            rest = comment.find("-->").map_or("", |end| &comment[end + 3..]);
-            continue;
-        }
-        let (tag, after) = split_tag(&rest[1..]);
-        rest = after;
-        let name: String = tag
-            .chars()
-            .take_while(|c| c.is_ascii_alphanumeric())
-            .collect::<String>()
-            .to_ascii_lowercase();
-        let attributes = parse_attributes(&tag[name.len()..]);
+    visit(document, false, &mut page);
+    page
+}
+
+/// `<template>` の中身は別の断片に置かれ、子として現れないため読まない。
+fn visit(node: &Handle, in_noscript: bool, page: &mut HtmlPage) {
+    let mut in_noscript = in_noscript;
+    if let NodeData::Element { name, attrs, .. } = &node.data {
+        let attrs = attrs.borrow();
         let attribute = |key: &str| {
-            attributes
+            attrs
                 .iter()
-                .find(|(name, _)| name == key)
-                .map(|(_, value)| value.as_str())
+                .find(|attr| &*attr.name.local == key)
+                .map(|attr| attr.value.as_ref())
         };
         page.links.extend(
-            attributes
+            attrs
                 .iter()
-                .filter(|(name, _)| name == "href" || name == "src")
-                .map(|(_, value)| value.clone()),
+                .filter(|attr| matches!(&*attr.name.local, "href" | "src"))
+                .map(|attr| attr.value.to_string()),
         );
-        // 中身が文書の要素として描画されない要素は、中身を読み飛ばす。`<title>` と `<textarea>` の中ではタグやコメントも文字列として扱われる。
-        if name == "template" {
-            rest = skip_template(rest);
-            continue;
-        }
-        if matches!(name.as_str(), "script" | "textarea" | "title") {
-            rest = skip_past_end_tag(rest, &name);
-            continue;
-        }
-        match name.as_str() {
+        match &*name.local {
             "base" if attribute("href").is_some() => page.has_base_url = true,
-            "style" => {
-                page.has_style = true;
-                rest = skip_past_end_tag(rest, "style");
-            }
+            "style" => page.has_style = true,
+            "noscript" => in_noscript = true,
+            // スクリプトが有効なブラウザは `<noscript>` の中の `<link>` を読み込まないため、CSS の読み込みとみなさない。
             "link"
-                if attribute("disabled").is_none()
+                if !in_noscript
+                    && attribute("disabled").is_none()
                     && attribute("type").is_none_or(|kind| {
                         kind.trim().is_empty() || kind.trim().eq_ignore_ascii_case("text/css")
                     })
@@ -386,196 +369,31 @@ fn parse_html(source: &str) -> HtmlPage {
                 page.stylesheets
                     .extend(attribute("href").map(str::to_string));
             }
-            "h1" | "h2" | "h3" | "h4" | "h5" | "h6" => {
-                let content_end = heading_end(rest);
+            level @ ("h1" | "h2" | "h3" | "h4" | "h5" | "h6") => {
+                let mut text = String::new();
+                push_text(node, &mut text);
                 page.headings.push(Heading {
-                    level: usize::from(name.as_bytes()[1] - b'0'),
-                    text: normalize(&html_text(&rest[..content_end])),
+                    level: usize::from(level.as_bytes()[1] - b'0'),
+                    text: normalize(&text),
                 });
             }
             _ => {}
         }
     }
-    page
-}
-
-/// `<` の直後から、引用符の外にある最初の `>` までをタグとして切り出す。
-fn split_tag(source: &str) -> (&str, &str) {
-    let mut quote = None;
-    for (index, c) in source.char_indices() {
-        match (quote, c) {
-            (None, '"' | '\'') => quote = Some(c),
-            (Some(open), _) if open == c => quote = None,
-            (None, '>') => return (&source[..index], &source[index + 1..]),
-            _ => {}
-        }
-    }
-    (source, "")
-}
-
-fn skip_past_end_tag<'a>(source: &'a str, name: &str) -> &'a str {
-    let end_tag = format!("</{name}");
-    match source.to_ascii_lowercase().find(&end_tag) {
-        Some(start) => split_tag(&source[start + 1..]).1,
-        None => "",
+    for child in node.children.borrow().iter() {
+        visit(child, in_noscript, page);
     }
 }
 
-/// 入れ子の `<template>` を数え、開始タグの直後から対応する終了タグの後ろまで進める。
-fn skip_template(source: &str) -> &str {
-    let mut depth = 1;
-    let mut rest = source;
-    while let Some(start) = rest.find('<') {
-        rest = &rest[start..];
-        if let Some(comment) = rest.strip_prefix("<!--") {
-            rest = comment.find("-->").map_or("", |end| &comment[end + 3..]);
-            continue;
-        }
-        if !starts_tag(rest) {
-            rest = &rest[1..];
-            continue;
-        }
-        let (tag, after) = split_tag(&rest[1..]);
-        rest = after;
-        let (closing, tag) = match tag.strip_prefix('/') {
-            Some(tag) => (true, tag),
-            None => (false, tag),
-        };
-        let name_end = tag
-            .find(|c: char| !c.is_ascii_alphanumeric())
-            .unwrap_or(tag.len());
-        if !tag[..name_end].eq_ignore_ascii_case("template") {
-            continue;
-        }
-        if !closing {
-            depth += 1;
-        } else if depth == 1 {
-            return rest;
-        } else {
-            depth -= 1;
+fn push_text(node: &Handle, text: &mut String) {
+    for child in node.children.borrow().iter() {
+        match &child.data {
+            NodeData::Text { contents } => text.push_str(&contents.borrow()),
+            // Markdown の改行と同じく、`<br>` は空白として数える。
+            NodeData::Element { name, .. } if &*name.local == "br" => text.push(' '),
+            _ => push_text(child, text),
         }
     }
-    ""
-}
-
-/// `<` の後ろが英字か `/` と英字のときだけタグとみなし、`a < b` のような本文の `<` は文字として扱う。
-fn starts_tag(source: &str) -> bool {
-    let after = source[1..].strip_prefix('/').unwrap_or(&source[1..]);
-    after.starts_with(|c: char| c.is_ascii_alphabetic())
-}
-
-fn parse_attributes(source: &str) -> Vec<(String, String)> {
-    let mut attributes = Vec::new();
-    let mut rest = source.trim_start();
-    while !rest.is_empty() {
-        let name_end = rest
-            .find(|c: char| c == '=' || c.is_whitespace() || c == '/')
-            .unwrap_or(rest.len());
-        let name = rest[..name_end].to_ascii_lowercase();
-        rest = rest[name_end..].trim_start();
-        let mut value = String::new();
-        if let Some(after) = rest.strip_prefix('=') {
-            let after = after.trim_start();
-            let (raw, remaining) = match after.chars().next() {
-                Some(quote @ ('"' | '\'')) => {
-                    let body = &after[1..];
-                    let end = body.find(quote).unwrap_or(body.len());
-                    (&body[..end], body.get(end + 1..).unwrap_or(""))
-                }
-                _ => {
-                    let end = after.find(char::is_whitespace).unwrap_or(after.len());
-                    after.split_at(end)
-                }
-            };
-            value = decode_entities(raw);
-            rest = remaining;
-        } else if name.is_empty() {
-            rest = &rest[1..];
-        }
-        if !name.is_empty() {
-            attributes.push((name, value));
-        }
-        rest = rest.trim_start();
-    }
-    attributes
-}
-
-/// 開始と終了のレベルが食い違っていても、次の見出しまで読み進めないよう、最初の `</h1>`〜`</h6>` で終える。
-fn heading_end(source: &str) -> usize {
-    let mut rest = source;
-    while let Some(start) = rest.find('<') {
-        let at = source.len() - rest.len() + start;
-        let tail = &rest[start..];
-        if let Some(comment) = tail.strip_prefix("<!--") {
-            let Some(end) = comment.find("-->") else {
-                return source.len();
-            };
-            rest = &comment[end + 3..];
-            continue;
-        }
-        if let [b'<', b'/', b'h' | b'H', b'1'..=b'6', ..] = tail.as_bytes() {
-            return at;
-        }
-        rest = if starts_tag(tail) {
-            split_tag(&tail[1..]).1
-        } else {
-            &tail[1..]
-        };
-    }
-    source.len()
-}
-
-fn html_text(source: &str) -> String {
-    let mut text = String::new();
-    let mut rest = source;
-    while let Some(start) = rest.find('<') {
-        text.push_str(&rest[..start]);
-        rest = &rest[start..];
-        rest = match rest.strip_prefix("<!--") {
-            Some(comment) => comment.find("-->").map_or("", |end| &comment[end + 3..]),
-            None => {
-                let (tag, after) = split_tag(&rest[1..]);
-                // Markdown の改行と同じく、`<br>` は空白として数える。
-                if tag
-                    .get(..2)
-                    .is_some_and(|name| name.eq_ignore_ascii_case("br"))
-                    && !tag[2..].starts_with(|c: char| c.is_ascii_alphanumeric())
-                {
-                    text.push(' ');
-                }
-                after
-            }
-        };
-    }
-    text.push_str(rest);
-    decode_entities(&text)
-}
-
-/// 名前付き文字参照の表を持たないため、`&...;` を1つずつ pulldown-cmark に渡し、Markdown 側と同じ表でデコードする。
-fn decode_entities(source: &str) -> String {
-    let mut decoded = String::new();
-    let mut rest = source;
-    while let Some(start) = rest.find('&') {
-        decoded.push_str(&rest[..start]);
-        rest = &rest[start..];
-        let reference = rest[1..]
-            .find(|c: char| !(c.is_ascii_alphanumeric() || c == '#'))
-            .filter(|&end| rest[1 + end..].starts_with(';'))
-            .map(|end| &rest[..end + 2]);
-        let Some(reference) = reference else {
-            decoded.push('&');
-            rest = &rest[1..];
-            continue;
-        };
-        for event in Parser::new(reference) {
-            if let Event::Text(text) = event {
-                decoded.push_str(&text);
-            }
-        }
-        rest = &rest[reference.len()..];
-    }
-    decoded.push_str(rest);
-    decoded
 }
 
 fn normalize(text: &str) -> String {
@@ -687,6 +505,46 @@ mod tests {
                     .replace("doc.css\" />", "doc.css\" /></textarea>")
             ),
             ["docs/adrs/001.html: does not load docs/assets/doc.css"]
+        );
+    }
+
+    #[test]
+    fn end_tags_that_only_start_with_textarea_do_not_close_the_textarea() {
+        assert_eq!(
+            problems(
+                MARKDOWN,
+                &HTML
+                    .replace("<link ", "<textarea></textareax><link ")
+                    .replace("doc.css\" />", "doc.css\" /></textarea>")
+            ),
+            ["docs/adrs/001.html: does not load docs/assets/doc.css"]
+        );
+    }
+
+    #[test]
+    fn stylesheets_inside_noscript_do_not_count_as_loading_the_shared_stylesheet() {
+        assert_eq!(
+            problems(
+                MARKDOWN,
+                &HTML
+                    .replace("<link ", "<noscript><link ")
+                    .replace("doc.css\" />", "doc.css\" /></noscript>")
+            ),
+            ["docs/adrs/001.html: does not load docs/assets/doc.css"]
+        );
+    }
+
+    #[test]
+    fn reports_page_specific_styles_inside_noscript() {
+        assert_eq!(
+            problems(
+                MARKDOWN,
+                &HTML.replace(
+                    "</head>",
+                    "<noscript><style>h1 { color: red; }</style></noscript></head>"
+                )
+            ),
+            ["docs/adrs/001.html: has a <style> element; put styles in docs/assets/doc.css"]
         );
     }
 
@@ -974,26 +832,13 @@ mod tests {
     }
 
     #[test]
-    fn reports_broken_links_in_raw_html_of_markdown() {
-        assert_eq!(
+    fn raw_html_in_markdown_is_not_checked() {
+        assert!(
             problems(
-                &format!(
-                    "{MARKDOWN}\n<img src=\"missing.png\">\n\nSee <a href=\"003.md\">ADR 3</a>.\n"
-                ),
+                &format!("{MARKDOWN}\n<h2>Context\n\nSee <a href=\"missing.md\">ADR 3.\n"),
                 HTML
-            ),
-            [
-                "docs/adrs/001.md: link target `missing.png` does not exist",
-                "docs/adrs/001.md: link target `003.md` does not exist",
-            ]
-        );
-    }
-
-    #[test]
-    fn reports_raw_html_headings_of_markdown_missing_from_the_html() {
-        assert_eq!(
-            problems(&format!("{MARKDOWN}\n<h2>Context</h2>\n"), HTML),
-            ["docs/adrs/001.html: heading 3 is nothing, but the markdown has h2 `Context`"]
+            )
+            .is_empty()
         );
     }
 
