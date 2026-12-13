@@ -10,12 +10,14 @@ use proc_macro2::{Span, TokenStream, TokenTree};
 use syn::{
     Attribute, Expr, ImplItem, Item, Meta, Stmt, Token, TraitItem, UseTree,
     ext::IdentExt,
-    parse::{ParseStream, Parser},
+    parse::Parser,
     punctuated::Punctuated,
     spanned::Spanned,
     visit::{self, Visit},
 };
 use walkdir::WalkDir;
+
+use crate::macro_body::macro_exprs;
 
 const SOURCE_ROOT: &str = "src";
 
@@ -947,26 +949,6 @@ impl Visit<'_> for Checker<'_> {
         }
         visit::visit_expr_struct(self, expr);
     }
-}
-
-/// `,`か`;`で区切った式の並び。`vec![x; n]`も含む。
-fn macro_exprs(input: ParseStream) -> syn::Result<Vec<Expr>> {
-    let mut exprs = Vec::new();
-    while !input.is_empty() {
-        exprs.push(input.parse()?);
-        if input.is_empty() {
-            break;
-        }
-        let lookahead = input.lookahead1();
-        if lookahead.peek(Token![,]) {
-            input.parse::<Token![,]>()?;
-        } else if lookahead.peek(Token![;]) {
-            input.parse::<Token![;]>()?;
-        } else {
-            return Err(lookahead.error());
-        }
-    }
-    Ok(exprs)
 }
 
 /// `r#`を除いた名前。

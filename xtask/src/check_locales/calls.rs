@@ -6,16 +6,19 @@
 //! `i18n::`を付けない`message(..)`は、`i18n`から`message`か`*`を取り込んだファイルでだけ報告する。
 //! 別名での`use`と、`i18n::segments`のように呼び出さずに値として使った関数も、検査できないため報告する。
 //! `use`で取り込んだ名前だけで値として使うと、同名のローカル変数と区別できず検出できない。
+//! 式の並びとして読めないマクロの本体にある`tr`・`segments`・`message`も、検査できないため報告する。
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
-use std::str::FromStr;
 
-use proc_macro2::{Delimiter, Span, TokenStream, TokenTree};
+use proc_macro2::{Span, TokenStream, TokenTree};
 use syn::ext::IdentExt;
 use syn::parse::{ParseStream, Parser};
 use syn::punctuated::Punctuated;
+use syn::visit::{self, Visit};
 use syn::{Expr, Ident, Lit, LitStr, Stmt, Token};
+
+use crate::macro_body::macro_exprs;
 
 /// `tr!`と`segments`を実装していて、`i18n::message`を直接呼んでよいファイル。
 const I18N_MODULE: &str = "src/i18n.rs";
@@ -33,8 +36,8 @@ pub(super) fn messages(catalog: &super::Catalog) -> Messages {
 }
 
 pub(super) fn check_source(messages: &Messages, path: &Path, source: &str) -> Vec<String> {
-    let tokens = match TokenStream::from_str(source) {
-        Ok(tokens) => tokens,
+    let file = match syn::parse_file(source) {
+        Ok(file) => file,
         Err(error) => return vec![format!("{}: {error}", path.display())],
     };
     let mut checker = Checker {
@@ -44,7 +47,7 @@ pub(super) fn check_source(messages: &Messages, path: &Path, source: &str) -> Ve
         message_imported: false,
         bare_message_calls: Vec::new(),
     };
-    checker.walk(tokens);
+    checker.visit_file(&file);
     if checker.message_imported {
         for span in std::mem::take(&mut checker.bare_message_calls) {
             checker.report_message_call(span);
@@ -63,80 +66,68 @@ struct Checker<'a> {
     bare_message_calls: Vec<Span>,
 }
 
-impl Checker<'_> {
-    /// `format!`などのマクロの中の呼び出しも拾うため、構文木ではなくトークン列をたどる。
-    fn walk(&mut self, tokens: TokenStream) {
-        let tokens: Vec<TokenTree> = tokens.into_iter().collect();
-        let mut index = 0;
-        while index < tokens.len() {
-            let token = &tokens[index];
-            let previous = index.checked_sub(1).map(|index| &tokens[index]);
-            let next = tokens.get(index + 1);
-            match token {
-                // `impl Trait + use<'a>`の`use`は取り込みではない。
-                TokenTree::Ident(ident)
-                    if ident == "use"
-                        && !matches!(next, Some(TokenTree::Punct(punct)) if punct.as_char() == '<') =>
-                {
-                    let end = tokens[index..]
-                        .iter()
-                        .position(|token| matches!(token, TokenTree::Punct(punct) if punct.as_char() == ';'))
-                        .map_or(tokens.len(), |offset| index + offset + 1);
-                    self.check_use(ident.span(), tokens[index..end].iter().cloned().collect());
-                    index = end;
-                    continue;
+impl Visit<'_> for Checker<'_> {
+    fn visit_item_use(&mut self, item: &syn::ItemUse) {
+        self.check_use(item);
+    }
+
+    fn visit_macro(&mut self, mac: &syn::Macro) {
+        let Some(name) = mac.path.segments.last().map(|segment| &segment.ident) else {
+            return;
+        };
+        if is_named(name, "tr") {
+            self.check_tr(name.span(), mac.tokens.clone());
+            return;
+        }
+        // `format!`や`assert_eq!`のように式を並べた本体は、マクロの外と同じく検査する。
+        match macro_exprs.parse2(mac.tokens.clone()) {
+            Ok(exprs) => {
+                for expr in &exprs {
+                    self.visit_expr(expr);
                 }
-                TokenTree::Group(group) => {
-                    if group.delimiter() == Delimiter::Parenthesis
-                        && is_call(next)
-                        && let Some(ident) = parenthesized_ident(group)
-                        && CHECKED_FUNCTIONS.iter().any(|name| is_named(&ident, name))
-                    {
-                        self.report_value(&ident);
-                    }
-                    self.walk(group.stream());
-                }
-                TokenTree::Ident(ident) if is_named(ident, "tr") => {
-                    if let (Some(TokenTree::Punct(bang)), Some(TokenTree::Group(group))) =
-                        (next, tokens.get(index + 2))
-                        && bang.as_char() == '!'
-                    {
-                        self.check_tr(ident.span(), group.stream());
-                    }
-                }
-                TokenTree::Ident(ident)
-                    if is_named(ident, "segments") || is_named(ident, "message") =>
-                {
-                    if !is_call(next) {
-                        if is_i18n_path(&tokens[..index]) {
-                            self.report_value(ident);
-                        }
-                    } else if !is_definition(previous)
-                        && let Some(TokenTree::Group(group)) = next
-                    {
-                        if is_named(ident, "segments") {
-                            self.check_segments(ident.span(), group.stream());
-                        } else if self.path != Path::new(I18N_MODULE) {
-                            if is_i18n_path(&tokens[..index]) {
-                                self.report_message_call(ident.span());
-                            } else {
-                                self.bare_message_calls.push(ident.span());
-                            }
-                        }
-                    }
-                }
-                _ => {}
             }
-            index += 1;
+            Err(_) => self.check_unparsed(mac.tokens.clone()),
         }
     }
 
+    fn visit_expr_call(&mut self, call: &syn::ExprCall) {
+        match &*call.func {
+            Expr::Path(func)
+                if func.qself.is_none()
+                    && let Some(name) = checked_function(&func.path) =>
+            {
+                self.check_call(name, &func.path, &call.args);
+                for arg in &call.args {
+                    self.visit_expr(arg);
+                }
+            }
+            // `(segments)(..)`は、呼び出しに見えても関数を値として取り出している。
+            Expr::Paren(_) | Expr::Group(_)
+                if let Expr::Path(func) = unparen(&call.func)
+                    && let Some(name) = checked_function(&func.path) =>
+            {
+                self.report_value(name);
+                for arg in &call.args {
+                    self.visit_expr(arg);
+                }
+            }
+            _ => visit::visit_expr_call(self, call),
+        }
+    }
+
+    fn visit_expr_path(&mut self, expr: &syn::ExprPath) {
+        if let Some(name) = checked_function(&expr.path)
+            && is_i18n_path(&expr.path)
+        {
+            self.report_value(name);
+        }
+        visit::visit_expr_path(self, expr);
+    }
+}
+
+impl Checker<'_> {
     /// 別名で取り込んだ`tr!`・`segments`・`message`は、名前で呼び出しを見つけられない。
-    fn check_use(&mut self, span: Span, tokens: TokenStream) {
-        let Ok(item) = syn::parse2::<syn::ItemUse>(tokens) else {
-            self.report(span, "use: cannot parse the declaration");
-            return;
-        };
+    fn check_use(&mut self, item: &syn::ItemUse) {
         let mut renames = Vec::new();
         collect_renames(&item.tree, false, false, &mut renames);
         for (name, rename) in renames {
@@ -151,6 +142,63 @@ impl Checker<'_> {
         self.message_imported |= imports_message(&item.tree, false);
     }
 
+    fn check_call(&mut self, name: &Ident, path: &syn::Path, args: &Punctuated<Expr, Token![,]>) {
+        if is_named(name, "segments") {
+            self.check_segments(name.span(), args);
+        } else if self.path != Path::new(I18N_MODULE) {
+            if is_i18n_path(path) {
+                self.report_message_call(name.span());
+            } else if path.segments.len() == 1 {
+                self.bare_message_calls.push(name.span());
+            }
+        }
+    }
+
+    /// 読めない本体では呼び出しかどうかを区別できないため、`tr`・`segments`・`i18n::message`の名前が現れれば報告する。
+    fn check_unparsed(&mut self, tokens: TokenStream) {
+        let tokens: Vec<TokenTree> = tokens.into_iter().collect();
+        for (index, token) in tokens.iter().enumerate() {
+            match token {
+                TokenTree::Group(group) => self.check_unparsed(group.stream()),
+                TokenTree::Ident(ident) if is_named(ident, "tr") || is_named(ident, "segments") => {
+                    self.report_unparsed(ident);
+                }
+                TokenTree::Ident(ident)
+                    if is_named(ident, "message") && self.path != Path::new(I18N_MODULE) =>
+                {
+                    match &tokens[..index] {
+                        [
+                            ..,
+                            TokenTree::Ident(module),
+                            TokenTree::Punct(first),
+                            TokenTree::Punct(second),
+                        ] if is_named(module, "i18n")
+                            && first.as_char() == ':'
+                            && second.as_char() == ':' =>
+                        {
+                            self.report_unparsed(ident);
+                        }
+                        // `a::message`・`.message`・`fn message`は`i18n::message`の呼び出しではない。
+                        [.., TokenTree::Punct(punct)] if matches!(punct.as_char(), ':' | '.') => {}
+                        [.., TokenTree::Ident(keyword)] if keyword == "fn" => {}
+                        _ => self.bare_message_calls.push(ident.span()),
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+
+    fn report_unparsed(&mut self, ident: &Ident) {
+        self.report(
+            ident.span(),
+            &format!(
+                "{} is inside a macro body that cannot be parsed as expressions, so its call cannot be checked",
+                ident.unraw()
+            ),
+        );
+    }
+
     fn report_message_call(&mut self, span: Span) {
         self.report(
             span,
@@ -163,7 +211,8 @@ impl Checker<'_> {
         self.report(
             ident.span(),
             &format!(
-                "{ident} is used without calling it, so its arguments cannot be checked; call it directly"
+                "{} is used without calling it, so its arguments cannot be checked; call it directly",
+                ident.unraw()
             ),
         );
     }
@@ -172,6 +221,7 @@ impl Checker<'_> {
         let parsed = (|input: ParseStream| {
             let id: Expr = input.parse()?;
             let mut names = Vec::new();
+            let mut values = Vec::new();
             while !input.is_empty() {
                 input.parse::<Token![,]>()?;
                 if input.is_empty() {
@@ -179,27 +229,30 @@ impl Checker<'_> {
                 }
                 let name: Ident = input.parse()?;
                 input.parse::<Token![=]>()?;
-                input.parse::<Expr>()?;
+                values.push(input.parse::<Expr>()?);
                 names.push(name.to_string());
             }
-            Ok((id, names))
+            Ok((id, names, values))
         })
         .parse2(tokens);
         match parsed {
-            Ok((id, names)) => self.check_ids("tr!", span, &id, names.into_iter().collect()),
+            Ok((id, names, values)) => {
+                self.check_ids("tr!", span, &id, names.into_iter().collect());
+                self.visit_expr(&id);
+                for value in &values {
+                    self.visit_expr(value);
+                }
+            }
             Err(error) => self.report(span, &format!("tr!: cannot parse the call: {error}")),
         }
     }
 
-    fn check_segments(&mut self, span: Span, tokens: TokenStream) {
-        let args = match call_arguments(tokens) {
-            Ok(args) if args.len() == 2 => args,
-            _ => {
-                self.report(span, "segments: expected a message id and argument names");
-                return;
-            }
+    fn check_segments(&mut self, span: Span, args: &Punctuated<Expr, Token![,]>) {
+        let [id, names] = args.iter().collect::<Vec<_>>()[..] else {
+            self.report(span, "segments: expected a message id and argument names");
+            return;
         };
-        match literal_names(&args[1]) {
+        match literal_names(names) {
             Some(names) => {
                 // 同じ名前を2回渡すと後の位置で上書きされ、前の位置に渡した値は描かれない。
                 let mut unique = BTreeSet::new();
@@ -212,7 +265,7 @@ impl Checker<'_> {
                         return;
                     }
                 }
-                self.check_ids("segments", span, &args[0], unique);
+                self.check_ids("segments", span, id, unique);
             }
             None => self.report(
                 span,
@@ -270,28 +323,18 @@ fn is_named(ident: &Ident, name: &str) -> bool {
     ident.unraw() == name
 }
 
-/// `((segments))`のように括弧を重ねても、中の識別子を返す。
-fn parenthesized_ident(group: &proc_macro2::Group) -> Option<Ident> {
-    match group.stream().into_iter().collect::<Vec<_>>().as_slice() {
-        [TokenTree::Ident(ident)] => Some(ident.clone()),
-        [TokenTree::Group(inner)] if inner.delimiter() == Delimiter::Parenthesis => {
-            parenthesized_ident(inner)
-        }
-        _ => None,
-    }
+fn checked_function(path: &syn::Path) -> Option<&Ident> {
+    let ident = &path.segments.last()?.ident;
+    CHECKED_FUNCTIONS
+        .iter()
+        .any(|name| is_named(ident, name))
+        .then_some(ident)
 }
 
-fn is_call(next: Option<&TokenTree>) -> bool {
-    matches!(next, Some(TokenTree::Group(group)) if group.delimiter() == Delimiter::Parenthesis)
-}
-
-/// 直前が`i18n::`か。ローカル変数などの同名の識別子と区別できるのはこの形だけ。
-fn is_i18n_path(before: &[TokenTree]) -> bool {
-    matches!(
-        before,
-        [.., TokenTree::Ident(module), TokenTree::Punct(first), TokenTree::Punct(second)]
-            if is_named(module, "i18n") && first.as_char() == ':' && second.as_char() == ':'
-    )
+/// `i18n::`の下の名前か。ローカル変数などの同名の識別子と区別できるのはこの形だけ。
+fn is_i18n_path(path: &syn::Path) -> bool {
+    let segments: Vec<_> = path.segments.iter().collect();
+    matches!(segments[..], [.., module, _] if is_named(&module.ident, "i18n"))
 }
 
 /// `i18n`モジュール自体と、`i18n`の下の`tr`・`segments`・`message`の別名を、元の名前とともに集める。
@@ -342,21 +385,6 @@ fn imports_message(tree: &syn::UseTree, parent_is_i18n: bool) -> bool {
             .any(|tree| imports_message(tree, parent_is_i18n)),
         syn::UseTree::Rename(_) => false,
     }
-}
-
-/// `fn segments(`の定義と、`.message(`のようなメソッド呼び出しを除く。
-fn is_definition(previous: Option<&TokenTree>) -> bool {
-    match previous {
-        Some(TokenTree::Ident(ident)) => ident == "fn",
-        Some(TokenTree::Punct(punct)) => punct.as_char() == '.',
-        _ => false,
-    }
-}
-
-fn call_arguments(tokens: TokenStream) -> syn::Result<Vec<Expr>> {
-    Punctuated::<Expr, Token![,]>::parse_terminated
-        .parse2(tokens)
-        .map(|args| args.into_iter().collect())
 }
 
 /// 実行時に選ばれうるIDをすべて返す。分岐のどれかがリテラルでなければ`None`。
@@ -497,6 +525,46 @@ journal-header-quoted = \"{ journal-header-updated }\"
     }
 
     #[test]
+    fn checks_tr_calls_inside_assertion_macros() {
+        assert_eq!(
+            problems(r#"fn f() { assert_eq!(tr!("value-yse"), "Yes"); }"#),
+            ["example.rs:1: value-yse: unknown message id"]
+        );
+    }
+
+    #[test]
+    fn checks_tr_calls_inside_closures() {
+        assert_eq!(
+            problems(r#"fn f() { let label = || tr!("value-yse"); }"#),
+            ["example.rs:1: value-yse: unknown message id"]
+        );
+    }
+
+    #[test]
+    fn checks_tr_calls_in_constant_initializers() {
+        assert_eq!(
+            problems(r#"const LABEL: &str = tr!("value-yse");"#),
+            ["example.rs:1: value-yse: unknown message id"]
+        );
+    }
+
+    #[test]
+    fn reports_checked_calls_in_macro_bodies_that_are_not_expressions() {
+        assert_eq!(
+            problems(
+                "fn f() { matches!(x, Some(_) if tr!(\"value-yes\") == y);\n\
+                 matches!(x, Some(_) if segments(\"value-yes\", &[]).is_empty());\n\
+                 matches!(x, Some(_) if crate::i18n::message(\"value-yes\", None) == y); }"
+            ),
+            [
+                "example.rs:1: tr is inside a macro body that cannot be parsed as expressions, so its call cannot be checked",
+                "example.rs:2: segments is inside a macro body that cannot be parsed as expressions, so its call cannot be checked",
+                "example.rs:3: message is inside a macro body that cannot be parsed as expressions, so its call cannot be checked",
+            ]
+        );
+    }
+
+    #[test]
     fn checks_every_branch_of_an_if_or_match_id() {
         assert_eq!(
             problems(
@@ -539,7 +607,7 @@ journal-header-quoted = \"{ journal-header-updated }\"
     #[test]
     fn matching_segments_calls_have_no_problems() {
         assert_eq!(
-            problems(r#"segments("journal-header-updated", &["user", "date"]);"#),
+            problems(r#"fn f() { segments("journal-header-updated", &["user", "date"]); }"#),
             Vec::<String>::new()
         );
     }
@@ -547,7 +615,7 @@ journal-header-quoted = \"{ journal-header-updated }\"
     #[test]
     fn reports_misnamed_segments_arguments() {
         assert_eq!(
-            problems(r#"segments("journal-header-updated", &["user", "day"]);"#),
+            problems(r#"fn f() { segments("journal-header-updated", &["user", "day"]); }"#),
             [
                 "example.rs:1: journal-header-updated: missing argument \"date\"; unknown argument \"day\""
             ]
@@ -558,7 +626,7 @@ journal-header-quoted = \"{ journal-header-updated }\"
     fn reports_segments_whose_ids_or_names_are_not_literals() {
         assert_eq!(
             problems(
-                "segments(id, &[\"user\", \"date\"]);\nsegments(\"journal-header-updated\", &names);"
+                "fn f() { segments(id, &[\"user\", \"date\"]);\nsegments(\"journal-header-updated\", &names); }"
             ),
             [
                 "example.rs:1: segments: message id must be a string literal, or an if/match whose branches are string literals",
@@ -602,10 +670,10 @@ journal-header-quoted = \"{ journal-header-updated }\"
     fn reports_checked_functions_used_as_values() {
         assert_eq!(
             problems(
-                "let f = crate::i18n::segments;\n\
+                "fn f() { let f = crate::i18n::segments;\n\
                  (i18n::segments)(\"journal-header-updated\", &[\"user\"]);\n\
                  (segments)(\"journal-header-updated\", &[\"user\"]);\n\
-                 ids.map(i18n::message);"
+                 ids.map(i18n::message); }"
             ),
             [
                 "example.rs:1: segments is used without calling it, so its arguments cannot be checked; call it directly",
@@ -630,7 +698,7 @@ journal-header-quoted = \"{ journal-header-updated }\"
     #[test]
     fn reports_direct_message_calls_outside_the_i18n_module() {
         assert_eq!(
-            problems("crate::i18n::message(\"value-yes\", None);"),
+            problems("fn f() { crate::i18n::message(\"value-yes\", None); }"),
             [
                 "example.rs:1: i18n::message is called directly; call tr! or segments so the arguments are checked"
             ]
@@ -675,7 +743,7 @@ journal-header-quoted = \"{ journal-header-updated }\"
     #[test]
     fn reports_segments_wrapped_in_nested_parentheses() {
         assert_eq!(
-            problems("((segments))(\"value-yse\", &[]);"),
+            problems("fn f() { ((segments))(\"value-yse\", &[]); }"),
             [
                 "example.rs:1: segments is used without calling it, so its arguments cannot be checked; call it directly"
             ]
@@ -686,9 +754,9 @@ journal-header-quoted = \"{ journal-header-updated }\"
     fn checks_calls_written_as_raw_identifiers() {
         assert_eq!(
             problems(
-                "crate::i18n::r#tr!(\"value-yse\");\n\
+                "fn f() { crate::i18n::r#tr!(\"value-yse\");\n\
                  crate::i18n::r#segments(\"value-yse\", &[]);\n\
-                 use crate::i18n::r#tr as t;"
+                 use crate::i18n::r#tr as t; }"
             ),
             [
                 "example.rs:1: value-yse: unknown message id",
@@ -714,7 +782,7 @@ journal-header-quoted = \"{ journal-header-updated }\"
     #[test]
     fn segments_names_may_be_wrapped_in_parentheses() {
         assert_eq!(
-            problems(r#"segments("journal-header-updated", (&["user", "date"]));"#),
+            problems(r#"fn f() { segments("journal-header-updated", (&["user", "date"])); }"#),
             Vec::<String>::new()
         );
     }
@@ -722,7 +790,9 @@ journal-header-quoted = \"{ journal-header-updated }\"
     #[test]
     fn reports_segments_names_given_more_than_once() {
         assert_eq!(
-            problems(r#"segments("journal-header-updated", &["user", "date", "user"]);"#),
+            problems(
+                r#"fn f() { segments("journal-header-updated", &["user", "date", "user"]); }"#
+            ),
             ["example.rs:1: segments: argument name \"user\" is given more than once"]
         );
     }
