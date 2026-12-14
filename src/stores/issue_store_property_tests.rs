@@ -107,9 +107,16 @@ struct NotesEdit {
 
 #[derive(Debug)]
 enum RemoteStage {
-    Idle { failed: bool },
-    Uploading { resumed_after_conflict: bool },
-    Conflicted { server_notes: String },
+    Idle {
+        failed: bool,
+    },
+    Uploading {
+        /// 保存前の取得でサーバーのnotesと比べる編集前の値。競合の続行では競合検出時のサーバーのnotes。
+        compared_before: String,
+    },
+    Conflicted {
+        server_notes: String,
+    },
 }
 
 #[derive(Debug)]
@@ -178,6 +185,8 @@ enum Op {
     CompleteLocalUpload {
         issue: usize,
         fetched: bool,
+        /// 生成時に採番したID。縮小で前の投稿が除かれても変わらない。
+        posted_id: u32,
     },
     EditRemote {
         issue: usize,
@@ -225,6 +234,8 @@ enum Op {
         issue: usize,
         original_id: u32,
         fetched: bool,
+        /// 生成時に採番したID。縮小で前の投稿が除かれても変わらない。
+        posted_id: u32,
     },
 }
 
@@ -598,6 +609,7 @@ impl World {
                     [true, false].map(|fetched| Op::CompleteLocalUpload {
                         issue: *issue,
                         fetched,
+                        posted_id: self.next_journal_id,
                     })
                 })
                 .collect(),
@@ -732,6 +744,7 @@ impl World {
                         issue: *issue,
                         original_id: *original_id,
                         fetched,
+                        posted_id: self.next_journal_id,
                     })
                 })
                 .collect(),
@@ -739,11 +752,18 @@ impl World {
         families
     }
 
+    /// 投稿のIDは生成時に記録した値を使うため、発行できるかの判定では比べない。
     fn can_apply(&self, op: &Op) -> bool {
+        let mut op = op.clone();
+        if let Op::CompleteLocalUpload { posted_id, .. }
+        | Op::CompleteDeletedUpload { posted_id, .. } = &mut op
+        {
+            *posted_id = self.next_journal_id;
+        }
         self.executable_ops()
             .iter()
             .flatten()
-            .any(|executable| executable == op)
+            .any(|executable| *executable == op)
     }
 
     fn pick(&self, seed: u32) -> Op {
@@ -779,11 +799,9 @@ impl World {
         aggregate
     }
 
-    fn post_journal(&mut self, issue: usize, notes: String) {
-        self.servers[issue]
-            .journals
-            .push((self.next_journal_id, notes));
-        self.next_journal_id += 1;
+    fn post_journal(&mut self, issue: usize, posted_id: u32, notes: String) {
+        self.servers[issue].journals.push((posted_id, notes));
+        self.next_journal_id = posted_id + 1;
     }
 
     /// モデルを進め、同じ操作をStoreへ発行するActionを返す。
@@ -959,7 +977,8 @@ impl World {
                 else {
                     unreachable!("op is offered only while conflicted");
                 };
-                let mut retry = send;
+                // 競合の続行と同じく、今回競合しなかった属性は前回の再試行の値ではなくStoreが保持する元のdiffで送る。
+                let mut retry = client.edits.map(|edit| edit.filter(|edit| edit.changes()));
                 for property in PROPERTIES {
                     if let (true, Some(edit)) = (conflicts[property], send[property]) {
                         retry[property] = Some(if keep_local[property] {
@@ -1082,9 +1101,13 @@ impl World {
                     .into(),
                 ]
             }
-            Op::CompleteLocalUpload { issue, fetched } => {
+            Op::CompleteLocalUpload {
+                issue,
+                fetched,
+                posted_id,
+            } => {
                 let local = self.client_mut(issue).local.take().expect("local");
-                self.post_journal(issue, local.notes);
+                self.post_journal(issue, posted_id, local.notes);
                 if fetched {
                     let server = self.servers[issue].clone();
                     let snapshot = self.snapshot(issue);
@@ -1128,8 +1151,10 @@ impl World {
                 ]
             }
             Op::StartRemoteUpload { issue, journal_id } => {
-                self.client_mut(issue).remote_mut(journal_id).stage = RemoteStage::Uploading {
-                    resumed_after_conflict: false,
+                let remote = self.client_mut(issue).remote_mut(journal_id);
+                let edit = remote.edit.as_ref().expect("uploading remote has an edit");
+                remote.stage = RemoteStage::Uploading {
+                    compared_before: edit.before.clone(),
                 };
                 vec![
                     JournalAction::StartRemoteUpload {
@@ -1166,8 +1191,12 @@ impl World {
                 ]
             }
             Op::ResumeRemoteUpload { issue, journal_id } => {
-                self.client_mut(issue).remote_mut(journal_id).stage = RemoteStage::Uploading {
-                    resumed_after_conflict: true,
+                let remote = self.client_mut(issue).remote_mut(journal_id);
+                let RemoteStage::Conflicted { server_notes } = &remote.stage else {
+                    unreachable!("op is offered only while conflicted");
+                };
+                remote.stage = RemoteStage::Uploading {
+                    compared_before: server_notes.clone(),
                 };
                 vec![
                     JournalAction::ResumeRemoteUpload {
@@ -1235,6 +1264,7 @@ impl World {
                 issue,
                 original_id,
                 fetched,
+                posted_id,
             } => {
                 let client = self.client_mut(issue);
                 let index = client
@@ -1243,7 +1273,7 @@ impl World {
                     .position(|deleted| deleted.original_id == original_id)
                     .expect("deleted");
                 let deleted = client.deleted.remove(index);
-                self.post_journal(issue, deleted.notes);
+                self.post_journal(issue, posted_id, deleted.notes);
                 if fetched {
                     let server = self.servers[issue].clone();
                     let snapshot = self.snapshot(issue);
@@ -1278,10 +1308,7 @@ impl World {
             .map(|(_, notes)| notes.clone());
         let remote = self.client_mut(issue).remote_mut(journal_id);
         let edit = remote.edit.clone().expect("uploading remote has an edit");
-        let RemoteStage::Uploading {
-            resumed_after_conflict,
-        } = remote.stage
-        else {
+        let RemoteStage::Uploading { compared_before } = &remote.stage else {
             unreachable!("op is offered only while uploading");
         };
         match server_notes {
@@ -1301,9 +1328,7 @@ impl World {
                 ]
             }
             Some(server_notes)
-                if !resumed_after_conflict
-                    && server_notes != edit.before
-                    && server_notes != edit.after =>
+                if server_notes != *compared_before && server_notes != edit.after =>
             {
                 remote.stage = RemoteStage::Conflicted {
                     server_notes: server_notes.clone(),
@@ -1393,7 +1418,13 @@ fn check_issue(store: &Store, id: IssueId, client: &Client) -> Result<(), TestCa
                 property
             ),
             // 差し引きで変更のない属性は、取得値と最後の入力のどちらを表示しても仕様に反しない。
-            Some(_) => {}
+            Some(edit) => prop_assert!(
+                shown[property] == Some(edit.after)
+                    || shown[property] == Some(client.baseline[property]),
+                "property {} must show the last local input or the fetched value, got {:?}",
+                property,
+                shown[property]
+            ),
             None => prop_assert_eq!(
                 shown[property],
                 Some(client.baseline[property]),
@@ -1413,7 +1444,9 @@ fn check_issue(store: &Store, id: IssueId, client: &Client) -> Result<(), TestCa
     );
     match &client.phase {
         Phase::Conflicted {
-            conflicts, server, ..
+            send,
+            conflicts,
+            server,
         } => {
             let (server_issue, conflict_diffs) = store
                 .try_get_issue_upload_conflict(id)
@@ -1426,15 +1459,11 @@ fn check_issue(store: &Store, id: IssueId, client: &Client) -> Result<(), TestCa
                 server_issue.issue.status_id,
                 IssueStatusId::new(STATUSES[server[STATUS]])
             );
-            let conflicting = [
-                conflict_diffs
-                    .iter()
-                    .any(|diff| matches!(diff, IssuePropertyDiff::Description(_))),
-                conflict_diffs
-                    .iter()
-                    .any(|diff| matches!(diff, IssuePropertyDiff::StatusId(_))),
-            ];
-            prop_assert_eq!(&conflicting, conflicts);
+            // 競合の続行は競合diffから再試行の値を作るため、属性の有無だけでなく前後の値まで比べる。
+            let expected =
+                PROPERTIES.map(|property| send[property].filter(|_| conflicts[property]));
+            prop_assert_eq!(conflict_diffs.len(), expected.iter().flatten().count());
+            prop_assert_eq!(sent_edits(conflict_diffs)?, expected);
         }
         _ => prop_assert!(store.try_get_issue_upload_conflict(id).is_none()),
     }
