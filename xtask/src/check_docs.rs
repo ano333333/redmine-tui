@@ -89,7 +89,8 @@ fn doc_files(root: &Path) -> Result<BTreeSet<PathBuf>, String> {
 
 #[derive(Debug, PartialEq)]
 enum Target {
-    Found,
+    File,
+    Directory,
     Missing,
     Outside,
 }
@@ -99,10 +100,12 @@ fn locate(root: &Path, path: &Path) -> Target {
     let (Ok(root), Ok(target)) = (fs::canonicalize(root), fs::canonicalize(root.join(path))) else {
         return Target::Missing;
     };
-    if target.starts_with(root) {
-        Target::Found
-    } else {
+    if !target.starts_with(root) {
         Target::Outside
+    } else if target.is_dir() {
+        Target::Directory
+    } else {
+        Target::File
     }
 }
 
@@ -178,7 +181,7 @@ fn check_pair(
     if !page.stylesheets.iter().any(|href| {
         local_target(href)
             .and_then(|target| resolve(dir, &target))
-            .is_some_and(|path| path.as_os_str() == STYLESHEET)
+            .is_some_and(|path| path.as_os_str() == STYLESHEET && locate(&path) == Target::File)
     }) {
         problems.push(format!("{html_label}: does not load {STYLESHEET}"));
     }
@@ -214,7 +217,7 @@ fn check_pair(
                 Target::Missing => {
                     problems.push(format!("{label}: link target `{link}` does not exist"));
                 }
-                Target::Found => {}
+                Target::File | Target::Directory => {}
             }
         }
     }
@@ -243,14 +246,18 @@ fn compare_headings(markdown: &[Heading], html: &[Heading]) -> Option<String> {
 /// スキームやページ内アンカーだけのリンクは `None`。クエリとフラグメントは除き、パーセントエンコードをデコードする。
 fn local_target(link: &str) -> Option<String> {
     let path = link.split(['#', '?']).next().unwrap_or_default();
-    let has_scheme = path
-        .split_once(':')
-        .is_some_and(|(scheme, _)| !scheme.contains('/'));
+    // `123:a.html` のようにスキームの構文に合わない接頭辞は、ブラウザと同じく相対パスとして読む。
+    let has_scheme = path.split_once(':').is_some_and(|(scheme, _)| {
+        scheme.starts_with(|c: char| c.is_ascii_alphabetic())
+            && scheme
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.'))
+    });
     (!path.is_empty() && !has_scheme && !path.starts_with("//"))
         .then(|| percent_decode_str(path).decode_utf8_lossy().into_owned())
 }
 
-/// ワークスペースの外へ出る `..` を含むと `None`。末尾の `/` はディレクトリだけを指すよう残す。
+/// ワークスペースの外へ出る `..` を含むと `None`。末尾の `/` や `/.` はディレクトリだけを指すよう `/` を残す。
 fn resolve(dir: &Path, target: &str) -> Option<PathBuf> {
     let mut resolved = PathBuf::new();
     for component in dir.join(target).components() {
@@ -264,7 +271,7 @@ fn resolve(dir: &Path, target: &str) -> Option<PathBuf> {
             other => resolved.push(other),
         }
     }
-    if target.ends_with('/') {
+    if matches!(target.rsplit('/').next(), Some("" | "." | "..")) {
         resolved.push("");
     }
     Some(resolved)
@@ -287,6 +294,16 @@ fn parse_markdown(source: &str) -> MarkdownPage {
     let mut heading: Option<Heading> = None;
     let mut raw_html_lines = Vec::new();
     let mut html_block: Option<(usize, String)> = None;
+    // pulldown-cmark の HTML 出力と同じく、脚注の参照と定義のうち先に現れた順に番号を振る。
+    let mut footnotes: Vec<String> = Vec::new();
+    let mut footnote_number = |label: &str| match footnotes.iter().position(|known| known == label)
+    {
+        Some(index) => index + 1,
+        None => {
+            footnotes.push(label.to_string());
+            footnotes.len()
+        }
+    };
     let line_of = |offset: usize| source[..offset].matches('\n').count() + 1;
     for (event, range) in parser {
         match event {
@@ -324,6 +341,15 @@ fn parse_markdown(source: &str) -> MarkdownPage {
                     heading.text.push_str(&text);
                 }
             }
+            Event::FootnoteReference(label) => {
+                let number = footnote_number(&label);
+                if let Some(heading) = &mut heading {
+                    heading.text.push_str(&number.to_string());
+                }
+            }
+            Event::Start(Tag::FootnoteDefinition(label)) => {
+                footnote_number(&label);
+            }
             Event::SoftBreak | Event::HardBreak => {
                 if let Some(heading) = &mut heading {
                     heading.text.push(' ');
@@ -356,7 +382,26 @@ fn parse_markdown(source: &str) -> MarkdownPage {
 }
 
 /// `<!-->` のように手書きの走査とブラウザで終わりがずれるコメントがあるため、HTML5 として読んで判定する。
+/// HTML5 は `<?demo?>` もコメントとして読むため、書かれた文字列が `<!-- -->` と空白だけであることも求める。
 fn is_only_comments(html: &str) -> bool {
+    let mut rest = html.trim_ascii_start();
+    while !rest.is_empty() {
+        let Some(comment) = rest.strip_prefix("<!--") else {
+            return false;
+        };
+        // `<!-->` と `<!--->` も空のコメントとして閉じる。
+        let after = match comment
+            .strip_prefix('>')
+            .or_else(|| comment.strip_prefix("->"))
+        {
+            Some(after) => after,
+            None => match comment.split_once("-->") {
+                Some((_, after)) => after,
+                None => return false,
+            },
+        };
+        rest = after.trim_ascii_start();
+    }
     let dom = html5ever::parse_fragment(
         RcDom::default(),
         parse_options(),
@@ -408,12 +453,11 @@ fn visit(node: &Handle, in_noscript: bool, page: &mut HtmlPage) {
                 .find(|attr| &*attr.name.local == key)
                 .map(|attr| attr.value.as_ref())
         };
-        // ブラウザと同じく、URL の前後の ASCII 空白は除く。
         page.links.extend(
             attrs
                 .iter()
                 .filter(|attr| matches!(&*attr.name.local, "href" | "src"))
-                .map(|attr| attr.value.trim_ascii().to_string()),
+                .map(|attr| normalize_url(&attr.value)),
         );
         // SVG の `<style>` も文書に効くため、名前空間を問わず数える。
         if &*name.local == "style" {
@@ -440,7 +484,7 @@ fn visit(node: &Handle, in_noscript: bool, page: &mut HtmlPage) {
                         }) =>
                 {
                     page.stylesheets
-                        .extend(attribute("href").map(|href| href.trim_ascii().to_string()));
+                        .extend(attribute("href").map(normalize_url));
                 }
                 level @ ("h1" | "h2" | "h3" | "h4" | "h5" | "h6") => {
                     let mut text = String::new();
@@ -457,6 +501,14 @@ fn visit(node: &Handle, in_noscript: bool, page: &mut HtmlPage) {
     for child in node.children.borrow().iter() {
         visit(child, in_noscript, page);
     }
+}
+
+/// ブラウザと同じく、前後の ASCII 空白と、どこにあってもタブと改行を除く。
+fn normalize_url(url: &str) -> String {
+    url.trim_ascii()
+        .chars()
+        .filter(|c| !matches!(c, '\t' | '\n' | '\r'))
+        .collect()
 }
 
 fn push_text(node: &Handle, text: &mut String) {
@@ -508,6 +560,10 @@ mod tests {
 "#;
 
     fn problems(markdown: &str, html: &str) -> Vec<String> {
+        problems_with_directories(markdown, html, &[])
+    }
+
+    fn problems_with_directories(markdown: &str, html: &str, directories: &[&str]) -> Vec<String> {
         let existing = [
             Path::new("docs/adrs/002.md"),
             Path::new("docs/adrs/002.html"),
@@ -522,11 +578,17 @@ mod tests {
             html,
             &|path: &Path| {
                 // 末尾の `/` を区別するため、`Path` の比較ではなく文字列で比べる。
-                if existing
+                // `directories` に挙げたパスは、`existing` にあってもディレクトリとして扱う。
+                if directories
+                    .iter()
+                    .any(|known| Path::new(known).as_os_str() == path.as_os_str())
+                {
+                    Target::Directory
+                } else if existing
                     .iter()
                     .any(|known| known.as_os_str() == path.as_os_str())
                 {
-                    Target::Found
+                    Target::File
                 } else {
                     Target::Missing
                 }
@@ -574,7 +636,7 @@ mod tests {
         std::os::unix::fs::symlink("002.md", root.join("docs/adrs/link.md")).unwrap();
         let target = locate(&root, Path::new("docs/adrs/link.md"));
         fs::remove_dir_all(&root).unwrap();
-        assert_eq!(target, Target::Found);
+        assert_eq!(target, Target::File);
     }
 
     #[test]
@@ -1204,6 +1266,95 @@ mod tests {
                 ],
                 vec!["docs/adrs/001.v2.md: missing docs/adrs/001.v2.html".to_string()]
             )
+        );
+    }
+
+    #[test]
+    fn directories_are_located_as_directories() {
+        let root = workspace("directory-target");
+        let target = locate(&root, Path::new("docs/adrs"));
+        fs::remove_dir_all(&root).unwrap();
+        assert_eq!(target, Target::Directory);
+    }
+
+    #[test]
+    fn a_directory_at_the_shared_stylesheet_path_does_not_count_as_loading_it() {
+        assert_eq!(
+            problems_with_directories(MARKDOWN, HTML, &["docs/assets/doc.css"]),
+            ["docs/adrs/001.html: does not load docs/assets/doc.css"]
+        );
+    }
+
+    #[test]
+    fn links_to_directories_are_allowed() {
+        assert!(
+            problems_with_directories(
+                &MARKDOWN.replace("002.md#context", "topic"),
+                &HTML.replace("002.html#context", "topic"),
+                &["docs/adrs/topic"]
+            )
+            .is_empty()
+        );
+    }
+
+    #[test]
+    fn prefixes_that_are_not_url_schemes_are_checked_as_local_paths() {
+        assert_eq!(
+            problems(
+                MARKDOWN,
+                &HTML.replace("002.html#context", "123:missing.html")
+            ),
+            ["docs/adrs/001.html: link target `123:missing.html` does not exist"]
+        );
+    }
+
+    #[test]
+    fn link_targets_ending_with_a_dot_segment_must_be_directories() {
+        assert_eq!(
+            problems(MARKDOWN, &HTML.replace("002.html#context", "002.html/.")),
+            ["docs/adrs/001.html: link target `002.html/.` does not exist"]
+        );
+    }
+
+    #[test]
+    fn footnote_numbers_in_markdown_headings_match_html_superscripts() {
+        assert!(
+            problems(
+                "# 1. Title\n\nText[^a].\n\n## Status[^b]\n\n[^a]: A.\n[^b]: B.\n",
+                &HTML
+                    .replace(
+                        "<h2 id=\"status\">Status</h2>",
+                        "<h2>Status<sup>2</sup></h2>"
+                    )
+                    .replace("<p>See <a href=\"002.html#context\">ADR 2</a>.</p>", "")
+            )
+            .is_empty()
+        );
+    }
+
+    #[test]
+    fn reports_processing_instructions_in_markdown() {
+        assert_eq!(
+            problems(&format!("{MARKDOWN}\nText <?demo?> here.\n"), HTML),
+            ["docs/adrs/001.md:7: raw HTML is not allowed in Markdown; write diagrams in Mermaid"]
+        );
+    }
+
+    #[test]
+    fn empty_markdown_comments_are_allowed() {
+        assert!(problems(&format!("{MARKDOWN}\n<!-->\n\n<!--->\n"), HTML).is_empty());
+    }
+
+    #[test]
+    fn tabs_and_newlines_inside_html_urls_are_ignored() {
+        assert!(
+            problems(
+                MARKDOWN,
+                &HTML
+                    .replace("doc.css", "doc.&#9;css")
+                    .replace("002.html", "002.&#10;html")
+            )
+            .is_empty()
         );
     }
 }
