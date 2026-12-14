@@ -523,7 +523,7 @@ impl<'a> AppComponent<'a> {
                 IssueDetailEventProcessResult::ComputedPropertyNotEditable { issue_id, property },
             ) => {
                 self.toast_list
-                    .push_computed_property_not_editable(issue_id, property);
+                    .push_computed_property_not_editable(issue_id, &property.label());
             }
             IssueEventProcessResult::Detail(IssueDetailEventProcessResult::Handled) => {}
         }

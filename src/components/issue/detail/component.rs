@@ -26,7 +26,7 @@ use super::journals_list::JournalsListComponent;
 use super::markdown_view::MarkdownImages;
 use super::property::EventProcessResult as PropertyEventProcessResult;
 use super::property::FocusEvent as PropertyFocusTransitionEvent;
-use super::property::PropertyComponent;
+use super::property::{ComputedProperty, PropertyComponent};
 use super::{IssueDetailWidget, IssueDetailWidgetState};
 
 #[derive(Debug, PartialEq, Eq)]
@@ -87,7 +87,7 @@ pub enum EventProcessResult {
     StartIssueUpload,
     ComputedPropertyNotEditable {
         issue_id: IssueId,
-        property: &'static str,
+        property: ComputedProperty,
     },
     SaveRequested {
         issue_id: IssueId,

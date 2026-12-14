@@ -7,6 +7,7 @@ mod check_docs;
 mod check_locales;
 mod check_test_rules;
 mod coverage;
+mod macro_body;
 mod mutants_report;
 mod redmine_container;
 mod seed_redmine;

@@ -1,4 +1,6 @@
-//! 各言語のメッセージカタログが、英語のカタログと同じメッセージと変数を同じ順序で持つかを検査する。
+//! 各言語のメッセージカタログが英語のカタログと同じメッセージと変数を同じ順序で持つか、Rustからの呼び出しが英語のカタログと合うかを検査する。
+
+mod calls;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -9,8 +11,12 @@ use fluent_syntax::parser;
 
 const LOCALES_DIR: &str = "locales";
 const REFERENCE_LANGUAGE: &str = "en";
+/// `src/i18n.rs`が読み込むカタログ。
+const APP_CATALOG: &str = "main.ftl";
+const SOURCE_DIR: &str = "src";
 
-/// メッセージと属性（`id.attr`）ごとの参照する変数名を、カタログに書かれた順に持つ。
+/// メッセージと属性（`id.attr`）ごとの、呼び出し側から渡す変数名を、カタログに書かれた順に持つ。
+/// 変数名には、参照先のメッセージが使う変数も含む。
 type Catalog = Vec<(String, BTreeSet<String>)>;
 
 pub(crate) fn check_locales(args: Vec<String>) -> Result<(), String> {
@@ -57,11 +63,31 @@ pub(crate) fn check_locales(args: Vec<String>) -> Result<(), String> {
         }
     }
 
+    let messages = calls::messages(&read_catalog(&reference_dir.join(APP_CATALOG))?);
+    problems.extend(check_sources(&messages, Path::new(SOURCE_DIR))?);
+
     if problems.is_empty() {
         Ok(())
     } else {
         Err(problems.join("\n"))
     }
+}
+
+fn check_sources(messages: &calls::Messages, dir: &Path) -> Result<Vec<String>, String> {
+    let mut problems = Vec::new();
+    for entry in walkdir::WalkDir::new(dir).sort_by_file_name() {
+        let entry = entry.map_err(|error| error.to_string())?;
+        let path = entry.path();
+        if !entry.file_type().is_file()
+            || path.extension().is_none_or(|extension| extension != "rs")
+        {
+            continue;
+        }
+        let source = fs::read_to_string(path)
+            .map_err(|error| format!("failed to read {}: {error}", path.display()))?;
+        problems.extend(calls::check_source(messages, path, &source));
+    }
+    Ok(problems)
 }
 
 fn list_dir(dir: &Path) -> Result<BTreeSet<String>, String> {
@@ -84,7 +110,7 @@ fn read_catalog(path: &Path) -> Result<Catalog, String> {
 
 fn parse_catalog(source: &str) -> Result<Catalog, String> {
     let resource = parser::parse(source).map_err(|(_, errors)| format!("{errors:?}"))?;
-    let mut catalog = Catalog::new();
+    let mut entries = Vec::new();
     // fluent-bundleは同じIDの再定義を読み込みエラーにするため、上書きせずに報告する。
     // 値を持たず属性だけのメッセージも、IDを定義したものとして数える。
     let mut defined = BTreeSet::new();
@@ -111,61 +137,129 @@ fn parse_catalog(source: &str) -> Result<Catalog, String> {
         };
         let id = define(id)?;
         if let Some(value) = value {
-            catalog.push((id.clone(), variables(&value)));
+            entries.push((id.clone(), placeables(&value)));
         }
         for attribute in attributes {
             let key = define(format!("{id}.{}", attribute.id.name))?;
-            catalog.push((key, variables(&attribute.value)));
+            entries.push((key, placeables(&attribute.value)));
         }
     }
-    Ok(catalog)
+
+    let direct: BTreeMap<&str, &Placeables> = entries
+        .iter()
+        .map(|(key, placeables)| (key.as_str(), placeables))
+        .collect();
+    let mut resolved = BTreeMap::new();
+    entries
+        .iter()
+        .map(|(key, _)| {
+            let variables = resolve(key, &direct, &defined, &mut resolved, &mut Vec::new())?;
+            Ok((key.clone(), variables))
+        })
+        .collect()
 }
 
-fn variables(pattern: &Pattern<&str>) -> BTreeSet<String> {
-    let mut names = BTreeSet::new();
-    collect_pattern(pattern, &mut names);
-    names
+/// パターンに直接書かれた変数と、参照するメッセージ（`id`または`id.attr`）。
+#[derive(Default)]
+struct Placeables {
+    variables: BTreeSet<String>,
+    references: BTreeSet<String>,
 }
 
-fn collect_pattern(pattern: &Pattern<&str>, names: &mut BTreeSet<String>) {
+/// 参照先のメッセージの変数も、呼び出し側から渡す変数なので推移的に含める。
+fn resolve(
+    key: &str,
+    direct: &BTreeMap<&str, &Placeables>,
+    defined: &BTreeSet<String>,
+    resolved: &mut BTreeMap<String, BTreeSet<String>>,
+    path: &mut Vec<String>,
+) -> Result<BTreeSet<String>, String> {
+    if let Some(variables) = resolved.get(key) {
+        return Ok(variables.clone());
+    }
+    // fluent-bundleは循環する参照を整形時のエラーにする。
+    if let Some(start) = path.iter().position(|visited| visited == key) {
+        let through = &path[start + 1..];
+        return Err(if through.is_empty() {
+            format!("`{key}` refers to itself")
+        } else {
+            format!(
+                "`{key}` refers to itself through `{}`",
+                through.join("`, `")
+            )
+        });
+    }
+    let placeables = direct[key];
+    let mut variables = placeables.variables.clone();
+    path.push(key.to_string());
+    for reference in &placeables.references {
+        if !direct.contains_key(reference.as_str()) {
+            return Err(if defined.contains(reference) {
+                format!("`{key}` refers to `{reference}`, which has no value")
+            } else {
+                format!("`{key}` refers to undefined `{reference}`")
+            });
+        }
+        variables.extend(resolve(reference, direct, defined, resolved, path)?);
+    }
+    path.pop();
+    resolved.insert(key.to_string(), variables.clone());
+    Ok(variables)
+}
+
+fn placeables(pattern: &Pattern<&str>) -> Placeables {
+    let mut found = Placeables::default();
+    collect_pattern(pattern, &mut found);
+    found
+}
+
+fn collect_pattern(pattern: &Pattern<&str>, found: &mut Placeables) {
     for element in &pattern.elements {
         if let PatternElement::Placeable { expression } = element {
-            collect_expression(expression, names);
+            collect_expression(expression, found);
         }
     }
 }
 
-fn collect_expression(expression: &Expression<&str>, names: &mut BTreeSet<String>) {
+fn collect_expression(expression: &Expression<&str>, found: &mut Placeables) {
     match expression {
         Expression::Select { selector, variants } => {
-            collect_inline(selector, names);
+            collect_inline(selector, found);
             for variant in variants {
-                collect_pattern(&variant.value, names);
+                collect_pattern(&variant.value, found);
             }
         }
-        Expression::Inline(inline) => collect_inline(inline, names),
+        Expression::Inline(inline) => collect_inline(inline, found),
     }
 }
 
-fn collect_inline(expression: &InlineExpression<&str>, names: &mut BTreeSet<String>) {
+fn collect_inline(expression: &InlineExpression<&str>, found: &mut Placeables) {
     match expression {
         InlineExpression::VariableReference { id } => {
-            names.insert(id.name.to_string());
+            found.variables.insert(id.name.to_string());
+        }
+        InlineExpression::MessageReference { id, attribute } => {
+            found.references.insert(match attribute {
+                Some(attribute) => format!("{}.{}", id.name, attribute.name),
+                None => id.name.to_string(),
+            });
         }
         InlineExpression::FunctionReference { arguments, .. } => {
             for argument in &arguments.positional {
-                collect_inline(argument, names);
+                collect_inline(argument, found);
             }
             for argument in &arguments.named {
-                collect_inline(&argument.value, names);
+                collect_inline(&argument.value, found);
             }
         }
-        InlineExpression::Placeable { expression } => collect_expression(expression, names),
-        // Termへ渡す引数はTerm内だけの変数で、呼び出し側から渡す変数ではない。
-        InlineExpression::StringLiteral { .. }
-        | InlineExpression::NumberLiteral { .. }
-        | InlineExpression::MessageReference { .. }
-        | InlineExpression::TermReference { .. } => {}
+        InlineExpression::Placeable { expression } => collect_expression(expression, found),
+        // 名前付き引数はリテラルに限られTerm内だけの変数になるが、位置引数は呼び出し側で評価される。
+        InlineExpression::TermReference { arguments, .. } => {
+            for argument in arguments.iter().flat_map(|arguments| &arguments.positional) {
+                collect_inline(argument, found);
+            }
+        }
+        InlineExpression::StringLiteral { .. } | InlineExpression::NumberLiteral { .. } => {}
     }
 }
 
@@ -247,6 +341,65 @@ mod tests {
                 "a = { $n -> \n    [one] 1つ\n   *[other] { $items }\n}\n"
             ),
             ["`a` uses variables {\"items\", \"n\"}, expected {\"item\", \"n\"}"]
+        );
+    }
+
+    #[test]
+    fn message_references_carry_the_variables_of_the_referenced_message() {
+        assert!(
+            problems(
+                "a = { b } and { c.title }\nb = B { $x }\nc = C\n    .title = { $y }\n",
+                "a = { $x } と { $y }\nb = ビー { $x }\nc = シー\n    .title = { $y }\n"
+            )
+            .is_empty()
+        );
+    }
+
+    #[test]
+    fn message_references_are_followed_transitively() {
+        assert_eq!(
+            problems(
+                "a = { b }\nb = { c }\nc = { $x }\n",
+                "a = エー\nb = { c }\nc = { $x }\n"
+            ),
+            ["`a` uses variables {}, expected {\"x\"}"]
+        );
+    }
+
+    #[test]
+    fn positional_term_arguments_are_variables_of_the_caller() {
+        assert_eq!(
+            problems("-t = T\na = { -t($x) }\n", "-t = T\na = { -t() }\n"),
+            ["`a` uses variables {}, expected {\"x\"}"]
+        );
+    }
+
+    #[test]
+    fn directories_named_like_rust_files_are_walked_into() {
+        let dir = std::env::temp_dir().join(format!("check-locales-{}", std::process::id()));
+        fs::create_dir_all(dir.join("example.rs")).unwrap();
+        fs::write(dir.join("example.rs/mod.rs"), "tr!(\"value-yse\");").unwrap();
+        let messages = calls::messages(&parse_catalog("value-yes = Yes\n").unwrap());
+
+        let problems = check_sources(&messages, &dir);
+
+        fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(problems.map(|problems| problems.len()), Ok(1));
+    }
+
+    #[test]
+    fn references_to_undefined_messages_are_reported() {
+        assert_eq!(
+            parse_catalog("a = { b }\n"),
+            Err("`a` refers to undefined `b`".to_string())
+        );
+    }
+
+    #[test]
+    fn cyclic_message_references_are_reported() {
+        assert_eq!(
+            parse_catalog("a = { b }\nb = { $x } { a }\n"),
+            Err("`a` refers to itself through `b`".to_string())
         );
     }
 
