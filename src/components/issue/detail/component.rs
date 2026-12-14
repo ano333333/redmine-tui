@@ -3,8 +3,12 @@ use std::rc::Rc;
 
 use ratatui::layout::{Offset, Position, Rect};
 
+use crate::components::{
+    ComponentRequest, EditorIntent, EditorTarget, NavigationRequest, PopupRequest, ToastRequest,
+};
 use crate::platform::input::{InputEvent, KeyCode};
-use crate::stores::{Dispatcher, IssueState, Store};
+use crate::stores::{Action, Dispatcher, IssueState, JournalAction, RemoteJournalState, Store};
+use crate::usecases::UsecaseRequest;
 use crate::vos::{IssueId, JournalId};
 
 use super::attachments_list::AttachmentsListComponent;
@@ -26,75 +30,8 @@ use super::journals_list::JournalsListComponent;
 use super::markdown_view::MarkdownImages;
 use super::property::EventProcessResult as PropertyEventProcessResult;
 use super::property::FocusEvent as PropertyFocusTransitionEvent;
-use super::property::{ComputedProperty, PropertyComponent};
+use super::property::{PropertyComponent, popup_request as property_popup_request};
 use super::{IssueDetailWidget, IssueDetailWidgetState};
-
-#[derive(Debug, PartialEq, Eq)]
-pub enum EventProcessResult {
-    EditIssueBodyRequested {
-        id: IssueId,
-        body: String,
-    },
-    EditJournalRequested {
-        issue_id: IssueId,
-        id: JournalId,
-        notes: String,
-    },
-    EditLocalJournalRequested {
-        issue_id: IssueId,
-        notes: String,
-    },
-    CreateLocalJournalRequested {
-        issue_id: IssueId,
-    },
-    AddAttachmentRequested {
-        issue_id: IssueId,
-    },
-    SaveLocalJournalRequested {
-        issue_id: IssueId,
-    },
-    EditDeletedJournalRequested {
-        issue_id: IssueId,
-        original_id: JournalId,
-        notes: String,
-    },
-    SaveDeletedJournalRequested {
-        issue_id: IssueId,
-        original_id: JournalId,
-    },
-    DiscardDeletedJournalRequested {
-        issue_id: IssueId,
-        original_id: JournalId,
-    },
-    OpenIssueRequested {
-        id: IssueId,
-    },
-    CreateChildRequested {
-        parent_id: IssueId,
-    },
-    OpenIssueStatusPopup,
-    OpenTrackerPopup,
-    OpenPriorityPopup,
-    OpenProjectPopup,
-    OpenAssignedToPopup,
-    OpenTargetVersionPopup,
-    OpenStartDatePopup,
-    OpenDueDatePopup,
-    OpenDoneRatioPopup,
-    OpenEstimatedHoursPopup,
-    OpenSpentTimeInputPopup,
-    OpenCategoryPopup,
-    StartIssueUpload,
-    ComputedPropertyNotEditable {
-        issue_id: IssueId,
-        property: ComputedProperty,
-    },
-    SaveRequested {
-        issue_id: IssueId,
-        id: JournalId,
-    },
-    Handled,
-}
 
 #[cfg(test)]
 mod tests {
@@ -102,6 +39,7 @@ mod tests {
 
     use crate::platform::input::{InputEvent, KeyCode, KeyEvent, KeyModifiers};
     use crate::stores::IssueAction;
+    use crate::vos::ProjectId;
 
     fn key_event(code: KeyCode) -> InputEvent {
         InputEvent::Key(KeyEvent::new(code, KeyModifiers::none()))
@@ -109,6 +47,45 @@ mod tests {
 
     fn ctrl_s_event() -> InputEvent {
         InputEvent::Key(KeyEvent::new(KeyCode::Char('s'), KeyModifiers::control()))
+    }
+
+    fn usecase_request(request: Option<ComponentRequest>) -> UsecaseRequest {
+        match request {
+            Some(ComponentRequest::Usecase(request)) => request,
+            request => panic!("expected a usecase request, got {request:?}"),
+        }
+    }
+
+    fn editor_intent(request: Option<ComponentRequest>) -> EditorIntent {
+        match request {
+            Some(ComponentRequest::Editor(intent)) => intent,
+            request => panic!("expected an editor request, got {request:?}"),
+        }
+    }
+
+    fn navigation_request(request: Option<ComponentRequest>) -> NavigationRequest {
+        match request {
+            Some(ComponentRequest::Navigation(request)) => request,
+            request => panic!("expected a navigation request, got {request:?}"),
+        }
+    }
+
+    fn assert_handled(request: Option<ComponentRequest>) {
+        assert!(
+            matches!(request, Some(ComponentRequest::Handled)),
+            "{request:?}"
+        );
+    }
+
+    fn assert_attachment_input_popup(request: Option<ComponentRequest>, issue_id: u32) {
+        assert!(
+            matches!(
+                request,
+                Some(ComponentRequest::Popup(PopupRequest::AttachmentInput { issue_id: id }))
+                    if id == IssueId::new(issue_id)
+            ),
+            "{request:?}"
+        );
     }
 
     fn edit_first_journal(dispatcher: &Rc<RefCell<Dispatcher>>) {
@@ -246,7 +223,7 @@ mod tests {
         // Header -> Property
         let result = component.process_event(key_event(KeyCode::Char('j')), dispatcher.clone());
 
-        assert_eq!(result, Some(EventProcessResult::Handled));
+        assert_handled(result);
     }
 
     #[test]
@@ -283,32 +260,59 @@ mod tests {
         dispatcher
     }
 
-    #[test]
-    fn process_event_ctrl_s_on_edited_journals_list_notes_returns_save_requested() {
-        let dispatcher = dispatcher_with_issue_and_journals();
+    /// 先頭のJournalを編集済みにし、そのNotesへfocusを送った詳細画面を返す。
+    fn component_focused_on_edited_first_journal(
+        dispatcher: &Rc<RefCell<Dispatcher>>,
+    ) -> IssueDetailComponent {
         let mut component = IssueDetailComponent::new(3);
         component.update(dispatcher.clone(), dispatcher.borrow().store(), (80, 24));
-        edit_first_journal(&dispatcher);
+        edit_first_journal(dispatcher);
         component.update(dispatcher.clone(), dispatcher.borrow().store(), (80, 24));
 
         for _ in 0..J_PRESSES_TO_FIRST_JOURNAL_NOTES {
             component.process_event(key_event(KeyCode::Char('j')), dispatcher.clone());
             component.update(dispatcher.clone(), dispatcher.borrow().store(), (80, 24));
         }
-
-        let result = component.process_event(ctrl_s_event(), dispatcher.clone());
-
-        match result {
-            Some(EventProcessResult::SaveRequested { issue_id, id }) => {
-                assert_eq!(issue_id, IssueId::new(3));
-                assert_eq!(id, JournalId::new(1));
-            }
-            _ => panic!("expected save request"),
-        }
+        component
     }
 
     #[test]
-    fn process_event_ctrl_s_on_local_journal_notes_returns_save_local_journal_requested() {
+    fn process_event_ctrl_s_on_edited_journals_list_notes_requests_remote_journal_upload() {
+        let dispatcher = dispatcher_with_issue_and_journals();
+        let mut component = component_focused_on_edited_first_journal(&dispatcher);
+
+        let result = component.process_event(ctrl_s_event(), dispatcher.clone());
+
+        assert_eq!(
+            usecase_request(result),
+            UsecaseRequest::StartRemoteJournalUpload {
+                issue_id: IssueId::new(3),
+                journal_id: JournalId::new(1),
+            }
+        );
+    }
+
+    #[test]
+    fn ctrl_s_on_a_journal_reverted_to_synced_before_update_requests_nothing() {
+        let dispatcher = dispatcher_with_issue_and_journals();
+        let mut component = component_focused_on_edited_first_journal(&dispatcher);
+        // 取得時のnotesに戻すとSyncedになる。Journalの子Componentはupdateまで編集済みとみなす。
+        dispatcher
+            .borrow_mut()
+            .dispatch(Action::Journal(JournalAction::EditRemoteNotes {
+                issue_id: IssueId::new(3),
+                journal_id: JournalId::new(1),
+                notes: String::new(),
+            }));
+        dispatcher.borrow_mut().consume_action();
+
+        let result = component.process_event(ctrl_s_event(), dispatcher.clone());
+
+        assert_handled(result);
+    }
+
+    #[test]
+    fn process_event_ctrl_s_on_local_journal_notes_requests_local_journal_upload() {
         let dispatcher = dispatcher_with_issue_and_journals();
         for action in [
             crate::stores::JournalAction::CreateLocal {
@@ -336,12 +340,12 @@ mod tests {
 
         let result = component.process_event(ctrl_s_event(), dispatcher.clone());
 
-        match result {
-            Some(EventProcessResult::SaveLocalJournalRequested { issue_id }) => {
-                assert_eq!(issue_id, IssueId::new(3));
+        assert_eq!(
+            usecase_request(result),
+            UsecaseRequest::StartLocalJournalUpload {
+                issue_id: IssueId::new(3)
             }
-            _ => panic!("expected save local journal request"),
-        }
+        );
     }
 
     #[test]
@@ -357,7 +361,7 @@ mod tests {
 
         let result = component.process_event(ctrl_s_event(), dispatcher.clone());
 
-        assert!(matches!(result, Some(EventProcessResult::Handled)));
+        assert_handled(result);
     }
 
     #[test]
@@ -378,7 +382,7 @@ mod tests {
 
         let result = component.process_event(ctrl_s_event(), dispatcher);
 
-        assert!(matches!(result, Some(EventProcessResult::Handled)));
+        assert_handled(result);
     }
 
     #[test]
@@ -399,17 +403,22 @@ mod tests {
 
         let result = component.process_event(ctrl_s_event(), dispatcher);
 
-        assert!(matches!(result, Some(EventProcessResult::Handled)));
+        assert_handled(result);
     }
 
     #[test]
-    fn process_event_ctrl_s_on_header_returns_start_issue_upload() {
+    fn process_event_ctrl_s_on_header_requests_issue_upload() {
         let dispatcher = dispatcher_with_issue_and_journals();
         let mut component = IssueDetailComponent::new(3);
 
         let result = component.process_event(ctrl_s_event(), dispatcher.clone());
 
-        assert!(matches!(result, Some(EventProcessResult::StartIssueUpload)));
+        assert_eq!(
+            usecase_request(result),
+            UsecaseRequest::StartIssueUpload {
+                id: IssueId::new(3)
+            }
+        );
     }
 
     /// Property(2カラム時の左カラム8行) -> Body -> AttachmentsList(追加行)の順にフォーカスを送る
@@ -426,7 +435,7 @@ mod tests {
     }
 
     #[test]
-    fn process_event_enter_on_add_attachment_row_returns_add_attachment_requested() {
+    fn process_event_enter_on_add_attachment_row_requests_attachment_input_popup() {
         let dispatcher = dispatcher_with_issue_and_journals();
         let mut component = IssueDetailComponent::new(3);
         component.update(dispatcher.clone(), dispatcher.borrow().store(), (80, 24));
@@ -434,12 +443,7 @@ mod tests {
 
         let result = component.process_event(key_event(KeyCode::Enter), dispatcher.clone());
 
-        assert_eq!(
-            result,
-            Some(EventProcessResult::AddAttachmentRequested {
-                issue_id: IssueId::new(3)
-            })
-        );
+        assert_attachment_input_popup(result, 3);
     }
 
     #[test]
@@ -462,8 +466,8 @@ mod tests {
         let enter = component.process_event(key_event(KeyCode::Enter), dispatcher.clone());
         let ctrl_s = component.process_event(ctrl_s_event(), dispatcher.clone());
 
-        assert_eq!(enter, Some(EventProcessResult::Handled));
-        assert_eq!(ctrl_s, Some(EventProcessResult::Handled));
+        assert_handled(enter);
+        assert_handled(ctrl_s);
     }
 
     /// Header -> Property(2カラム時の左カラム8行) -> Bodyの順にフォーカスを送る
@@ -521,31 +525,158 @@ mod tests {
             press(KeyCode::Char('j'));
         }
 
+        // Issue 2はプロジェクト1にある。子は親と同じプロジェクトに作る。
         assert_eq!(
-            press(KeyCode::Enter),
-            Some(EventProcessResult::CreateChildRequested {
-                parent_id: IssueId::new(2)
-            })
+            navigation_request(press(KeyCode::Enter)),
+            NavigationRequest::NewIssue {
+                project_id: ProjectId::new(1),
+                parent_issue_id: Some(IssueId::new(2)),
+            }
         );
         press(KeyCode::Char('j'));
         assert_eq!(
-            press(KeyCode::Enter),
-            Some(EventProcessResult::CreateLocalJournalRequested {
+            editor_intent(press(KeyCode::Enter)),
+            EditorIntent::CreateLocalJournal {
                 issue_id: IssueId::new(2)
-            })
+            }
         );
         press(KeyCode::Char('k'));
         press(KeyCode::Char('k'));
+        assert_attachment_input_popup(press(KeyCode::Enter), 2);
+    }
+
+    /// Header -> Property(先頭行)の後、Propertyの行を`line`行下へ送る
+    fn focus_property_line(
+        component: &mut IssueDetailComponent,
+        dispatcher: &Rc<RefCell<Dispatcher>>,
+        line: usize,
+    ) {
+        component.update(dispatcher.clone(), dispatcher.borrow().store(), (80, 24));
+        for _ in 0..=line {
+            component.process_event(key_event(KeyCode::Char('j')), dispatcher.clone());
+            component.update(dispatcher.clone(), dispatcher.borrow().store(), (80, 24));
+        }
+    }
+
+    /// Propertyのトラッカーの行。
+    const TRACKER_LINE: usize = 4;
+    /// Propertyの優先度の行。
+    const PRIORITY_LINE: usize = 5;
+
+    #[test]
+    fn e_on_tracker_requests_a_select_box_on_the_current_tracker_that_updates_the_issue() {
+        let dispatcher = dispatcher_with_issue_and_journals();
+        let mut component = IssueDetailComponent::new(3);
+        focus_property_line(&mut component, &dispatcher, TRACKER_LINE);
+
+        let result = component.process_event(key_event(KeyCode::Char('e')), dispatcher.clone());
+
+        let Some(ComponentRequest::Popup(PopupRequest::SelectBox {
+            items,
+            focused_index,
+            include_none,
+            mut observer,
+        })) = result
+        else {
+            panic!("expected a select box popup, got {result:?}");
+        };
         assert_eq!(
-            press(KeyCode::Enter),
-            Some(EventProcessResult::AddAttachmentRequested {
-                issue_id: IssueId::new(2)
-            })
+            items,
+            [
+                (1, "Bug".to_string()),
+                (2, "Feature".to_string()),
+                (3, "Support".to_string()),
+            ]
+        );
+        // sample_parent_issueのトラッカーはSupport。
+        assert_eq!(focused_index, 2);
+        assert!(!include_none);
+        observer(Some(1));
+        dispatcher.borrow_mut().consume_action();
+        assert_eq!(
+            dispatcher.borrow().store().get_issue(3).0.tracker_id(),
+            crate::vos::TrackerId::new(1)
         );
     }
 
     #[test]
-    fn process_event_e_on_journals_list_notes_returns_edit_journal_requested() {
+    fn e_on_the_priority_of_a_parent_issue_requests_a_toast_instead_of_a_popup() {
+        let dispatcher = dispatcher_with_issue_and_journals();
+        let mut component = IssueDetailComponent::new(3);
+        focus_property_line(&mut component, &dispatcher, PRIORITY_LINE);
+
+        let result = component.process_event(key_event(KeyCode::Char('e')), dispatcher.clone());
+
+        let Some(ComponentRequest::Toast(toast)) = result else {
+            panic!("expected a toast, got {result:?}");
+        };
+        assert_eq!(
+            toast,
+            ToastRequest::ComputedPropertyNotEditable {
+                issue_id: IssueId::new(3),
+                property: "Priority".to_string(),
+            }
+        );
+    }
+
+    /// 先頭のJournalを編集した後、Issueの保存の確認の取得でそのJournalが消え、退避された状態にする。
+    fn dispatcher_with_deleted_first_journal() -> Rc<RefCell<Dispatcher>> {
+        let dispatcher = dispatcher_with_issue_and_journals();
+        edit_first_journal(&dispatcher);
+        let issue_with = |journals| {
+            let mut issue = crate::test_support::sample_parent_issue();
+            issue.journals = journals;
+            issue
+        };
+        {
+            let mut d = dispatcher.borrow_mut();
+            d.dispatch(IssueAction::UpdateDescription {
+                id: IssueId::new(3),
+                body: "saved body".to_string(),
+            });
+            d.consume_action();
+            crate::test_support::dispatch_issue_upload_until_confirming(
+                &mut d,
+                issue_with(crate::test_support::sample_parent_issue_journals()),
+            );
+            let mut remaining = crate::test_support::sample_parent_issue_journals();
+            remaining.retain(|journal| journal.id != JournalId::new(1));
+            d.dispatch(IssueAction::UploadSucceeded {
+                issue: issue_with(remaining),
+                children: vec![],
+            });
+            d.consume_action();
+        }
+        dispatcher
+    }
+
+    #[test]
+    fn d_on_a_deleted_journal_discards_it_without_requesting_anything_from_the_app() {
+        let dispatcher = dispatcher_with_deleted_first_journal();
+        assert_eq!(dispatcher.borrow().store().get_deleted_journals(3).len(), 1);
+        let mut component = IssueDetailComponent::new(3);
+        component.update(dispatcher.clone(), dispatcher.borrow().store(), (80, 24));
+        // 末尾の作成ボタンまで送り、1つ戻ると最後のJournalである退避したJournalに着く。
+        for code in std::iter::repeat_n(KeyCode::Char('j'), 200).chain([KeyCode::Char('k')]) {
+            component.process_event(key_event(code), dispatcher.clone());
+            component.update(dispatcher.clone(), dispatcher.borrow().store(), (80, 24));
+        }
+
+        let result = component.process_event(key_event(KeyCode::Char('d')), dispatcher.clone());
+
+        assert_handled(result);
+        dispatcher.borrow_mut().consume_action();
+        assert!(
+            dispatcher
+                .borrow()
+                .store()
+                .get_deleted_journals(3)
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn process_event_e_on_journals_list_notes_requests_editing_the_journal_notes() {
         let dispatcher = dispatcher_with_issue_and_journals();
         let mut component = IssueDetailComponent::new(3);
         component.update(dispatcher.clone(), dispatcher.borrow().store(), (80, 24));
@@ -557,18 +688,16 @@ mod tests {
 
         let result = component.process_event(key_event(KeyCode::Char('e')), dispatcher.clone());
 
-        match result {
-            Some(EventProcessResult::EditJournalRequested {
-                issue_id,
-                id,
-                notes,
-            }) => {
-                assert_eq!(issue_id, IssueId::new(3));
-                assert_eq!(id, JournalId::new(1));
-                assert_eq!(notes, "");
+        assert_eq!(
+            editor_intent(result),
+            EditorIntent::Edit {
+                target: EditorTarget::RemoteJournal {
+                    issue_id: IssueId::new(3),
+                    journal_id: JournalId::new(1),
+                },
+                initial_text: String::new(),
             }
-            _ => panic!("expected edit journal request"),
-        }
+        );
     }
 }
 
@@ -630,7 +759,7 @@ impl IssueDetailComponent {
         &mut self,
         event: InputEvent,
         dispatcher: Rc<RefCell<Dispatcher>>,
-    ) -> Option<EventProcessResult> {
+    ) -> Option<ComponentRequest> {
         let InputEvent::Key(key) = event;
         match key.code {
             KeyCode::Char('s') if key.modifiers.is_control() => {
@@ -643,36 +772,37 @@ impl IssueDetailComponent {
                 ) || store.store().has_uploading_journal(self.id)
                     || store.store().try_get_attachment_upload(self.id).is_some()
                 {
-                    return Some(EventProcessResult::Handled);
+                    return Some(ComponentRequest::Handled);
                 }
                 drop(store);
                 if self.focused_component == FocusedComponent::JournalsList {
                     let result = self.journals_list.process_event(event);
                     return match result {
                         Some(JournalsListEventProcessResult::SaveRequested { id }) => {
-                            Some(EventProcessResult::SaveRequested {
-                                issue_id: self.id,
-                                id,
-                            })
+                            Some(self.remote_journal_save_request(id, &dispatcher))
                         }
                         Some(JournalsListEventProcessResult::SaveLocalJournalRequested) => {
-                            Some(EventProcessResult::SaveLocalJournalRequested {
-                                issue_id: self.id,
-                            })
+                            Some(ComponentRequest::Usecase(
+                                UsecaseRequest::StartLocalJournalUpload { issue_id: self.id },
+                            ))
                         }
                         Some(JournalsListEventProcessResult::SaveDeletedJournalRequested {
                             original_id,
-                        }) => Some(EventProcessResult::SaveDeletedJournalRequested {
-                            issue_id: self.id,
-                            original_id,
-                        }),
+                        }) => Some(ComponentRequest::Usecase(
+                            UsecaseRequest::StartDeletedJournalUpload {
+                                issue_id: self.id,
+                                original_id,
+                            },
+                        )),
                         Some(JournalsListEventProcessResult::Handled) => {
-                            Some(EventProcessResult::Handled)
+                            Some(ComponentRequest::Handled)
                         }
                         _ => None,
                     };
                 }
-                return Some(EventProcessResult::StartIssueUpload);
+                return Some(ComponentRequest::Usecase(
+                    UsecaseRequest::StartIssueUpload { id: self.id },
+                ));
             }
             _ => {}
         }
@@ -690,13 +820,15 @@ impl IssueDetailComponent {
                         self.focused_component = FocusedComponent::Property;
                         self.property
                             .focus_event(PropertyFocusTransitionEvent::CursorEnteredFromAbove);
-                        return Some(EventProcessResult::Handled);
+                        return Some(ComponentRequest::Handled);
                     }
                     Some(HeaderEventProcessResult::OpenIssueRequested { id }) => {
-                        return Some(EventProcessResult::OpenIssueRequested { id });
+                        return Some(ComponentRequest::Navigation(NavigationRequest::OpenIssue {
+                            id,
+                        }));
                     }
                     Some(HeaderEventProcessResult::Handled) => {
-                        return Some(EventProcessResult::Handled);
+                        return Some(ComponentRequest::Handled);
                     }
                     None => {}
                 }
@@ -710,7 +842,7 @@ impl IssueDetailComponent {
                         self.focused_component = FocusedComponent::Header;
                         self.header
                             .focus_event(HeaderFocusEvent::CursorEnteredFromBelow);
-                        return Some(EventProcessResult::Handled);
+                        return Some(ComponentRequest::Handled);
                     }
                     Some(PropertyEventProcessResult::CursorLeavedFromBelow) => {
                         self.property
@@ -718,52 +850,22 @@ impl IssueDetailComponent {
                         self.focused_component = FocusedComponent::Body;
                         self.body
                             .focus_event(BodyFocusEvent::CursorEnteredFromAbove);
-                        return Some(EventProcessResult::Handled);
-                    }
-                    Some(PropertyEventProcessResult::OpenIssueStatusPopup) => {
-                        return Some(EventProcessResult::OpenIssueStatusPopup);
-                    }
-                    Some(PropertyEventProcessResult::OpenTrackerPopup) => {
-                        return Some(EventProcessResult::OpenTrackerPopup);
-                    }
-                    Some(PropertyEventProcessResult::OpenPriorityPopup) => {
-                        return Some(EventProcessResult::OpenPriorityPopup);
-                    }
-                    Some(PropertyEventProcessResult::OpenProjectPopup) => {
-                        return Some(EventProcessResult::OpenProjectPopup);
-                    }
-                    Some(PropertyEventProcessResult::OpenAssignedToPopup) => {
-                        return Some(EventProcessResult::OpenAssignedToPopup);
-                    }
-                    Some(PropertyEventProcessResult::OpenTargetVersionPopup) => {
-                        return Some(EventProcessResult::OpenTargetVersionPopup);
-                    }
-                    Some(PropertyEventProcessResult::OpenStartDatePopup) => {
-                        return Some(EventProcessResult::OpenStartDatePopup);
-                    }
-                    Some(PropertyEventProcessResult::OpenDueDatePopup) => {
-                        return Some(EventProcessResult::OpenDueDatePopup);
-                    }
-                    Some(PropertyEventProcessResult::OpenDoneRatioPopup) => {
-                        return Some(EventProcessResult::OpenDoneRatioPopup);
-                    }
-                    Some(PropertyEventProcessResult::OpenEstimatedHoursPopup) => {
-                        return Some(EventProcessResult::OpenEstimatedHoursPopup);
-                    }
-                    Some(PropertyEventProcessResult::OpenSpentTimeInputPopup) => {
-                        return Some(EventProcessResult::OpenSpentTimeInputPopup);
-                    }
-                    Some(PropertyEventProcessResult::OpenCategoryPopup) => {
-                        return Some(EventProcessResult::OpenCategoryPopup);
+                        return Some(ComponentRequest::Handled);
                     }
                     Some(PropertyEventProcessResult::ComputedPropertyNotEditable { property }) => {
-                        return Some(EventProcessResult::ComputedPropertyNotEditable {
-                            issue_id: self.id,
-                            property,
-                        });
+                        return Some(ComponentRequest::Toast(
+                            ToastRequest::ComputedPropertyNotEditable {
+                                issue_id: self.id,
+                                property: property.label(),
+                            },
+                        ));
                     }
                     Some(PropertyEventProcessResult::Handled) => {
-                        return Some(EventProcessResult::Handled);
+                        return Some(ComponentRequest::Handled);
+                    }
+                    Some(open_popup) => {
+                        return property_popup_request(&open_popup, self.id, &dispatcher)
+                            .map(ComponentRequest::Popup);
                     }
                     None => {}
                 }
@@ -777,20 +879,23 @@ impl IssueDetailComponent {
                         self.focused_component = FocusedComponent::Property;
                         self.property
                             .focus_event(PropertyFocusTransitionEvent::CursorEnteredFromBelow);
-                        return Some(EventProcessResult::Handled);
+                        return Some(ComponentRequest::Handled);
                     }
                     Some(BodyEventProcessResult::CursorLeavedFromBelow) => {
                         self.body.focus_event(BodyFocusEvent::Unfocused);
                         self.focused_component = FocusedComponent::AttachmentsList;
                         self.attachments_list
                             .focus_event(AttachmentsListFocusEvent::CursorEnteredFromAbove);
-                        return Some(EventProcessResult::Handled);
+                        return Some(ComponentRequest::Handled);
                     }
                     Some(BodyEventProcessResult::EditRequested { id, body }) => {
-                        return Some(EventProcessResult::EditIssueBodyRequested { id, body });
+                        return Some(ComponentRequest::Editor(EditorIntent::Edit {
+                            target: EditorTarget::IssueBody { id },
+                            initial_text: body,
+                        }));
                     }
                     Some(BodyEventProcessResult::Handled) => {
-                        return Some(EventProcessResult::Handled);
+                        return Some(ComponentRequest::Handled);
                     }
                     None => {}
                 }
@@ -804,7 +909,7 @@ impl IssueDetailComponent {
                         self.focused_component = FocusedComponent::Body;
                         self.body
                             .focus_event(BodyFocusEvent::CursorEnteredFromBelow);
-                        return Some(EventProcessResult::Handled);
+                        return Some(ComponentRequest::Handled);
                     }
                     Some(AttachmentsListEventProcessResult::CursorLeavedFromBelow) => {
                         self.attachments_list
@@ -812,19 +917,19 @@ impl IssueDetailComponent {
                         self.focused_component = FocusedComponent::ChildrenList;
                         self.children_list
                             .focus_event(ChildrenListFocusEvent::CursorEnteredFromAbove);
-                        return Some(EventProcessResult::Handled);
+                        return Some(ComponentRequest::Handled);
                     }
                     Some(AttachmentsListEventProcessResult::AddRequested) => {
                         // 保存中は追加行が無効なので、押下を消費するだけにする
                         if !self.attachments_list.can_add(dispatcher.borrow().store()) {
-                            return Some(EventProcessResult::Handled);
+                            return Some(ComponentRequest::Handled);
                         }
-                        return Some(EventProcessResult::AddAttachmentRequested {
+                        return Some(ComponentRequest::Popup(PopupRequest::AttachmentInput {
                             issue_id: self.id,
-                        });
+                        }));
                     }
                     Some(AttachmentsListEventProcessResult::Handled) => {
-                        return Some(EventProcessResult::Handled);
+                        return Some(ComponentRequest::Handled);
                     }
                     None => {}
                 }
@@ -838,7 +943,7 @@ impl IssueDetailComponent {
                         self.focused_component = FocusedComponent::AttachmentsList;
                         self.attachments_list
                             .focus_event(AttachmentsListFocusEvent::CursorEnteredFromBelow);
-                        return Some(EventProcessResult::Handled);
+                        return Some(ComponentRequest::Handled);
                     }
                     Some(ChildrenListEventProcessResult::CursorLeavedFromBelow) => {
                         self.children_list
@@ -846,18 +951,28 @@ impl IssueDetailComponent {
                         self.focused_component = FocusedComponent::JournalsList;
                         self.journals_list
                             .focus_event(JournalsListFocusEvent::CursorEnteredFromAbove);
-                        return Some(EventProcessResult::Handled);
+                        return Some(ComponentRequest::Handled);
                     }
                     Some(ChildrenListEventProcessResult::OpenRequested { id }) => {
-                        return Some(EventProcessResult::OpenIssueRequested { id });
+                        return Some(ComponentRequest::Navigation(NavigationRequest::OpenIssue {
+                            id,
+                        }));
                     }
                     Some(ChildrenListEventProcessResult::CreateRequested) => {
-                        return Some(EventProcessResult::CreateChildRequested {
-                            parent_id: self.id,
-                        });
+                        // 子は親と同じプロジェクトに作る。
+                        let project_id = dispatcher
+                            .borrow()
+                            .store()
+                            .get_issue(self.id)
+                            .0
+                            .project_id();
+                        return Some(ComponentRequest::Navigation(NavigationRequest::NewIssue {
+                            project_id,
+                            parent_issue_id: Some(self.id),
+                        }));
                     }
                     Some(ChildrenListEventProcessResult::Handled) => {
-                        return Some(EventProcessResult::Handled);
+                        return Some(ComponentRequest::Handled);
                     }
                     None => {}
                 }
@@ -866,7 +981,7 @@ impl IssueDetailComponent {
                 let result = self.journals_list.process_event(event);
                 match result {
                     Some(JournalsListEventProcessResult::CursorLeavedFromBelow) => {
-                        return Some(EventProcessResult::Handled);
+                        return Some(ComponentRequest::Handled);
                     }
                     Some(JournalsListEventProcessResult::CursorLeavedFromAbove) => {
                         self.journals_list
@@ -874,71 +989,105 @@ impl IssueDetailComponent {
                         self.focused_component = FocusedComponent::ChildrenList;
                         self.children_list
                             .focus_event(ChildrenListFocusEvent::CursorEnteredFromBelow);
-                        return Some(EventProcessResult::Handled);
+                        return Some(ComponentRequest::Handled);
                     }
                     Some(JournalsListEventProcessResult::EditRequested { id, notes }) => {
-                        return Some(EventProcessResult::EditJournalRequested {
-                            issue_id: self.id,
-                            id,
-                            notes,
-                        });
+                        return Some(ComponentRequest::Editor(EditorIntent::Edit {
+                            target: EditorTarget::RemoteJournal {
+                                issue_id: self.id,
+                                journal_id: id,
+                            },
+                            initial_text: notes,
+                        }));
                     }
                     Some(JournalsListEventProcessResult::EditLocalJournalRequested { notes }) => {
-                        return Some(EventProcessResult::EditLocalJournalRequested {
-                            issue_id: self.id,
-                            notes,
-                        });
+                        return Some(ComponentRequest::Editor(EditorIntent::Edit {
+                            target: EditorTarget::LocalJournal { issue_id: self.id },
+                            initial_text: notes,
+                        }));
                     }
                     Some(JournalsListEventProcessResult::CreateLocalJournalRequested) => {
-                        return Some(EventProcessResult::CreateLocalJournalRequested {
+                        return Some(ComponentRequest::Editor(EditorIntent::CreateLocalJournal {
                             issue_id: self.id,
-                        });
+                        }));
                     }
                     Some(JournalsListEventProcessResult::SaveRequested { id }) => {
-                        return Some(EventProcessResult::SaveRequested {
-                            issue_id: self.id,
-                            id,
-                        });
+                        return Some(self.remote_journal_save_request(id, &dispatcher));
                     }
+                    // Local Journal側が保存可能な状態でだけ要求を返すため、ここでは状態を再検査しない。
                     Some(JournalsListEventProcessResult::SaveLocalJournalRequested) => {
-                        return Some(EventProcessResult::SaveLocalJournalRequested {
-                            issue_id: self.id,
-                        });
+                        return Some(ComponentRequest::Usecase(
+                            UsecaseRequest::StartLocalJournalUpload { issue_id: self.id },
+                        ));
                     }
                     Some(JournalsListEventProcessResult::Handled) => {
-                        return Some(EventProcessResult::Handled);
+                        return Some(ComponentRequest::Handled);
                     }
                     Some(JournalsListEventProcessResult::EditDeletedJournalRequested {
                         original_id,
                         notes,
                     }) => {
-                        return Some(EventProcessResult::EditDeletedJournalRequested {
-                            issue_id: self.id,
-                            original_id,
-                            notes,
-                        });
+                        return Some(ComponentRequest::Editor(EditorIntent::Edit {
+                            target: EditorTarget::DeletedJournal {
+                                issue_id: self.id,
+                                original_id,
+                            },
+                            initial_text: notes,
+                        }));
                     }
+                    // 退避したJournal側が投稿可能な状態でだけ要求を返すため、ここでは状態を再検査しない。
                     Some(JournalsListEventProcessResult::SaveDeletedJournalRequested {
                         original_id,
                     }) => {
-                        return Some(EventProcessResult::SaveDeletedJournalRequested {
-                            issue_id: self.id,
-                            original_id,
-                        });
+                        return Some(ComponentRequest::Usecase(
+                            UsecaseRequest::StartDeletedJournalUpload {
+                                issue_id: self.id,
+                                original_id,
+                            },
+                        ));
                     }
                     Some(JournalsListEventProcessResult::DiscardDeletedJournalRequested {
                         original_id,
                     }) => {
-                        return Some(EventProcessResult::DiscardDeletedJournalRequested {
-                            issue_id: self.id,
-                            original_id,
-                        });
+                        dispatcher.borrow_mut().dispatch(Action::Journal(
+                            JournalAction::DiscardDeleted {
+                                issue_id: self.id,
+                                original_id,
+                            },
+                        ));
+                        return Some(ComponentRequest::Handled);
                     }
                     None => {}
                 }
             }
         }
         None
+    }
+
+    /// 編集済みのRemote Journalだけ保存を要求し、それ以外の状態では保存キーを消費するだけにする。
+    ///
+    /// Journalの子Componentは最後の`update`で見た状態で判定するため、Storeの今の状態で確かめ直す。
+    fn remote_journal_save_request(
+        &self,
+        journal_id: JournalId,
+        dispatcher: &Rc<RefCell<Dispatcher>>,
+    ) -> ComponentRequest {
+        let is_edited = matches!(
+            dispatcher
+                .borrow()
+                .store()
+                .get_remote_journal(self.id, journal_id)
+                .state,
+            RemoteJournalState::Edited { .. }
+        );
+        if is_edited {
+            ComponentRequest::Usecase(UsecaseRequest::StartRemoteJournalUpload {
+                issue_id: self.id,
+                journal_id,
+            })
+        } else {
+            ComponentRequest::Handled
+        }
     }
 
     /// Storeの更新を取得しComponentの状態を更新する。renderが後続する。

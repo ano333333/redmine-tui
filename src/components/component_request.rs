@@ -1,0 +1,131 @@
+//! 子Componentが`AppComponent`へ返す要求。`AppComponent`が持つpopup stack、editor、画面の差し替え、
+//! toast、`RequestSink`への書き込みで実現するものだけを表す。
+//!
+//! 要求を作る側がStoreを読んで判断と組み立てを済ませ、`AppComponent`は要求の種類だけを見て実行する。
+//! このmoduleは`app`や子Componentのmoduleに依存しない。
+
+use std::fmt;
+
+use chrono::{DateTime, Local};
+
+use crate::usecases::UsecaseRequest;
+use crate::vos::{IssueId, JournalId, ProjectId};
+
+#[derive(Debug)]
+pub enum ComponentRequest {
+    /// 入力を使い、`AppComponent`への要求はない。
+    Handled,
+    Usecase(UsecaseRequest),
+    Editor(EditorIntent),
+    Popup(PopupRequest),
+    Navigation(NavigationRequest),
+    Toast(ToastRequest),
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum EditorIntent {
+    /// `target`を`initial_text`から編集する。起動できる状態かは`AppComponent`が最後に確かめる。
+    Edit {
+        target: EditorTarget,
+        initial_text: String,
+    },
+    /// Local Journalを作り、空の本文でeditorを開く。
+    CreateLocalJournal { issue_id: IssueId },
+}
+
+/// editorで編集した本文の書き戻し先。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EditorTarget {
+    IssueBody {
+        id: IssueId,
+    },
+    RemoteJournal {
+        issue_id: IssueId,
+        journal_id: JournalId,
+    },
+    LocalJournal {
+        issue_id: IssueId,
+    },
+    DeletedJournal {
+        issue_id: IssueId,
+        original_id: JournalId,
+    },
+}
+
+/// 開くpopupの種類と、その初期値・確定値の書き戻し先。
+pub enum PopupRequest {
+    SelectBox {
+        items: Vec<(u32, String)>,
+        focused_index: usize,
+        /// 先頭に「選択なし」を加える。
+        include_none: bool,
+        observer: Box<dyn FnMut(Option<u32>)>,
+    },
+    DatePicker {
+        selected_date: Option<DateTime<Local>>,
+        observer: Box<dyn FnMut(DateTime<Local>)>,
+    },
+    NumberInput {
+        title: String,
+        value: Option<f64>,
+        observer: Box<dyn FnMut(Option<f64>)>,
+    },
+    SpentTimeInput,
+    /// 入力したファイルを取得済みのIssueへすぐに添付する。
+    AttachmentInput {
+        issue_id: IssueId,
+    },
+}
+
+impl fmt::Debug for PopupRequest {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::SelectBox {
+                items,
+                focused_index,
+                include_none,
+                ..
+            } => f
+                .debug_struct("SelectBox")
+                .field("items", items)
+                .field("focused_index", focused_index)
+                .field("include_none", include_none)
+                .finish_non_exhaustive(),
+            Self::DatePicker { selected_date, .. } => f
+                .debug_struct("DatePicker")
+                .field("selected_date", selected_date)
+                .finish_non_exhaustive(),
+            Self::NumberInput { title, value, .. } => f
+                .debug_struct("NumberInput")
+                .field("title", title)
+                .field("value", value)
+                .finish_non_exhaustive(),
+            Self::SpentTimeInput => f.write_str("SpentTimeInput"),
+            Self::AttachmentInput { issue_id } => f
+                .debug_struct("AttachmentInput")
+                .field("issue_id", issue_id)
+                .finish(),
+        }
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum NavigationRequest {
+    /// Issueを開き、Issue自身と、分かっていれば親の取得を要求する。
+    OpenIssue {
+        id: IssueId,
+    },
+    OpenIssueSelect {
+        focused_issue_id: Option<IssueId>,
+    },
+    /// 表示中の画面を、新しいIssueの下書きに差し替える。
+    NewIssue {
+        project_id: ProjectId,
+        parent_issue_id: Option<IssueId>,
+    },
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum ToastRequest {
+    ComputedPropertyNotEditable { issue_id: IssueId, property: String },
+}

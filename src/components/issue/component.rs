@@ -7,23 +7,14 @@ use ratatui::{
 };
 
 use crate::{
+    components::{ComponentRequest, NavigationRequest},
     platform::input::{InputEvent, KeyCode},
     stores::{Dispatcher, IssueFetchState, Store},
+    usecases::UsecaseRequest,
     vos::IssueId,
 };
 
-use super::{
-    IssueWidget,
-    detail::{self, IssueDetailComponent},
-};
-
-#[derive(Debug, PartialEq, Eq)]
-pub enum EventProcessResult {
-    FetchRequested { id: IssueId },
-    UploadConfirmationRetryRequested { id: IssueId },
-    OpenIssueSelectPopup,
-    Detail(detail::EventProcessResult),
-}
+use super::{IssueWidget, detail::IssueDetailComponent};
 
 pub struct IssueComponent {
     issue_id: IssueId,
@@ -55,14 +46,13 @@ impl IssueComponent {
         &mut self,
         event: InputEvent,
         dispatcher: Rc<RefCell<Dispatcher>>,
-    ) -> Option<EventProcessResult> {
+    ) -> Option<ComponentRequest> {
         // Detail gets the first opportunity so future overlapping shortcuts keep
         // the behavior of the currently focused, more specific component.
         let detail_result = self
             .detail
             .as_mut()
-            .and_then(|detail| detail.process_event(event, dispatcher.clone()))
-            .map(EventProcessResult::Detail);
+            .and_then(|detail| detail.process_event(event, dispatcher.clone()));
 
         detail_first(detail_result, || {
             self.process_own_event(&event, &dispatcher)
@@ -73,10 +63,14 @@ impl IssueComponent {
         &self,
         event: &InputEvent,
         dispatcher: &Rc<RefCell<Dispatcher>>,
-    ) -> Option<EventProcessResult> {
+    ) -> Option<ComponentRequest> {
         let InputEvent::Key(key) = event;
         if key.code == KeyCode::Char('y') {
-            return Some(EventProcessResult::OpenIssueSelectPopup);
+            return Some(ComponentRequest::Navigation(
+                NavigationRequest::OpenIssueSelect {
+                    focused_issue_id: Some(self.issue_id),
+                },
+            ));
         }
         if key.code == KeyCode::Char('r') {
             let dispatcher = dispatcher.borrow();
@@ -85,7 +79,10 @@ impl IssueComponent {
                 store.try_get_issue_fetch_state(self.issue_id),
                 Some(IssueFetchState::FetchFailed { .. })
             ) {
-                return Some(EventProcessResult::FetchRequested { id: self.issue_id });
+                return Some(ComponentRequest::Usecase(UsecaseRequest::FetchIssue {
+                    id: self.issue_id,
+                    with_parent: true,
+                }));
             }
             // 同じIssueの保存はIssue属性、Journal、添付ファイルの追加を合わせて1件に限るため、
             // Journalの保存中や添付ファイルの追加中は再試行しない。
@@ -96,8 +93,10 @@ impl IssueComponent {
             }
             return store
                 .try_get_issue_confirmation_failure(self.issue_id)
-                .map(|_| EventProcessResult::UploadConfirmationRetryRequested {
-                    id: self.issue_id,
+                .map(|_| {
+                    ComponentRequest::Usecase(UsecaseRequest::RetryIssueUploadConfirmation {
+                        id: self.issue_id,
+                    })
                 });
         }
 
@@ -146,8 +145,11 @@ impl IssueComponent {
 
 #[cfg(test)]
 mod tests {
-    use super::{EventProcessResult, IssueComponent, IssueWidget};
+    use super::{IssueComponent, IssueWidget};
+    use crate::components::{ComponentRequest, NavigationRequest};
     use crate::platform::input::{InputEvent, KeyCode, KeyEvent, KeyModifiers};
+    use crate::usecases::UsecaseRequest;
+    use crate::vos::IssueId;
     use crate::{
         stores::{Action, AttachmentAction, Dispatcher, IssueAction, JournalAction},
         test_support::render_snapshot,
@@ -177,6 +179,25 @@ mod tests {
 
     fn modified_key(code: KeyCode, modifiers: KeyModifiers) -> InputEvent {
         InputEvent::Key(KeyEvent::new(code, modifiers))
+    }
+
+    fn usecase_request(request: Option<ComponentRequest>) -> UsecaseRequest {
+        match request {
+            Some(ComponentRequest::Usecase(request)) => request,
+            request => panic!("expected a usecase request, got {request:?}"),
+        }
+    }
+
+    fn assert_opens_issue_select_focused_on(request: Option<ComponentRequest>, id: u32) {
+        assert!(
+            matches!(
+                request,
+                Some(ComponentRequest::Navigation(NavigationRequest::OpenIssueSelect {
+                    focused_issue_id: Some(focused),
+                })) if focused == IssueId::new(id)
+            ),
+            "{request:?}"
+        );
     }
 
     #[test]
@@ -249,13 +270,17 @@ mod tests {
         );
         let mut component = component(&d, 42);
         assert_eq!(
-            component.process_event(key(KeyCode::Char('r')), d.clone()),
-            Some(EventProcessResult::FetchRequested { id: 42.into() })
+            usecase_request(component.process_event(key(KeyCode::Char('r')), d.clone())),
+            UsecaseRequest::FetchIssue {
+                id: 42.into(),
+                with_parent: true,
+            }
         );
         consume(&d, IssueAction::StartFetching { id: 42.into() });
-        assert_eq!(
-            component.process_event(key(KeyCode::Char('r')), d.clone()),
-            None
+        assert!(
+            component
+                .process_event(key(KeyCode::Char('r')), d.clone())
+                .is_none()
         );
     }
 
@@ -267,9 +292,10 @@ mod tests {
             crate::test_support::sample_parent_issue(),
         );
         let mut component = component(&d, 3);
-        assert_eq!(
-            component.process_event(key(KeyCode::Char('r')), d.clone()),
-            None
+        assert!(
+            component
+                .process_event(key(KeyCode::Char('r')), d.clone())
+                .is_none()
         );
 
         consume(
@@ -292,8 +318,8 @@ mod tests {
         );
 
         assert_eq!(
-            component.process_event(key(KeyCode::Char('r')), d.clone()),
-            Some(EventProcessResult::UploadConfirmationRetryRequested { id: 3.into() })
+            usecase_request(component.process_event(key(KeyCode::Char('r')), d.clone())),
+            UsecaseRequest::RetryIssueUploadConfirmation { id: 3.into() }
         );
     }
 
@@ -332,9 +358,10 @@ mod tests {
             consume(&d, action);
         }
 
-        assert_eq!(
-            component.process_event(key(KeyCode::Char('r')), d.clone()),
-            None
+        assert!(
+            component
+                .process_event(key(KeyCode::Char('r')), d.clone())
+                .is_none()
         );
     }
 
@@ -371,9 +398,10 @@ mod tests {
             consume(&d, action);
         }
 
-        assert_eq!(
-            component.process_event(key(KeyCode::Char('r')), d.clone()),
-            None
+        assert!(
+            component
+                .process_event(key(KeyCode::Char('r')), d.clone())
+                .is_none()
         );
     }
 
@@ -450,9 +478,9 @@ mod tests {
     fn y_opens_selector_even_without_loaded_issue() {
         let d = dispatcher();
         let mut component = component(&d, 42);
-        assert_eq!(
+        assert_opens_issue_select_focused_on(
             component.process_event(key(KeyCode::Char('y')), d),
-            Some(EventProcessResult::OpenIssueSelectPopup)
+            42,
         );
     }
 
@@ -461,9 +489,9 @@ mod tests {
         let d = dispatcher();
         consume(&d, IssueAction::StartFetching { id: 42.into() });
         let mut fetching = component(&d, 42);
-        assert_eq!(
+        assert_opens_issue_select_focused_on(
             fetching.process_event(key(KeyCode::Char('y')), d.clone()),
-            Some(EventProcessResult::OpenIssueSelectPopup)
+            42,
         );
 
         consume(
@@ -474,9 +502,9 @@ mod tests {
             },
         );
         let mut failed = component(&d, 42);
-        assert_eq!(
+        assert_opens_issue_select_focused_on(
             failed.process_event(key(KeyCode::Char('y')), d.clone()),
-            Some(EventProcessResult::OpenIssueSelectPopup)
+            42,
         );
 
         crate::test_support::dispatch_loaded_issue(
@@ -484,10 +512,7 @@ mod tests {
             crate::test_support::sample_parent_issue(),
         );
         let mut loaded = component(&d, 3);
-        assert_eq!(
-            loaded.process_event(key(KeyCode::Char('y')), d),
-            Some(EventProcessResult::OpenIssueSelectPopup)
-        );
+        assert_opens_issue_select_focused_on(loaded.process_event(key(KeyCode::Char('y')), d), 3);
     }
 
     #[test]
@@ -500,10 +525,11 @@ mod tests {
         let mut component = component(&d, 3);
 
         assert_eq!(
-            component.process_event(modified_key(KeyCode::Char('s'), KeyModifiers::control()), d,),
-            Some(EventProcessResult::Detail(
-                super::detail::EventProcessResult::StartIssueUpload,
-            )),
+            usecase_request(
+                component
+                    .process_event(modified_key(KeyCode::Char('s'), KeyModifiers::control()), d)
+            ),
+            UsecaseRequest::StartIssueUpload { id: 3.into() }
         );
     }
 
