@@ -144,27 +144,18 @@ impl<'a> AppComponent<'a> {
         if self.popup_components.back().is_some() {
             return self.process_popup_event(event, dispatcher, sink);
         }
-        match &self.main_component {
-            Some(MainComponent::Issue(_)) => self.process_issue_event(event, sink),
+        match &mut self.main_component {
+            Some(MainComponent::Issue(issue_component)) => {
+                let Some(request) = issue_component.process_event(event, self.dispatcher.clone())
+                else {
+                    return false;
+                };
+                self.handle_component_request(request, sink);
+                true
+            }
             Some(MainComponent::NewIssue(_)) => self.process_new_issue_event(event, sink),
             None => false,
         }
-    }
-
-    /// IssueComponentへイベントを渡し、返った要求を実行する。
-    /// IssueComponentがイベントを使った場合にtrueを返す。
-    fn process_issue_event(&mut self, event: InputEvent, sink: &mut RequestSink) -> bool {
-        let request = {
-            let dispatcher = self.dispatcher.clone();
-            self.issue_component_mut()
-                .expect("caller checked that IssueComponent exists")
-                .process_event(event, dispatcher)
-        };
-        let Some(request) = request else {
-            return false;
-        };
-        self.handle_component_request(request, sink);
-        true
     }
 
     fn handle_component_request(&mut self, request: ComponentRequest, sink: &mut RequestSink) {
@@ -206,13 +197,6 @@ impl<'a> AppComponent<'a> {
 
     fn issue_component(&self) -> Option<&IssueComponent> {
         match &self.main_component {
-            Some(MainComponent::Issue(issue_component)) => Some(issue_component),
-            Some(MainComponent::NewIssue(_)) | None => None,
-        }
-    }
-
-    fn issue_component_mut(&mut self) -> Option<&mut IssueComponent> {
-        match &mut self.main_component {
             Some(MainComponent::Issue(issue_component)) => Some(issue_component),
             Some(MainComponent::NewIssue(_)) | None => None,
         }
