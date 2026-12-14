@@ -91,6 +91,8 @@ fn doc_files(root: &Path) -> Result<BTreeSet<PathBuf>, String> {
 enum Target {
     File,
     Directory,
+    /// 名前付きパイプなど、通常ファイルでもディレクトリでもないもの。
+    Special,
     Missing,
     Outside,
 }
@@ -104,8 +106,10 @@ fn locate(root: &Path, path: &Path) -> Target {
         Target::Outside
     } else if target.is_dir() {
         Target::Directory
-    } else {
+    } else if target.is_file() {
         Target::File
+    } else {
+        Target::Special
     }
 }
 
@@ -217,7 +221,7 @@ fn check_pair(
                 Target::Missing => {
                     problems.push(format!("{label}: link target `{link}` does not exist"));
                 }
-                Target::File | Target::Directory => {}
+                Target::File | Target::Directory | Target::Special => {}
             }
         }
     }
@@ -1275,6 +1279,20 @@ mod tests {
         let target = locate(&root, Path::new("docs/adrs"));
         fs::remove_dir_all(&root).unwrap();
         assert_eq!(target, Target::Directory);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn named_pipes_are_not_located_as_files() {
+        let root = workspace("named-pipe-target");
+        let status = std::process::Command::new("mkfifo")
+            .arg(root.join("docs/adrs/pipe.css"))
+            .status()
+            .unwrap();
+        let target = locate(&root, Path::new("docs/adrs/pipe.css"));
+        fs::remove_dir_all(&root).unwrap();
+        assert!(status.success());
+        assert_eq!(target, Target::Special);
     }
 
     #[test]
