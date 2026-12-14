@@ -4,6 +4,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use crate::components::RequestSink;
+use crate::components::attachment_input_popup::AttachmentDestination;
 use crate::components::date_picker_popup::component::DatePickerPopupComponent;
 use crate::components::new_issue::{
     DraftField, EventProcessResult as NewIssueEventProcessResult, NewIssueComponent,
@@ -14,9 +15,7 @@ use crate::i18n::tr;
 use crate::platform::input::InputEvent;
 use crate::usecases::{IssueCreationId, UsecaseRequest};
 
-use super::{
-    AppComponent, AttachmentDestination, MainComponent, PendingEditorContext, PopupComponent,
-};
+use super::{AppComponent, MainComponent, PendingEditorContext, PopupComponent};
 
 impl AppComponent<'_> {
     /// NewIssueComponentへイベントを渡し、結果に応じてpopupを開く。
@@ -100,7 +99,9 @@ impl AppComponent<'_> {
                 self.toast_list.push_new_issue_subject_required();
             }
             NewIssueEventProcessResult::AddAttachmentRequested => {
-                self.push_attachment_input_popup(AttachmentDestination::Draft(draft));
+                self.push_attachment_input_popup(AttachmentDestination::Draft(Box::new(
+                    move |attachment| draft.borrow_mut().attachments.push(attachment),
+                )));
             }
             NewIssueEventProcessResult::OpenIssueSelectPopup => {
                 self.open_issue_select_popup(None, sink);

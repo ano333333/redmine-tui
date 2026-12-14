@@ -7,19 +7,13 @@ use ratatui::Frame;
 use ratatui::layout::Rect;
 
 use crate::components::attachment_input_popup::{
-    AttachmentInputPopupComponent, EventProcessResult as AttachmentInputPopupEventProcessResult,
+    AttachmentDestination, AttachmentInputPopupComponent,
 };
 use crate::components::date_picker_popup::component::DatePickerPopupComponent;
-use crate::components::issue_property_conflict_popup::{
-    EventProcessResult as IssuePropertyConflictEventProcessResult, IssuePropertyConflictComponent,
-};
-use crate::components::issue_select_popup::component::EventProcessResult as IssueSelectPopupEventProcessResult;
+use crate::components::issue_property_conflict_popup::IssuePropertyConflictComponent;
 use crate::components::issue_select_popup::component::IssueSelectPopupComponent;
-use crate::components::new_issue::NewIssueComponent;
 use crate::components::number_input_popup::NumberInputPopupComponent;
-use crate::components::remote_journal_conflict_popup::{
-    EventProcessResult as RemoteJournalConflictEventProcessResult, RemoteJournalConflictComponent,
-};
+use crate::components::remote_journal_conflict_popup::RemoteJournalConflictComponent;
 use crate::components::select_box_popup::SelectBoxPopupComponent;
 use crate::components::spent_time_input_popup::{
     EventProcessResult as SpentTimeInputPopupEventProcessResult, SpentTimeInputPopupComponent,
@@ -27,10 +21,9 @@ use crate::components::spent_time_input_popup::{
 use crate::components::{PopupRequest, RequestSink};
 use crate::platform::input::InputEvent;
 use crate::stores::{Dispatcher, Store};
-use crate::usecases::{DraftAttachment, UsecaseRequest};
 use crate::vos::{EntityIdValue, IssueId, TimeEntityActivityId};
 
-use super::{AppComponent, AttachmentDestination, MainComponent, PopupComponent};
+use super::{AppComponent, PopupComponent};
 
 impl<'a> AppComponent<'a> {
     /// 最前面のpopupへイベントを渡し、結果に応じてpopup stackを更新する。
@@ -47,39 +40,7 @@ impl<'a> AppComponent<'a> {
             .expect("caller checked that a popup exists")
             .clone();
         let response = match &mut *(popup_component_rc.borrow_mut()) {
-            PopupComponent::AttachmentInput {
-                destination,
-                component,
-            } => {
-                let Some(result) = component.process_event(event) else {
-                    return false;
-                };
-                match result {
-                    AttachmentInputPopupEventProcessResult::Entered { filename, path } => {
-                        match destination {
-                            AttachmentDestination::Issue(issue_id) => {
-                                sink.request_usecase(UsecaseRequest::StartAttachmentUpload {
-                                    issue_id: *issue_id,
-                                    filename,
-                                    path,
-                                });
-                            }
-                            AttachmentDestination::Draft(draft) => {
-                                draft
-                                    .borrow_mut()
-                                    .attachments
-                                    .push(DraftAttachment { filename, path });
-                            }
-                        }
-                        self.popup_components.pop_back();
-                    }
-                    AttachmentInputPopupEventProcessResult::Canceled => {
-                        self.popup_components.pop_back();
-                    }
-                    AttachmentInputPopupEventProcessResult::Handled => {}
-                }
-                return true;
-            }
+            PopupComponent::AttachmentInput(component) => component.process_event(event),
             PopupComponent::SelectBox(popup_component) => popup_component.process_event(event),
             PopupComponent::SpentTimeInput(popup_component) => {
                 let Some(result) = popup_component.process_event(event) else {
@@ -107,81 +68,11 @@ impl<'a> AppComponent<'a> {
             PopupComponent::DatePicker(popup_component) => popup_component.process_event(event),
             PopupComponent::NumberInput(popup_component) => popup_component.process_event(event),
             PopupComponent::IssueSelect(popup_component) => {
-                let result = {
-                    let dispatcher = dispatcher.borrow();
-                    popup_component.process_event(event, dispatcher.store(), sink)
-                };
-                let Some(result) = result else {
-                    return false;
-                };
-                match result {
-                    IssueSelectPopupEventProcessResult::Selected { issue_id } => {
-                        self.select_issue(issue_id, sink);
-                    }
-                    IssueSelectPopupEventProcessResult::CreateRequested { project_id } => {
-                        self.popup_components.pop_back();
-                        self.main_component = Some(MainComponent::NewIssue(
-                            NewIssueComponent::new(project_id, None),
-                        ));
-                    }
-                    IssueSelectPopupEventProcessResult::Quited => {
-                        self.close_issue_select_popup();
-                    }
-                    IssueSelectPopupEventProcessResult::Handled => {}
-                }
-                return true;
+                let dispatcher = dispatcher.borrow();
+                popup_component.process_event(event, dispatcher.store())
             }
-            PopupComponent::IssuePropertyConflict {
-                issue_id,
-                component,
-            } => {
-                let Some(result) = component.process_event(event) else {
-                    return false;
-                };
-                match result {
-                    IssuePropertyConflictEventProcessResult::Canceled => {
-                        sink.request_usecase(UsecaseRequest::CancelIssueUpload { id: *issue_id });
-                        self.popup_components.pop_back();
-                    }
-                    IssuePropertyConflictEventProcessResult::Continued { diffs } => {
-                        sink.request_usecase(UsecaseRequest::ContinueIssueUpload {
-                            id: *issue_id,
-                            selected_local_diffs: diffs,
-                        });
-                        self.popup_components.pop_back();
-                    }
-                    IssuePropertyConflictEventProcessResult::Handled => {}
-                }
-                return true;
-            }
-            PopupComponent::RemoteJournalConflict {
-                issue_id,
-                journal_id,
-                component,
-            } => {
-                let Some(result) = component.process_event(event) else {
-                    return false;
-                };
-                match result {
-                    RemoteJournalConflictEventProcessResult::Canceled => {
-                        sink.request_usecase(UsecaseRequest::CancelRemoteJournalUpload {
-                            issue_id: *issue_id,
-                            journal_id: *journal_id,
-                        });
-                        self.popup_components.pop_back();
-                    }
-                    RemoteJournalConflictEventProcessResult::Continued { resolved_notes } => {
-                        sink.request_usecase(UsecaseRequest::ContinueRemoteJournalUpload {
-                            issue_id: *issue_id,
-                            journal_id: *journal_id,
-                            resolved_notes,
-                        });
-                        self.popup_components.pop_back();
-                    }
-                    RemoteJournalConflictEventProcessResult::Handled => {}
-                }
-                return true;
-            }
+            PopupComponent::IssuePropertyConflict(component) => component.process_event(event),
+            PopupComponent::RemoteJournalConflict(component) => component.process_event(event),
         };
         let Some(response) = response else {
             return false;
@@ -206,16 +97,11 @@ impl<'a> AppComponent<'a> {
             .push_back(Rc::new(RefCell::new(PopupComponent::IssueSelect(popup))));
     }
 
-    fn close_issue_select_popup(&mut self) {
-        self.popup_components.pop_back();
-    }
-
     pub(super) fn push_attachment_input_popup(&mut self, destination: AttachmentDestination) {
         self.popup_components
-            .push_back(Rc::new(RefCell::new(PopupComponent::AttachmentInput {
-                destination,
-                component: AttachmentInputPopupComponent::new(),
-            })));
+            .push_back(Rc::new(RefCell::new(PopupComponent::AttachmentInput(
+                AttachmentInputPopupComponent::new(destination),
+            ))));
     }
 
     pub(super) fn push_popup(&mut self, popup: PopupRequest) {
@@ -261,19 +147,17 @@ impl<'a> AppComponent<'a> {
             && !self.popup_components.iter().any(|popup| {
                 matches!(
                     &*popup.borrow(),
-                    PopupComponent::IssuePropertyConflict { issue_id, .. }
-                        if *issue_id == issue_component.issue_id()
+                    PopupComponent::IssuePropertyConflict(component)
+                        if component.issue_id() == issue_component.issue_id()
                 )
             })
         {
             self.popup_components.push_back(Rc::new(RefCell::new(
-                PopupComponent::IssuePropertyConflict {
-                    issue_id: issue_component.issue_id(),
-                    component: IssuePropertyConflictComponent::new(
-                        server_issue.clone(),
-                        conflicts.to_vec(),
-                    ),
-                },
+                PopupComponent::IssuePropertyConflict(IssuePropertyConflictComponent::new(
+                    issue_component.issue_id(),
+                    server_issue.clone(),
+                    conflicts.to_vec(),
+                )),
             )));
         }
     }
@@ -291,26 +175,20 @@ impl<'a> AppComponent<'a> {
                 if !self.popup_components.iter().any(|popup| {
                     matches!(
                         &*popup.borrow(),
-                        PopupComponent::RemoteJournalConflict {
-                            issue_id: popup_issue_id,
-                            journal_id: popup_journal_id,
-                            ..
-                        }
-                            if *popup_issue_id == issue_id
-                                && *popup_journal_id == journal_id
+                        PopupComponent::RemoteJournalConflict(component)
+                            if component.issue_id() == issue_id
+                                && component.journal_id() == journal_id
                     )
                 }) {
                     let diff = diff.clone();
                     let conflict = conflict.clone();
                     self.popup_components.push_back(Rc::new(RefCell::new(
-                        PopupComponent::RemoteJournalConflict {
+                        PopupComponent::RemoteJournalConflict(RemoteJournalConflictComponent::new(
                             issue_id,
                             journal_id,
-                            component: RemoteJournalConflictComponent::new(
-                                diff,
-                                conflict.server_notes.clone(),
-                            ),
-                        },
+                            diff,
+                            conflict.server_notes.clone(),
+                        )),
                     )));
                 }
             }
@@ -321,7 +199,7 @@ impl<'a> AppComponent<'a> {
         for popup_component in &self.popup_components {
             let popup_component = popup_component.clone();
             match &mut *(popup_component.borrow_mut()) {
-                PopupComponent::AttachmentInput { component, .. } => {
+                PopupComponent::AttachmentInput(component) => {
                     let widget = component.create_widget();
                     frame.render_widget(widget, area);
                 }
@@ -345,11 +223,11 @@ impl<'a> AppComponent<'a> {
                     let widget = popup_component.create_widget(store);
                     frame.render_widget(widget, area);
                 }
-                PopupComponent::IssuePropertyConflict { component, .. } => {
+                PopupComponent::IssuePropertyConflict(component) => {
                     let widget = component.create_widget(area);
                     frame.render_widget(widget, area);
                 }
-                PopupComponent::RemoteJournalConflict { component, .. } => {
+                PopupComponent::RemoteJournalConflict(component) => {
                     let widget = component.create_widget(area);
                     frame.render_widget(widget, area);
                 }

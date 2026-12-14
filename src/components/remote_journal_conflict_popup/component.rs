@@ -1,6 +1,8 @@
 use ratatui::layout::{Position, Rect, Size};
 
-use crate::vos::JournalNotesDiff;
+use crate::components::{ComponentRequest, PopupResponse};
+use crate::usecases::UsecaseRequest;
+use crate::vos::{IssueId, JournalId, JournalNotesDiff};
 use crate::widgets::{VerticalScrollWidget, VerticalScrollWidgetState};
 
 use super::focus_state::{EventProcessResult as RawEventProcessResult, FocusState, FocusTarget};
@@ -9,18 +11,10 @@ use super::widget::{
 };
 use crate::platform::input::InputEvent;
 
-/// Remote Journal競合popupのキー操作結果。
-pub enum EventProcessResult {
-    /// 競合解決を中止する。
-    Canceled,
-    /// 選択した本文でuploadを再試行する。
-    Continued { resolved_notes: String },
-    /// popupを開いたまま、イベントを内部で処理した。
-    Handled,
-}
-
 /// Remote Journal本文の競合解決popupを管理するComponent。
 pub struct RemoteJournalConflictComponent {
+    issue_id: IssueId,
+    journal_id: JournalId,
     diff: JournalNotesDiff,
     server_notes: String,
     selected_choice: RemoteJournalConflictChoice,
@@ -29,11 +23,19 @@ pub struct RemoteJournalConflictComponent {
 }
 
 impl RemoteJournalConflictComponent {
-    /// 編集前、ローカル編集後、サーバー現在値からComponentを作成する。
+    /// `issue_id`の`journal_id`のuploadで競合した、編集前、ローカル編集後、サーバー現在値から
+    /// Componentを作成する。
     ///
     /// 初期状態ではローカル編集後の本文を採用値として選択する。
-    pub fn new(diff: JournalNotesDiff, server_notes: String) -> Self {
+    pub fn new(
+        issue_id: IssueId,
+        journal_id: JournalId,
+        diff: JournalNotesDiff,
+        server_notes: String,
+    ) -> Self {
         Self {
+            issue_id,
+            journal_id,
             diff,
             server_notes,
             selected_choice: RemoteJournalConflictChoice::Local,
@@ -50,20 +52,37 @@ impl RemoteJournalConflictComponent {
             .update(cursor, content_area.height);
     }
 
-    /// キーイベントを処理し、popupの終了やupload再試行が必要な場合は結果を返す。
-    pub fn process_event(&mut self, event: InputEvent) -> Option<EventProcessResult> {
+    pub fn issue_id(&self) -> IssueId {
+        self.issue_id
+    }
+
+    pub fn journal_id(&self) -> JournalId {
+        self.journal_id
+    }
+
+    /// キーイベントを処理し、取消しと続行ではuploadの中止か選択した本文での再試行を要求してpopupを閉じる。
+    pub fn process_event(&mut self, event: InputEvent) -> Option<PopupResponse> {
         self.focus_state
             .process_event(event)
             .map(|result| match result {
                 RawEventProcessResult::Selected(index) => {
                     self.selected_choice = self.choice_at(index);
-                    EventProcessResult::Handled
+                    PopupResponse::keep(ComponentRequest::Handled)
                 }
-                RawEventProcessResult::Canceled => EventProcessResult::Canceled,
-                RawEventProcessResult::Continued => EventProcessResult::Continued {
-                    resolved_notes: self.selected_notes(),
-                },
-                RawEventProcessResult::Handled => EventProcessResult::Handled,
+                RawEventProcessResult::Canceled => PopupResponse::close(ComponentRequest::Usecase(
+                    UsecaseRequest::CancelRemoteJournalUpload {
+                        issue_id: self.issue_id,
+                        journal_id: self.journal_id,
+                    },
+                )),
+                RawEventProcessResult::Continued => PopupResponse::close(
+                    ComponentRequest::Usecase(UsecaseRequest::ContinueRemoteJournalUpload {
+                        issue_id: self.issue_id,
+                        journal_id: self.journal_id,
+                        resolved_notes: self.selected_notes(),
+                    }),
+                ),
+                RawEventProcessResult::Handled => PopupResponse::keep(ComponentRequest::Handled),
             })
     }
 
@@ -157,6 +176,8 @@ mod tests {
 
     fn component() -> RemoteJournalConflictComponent {
         RemoteJournalConflictComponent::new(
+            IssueId::new(3),
+            JournalId::new(1),
             JournalNotesDiff {
                 before: "before notes".to_string(),
                 after: "local notes".to_string(),
@@ -207,7 +228,10 @@ mod tests {
 
         assert!(matches!(
             component.process_event(key_event(KeyCode::Char('l'))),
-            Some(EventProcessResult::Handled)
+            Some(PopupResponse {
+                request: ComponentRequest::Handled,
+                keep: true
+            })
         ));
         component.update(AREA);
         assert_eq!(
@@ -217,7 +241,10 @@ mod tests {
 
         assert!(matches!(
             component.process_event(key_event(KeyCode::Char('h'))),
-            Some(EventProcessResult::Handled)
+            Some(PopupResponse {
+                request: ComponentRequest::Handled,
+                keep: true
+            })
         ));
         component.update(AREA);
         assert_eq!(
@@ -239,11 +266,17 @@ mod tests {
 
         assert!(matches!(
             component.process_event(key_event(KeyCode::Char('j'))),
-            Some(EventProcessResult::Handled)
+            Some(PopupResponse {
+                request: ComponentRequest::Handled,
+                keep: true
+            })
         ));
         assert!(matches!(
             component.process_event(key_event(KeyCode::Char('l'))),
-            Some(EventProcessResult::Handled)
+            Some(PopupResponse {
+                request: ComponentRequest::Handled,
+                keep: true
+            })
         ));
         component.update(AREA);
         assert_button_cursor(
@@ -253,7 +286,10 @@ mod tests {
 
         assert!(matches!(
             component.process_event(key_event(KeyCode::Char('h'))),
-            Some(EventProcessResult::Handled)
+            Some(PopupResponse {
+                request: ComponentRequest::Handled,
+                keep: true
+            })
         ));
         component.update(AREA);
         assert_button_cursor(
@@ -283,13 +319,27 @@ mod tests {
         component.process_event(key_event(KeyCode::Char('l')));
         component.process_event(key_event(KeyCode::Enter));
         let result = component.process_event(key_event(KeyCode::Char('j')));
-        assert!(matches!(result, Some(EventProcessResult::Handled)));
+        assert!(matches!(
+            result,
+            Some(PopupResponse {
+                request: ComponentRequest::Handled,
+                keep: true
+            })
+        ));
 
-        let Some(EventProcessResult::Continued { resolved_notes }) =
-            component.process_event(key_event(KeyCode::Enter))
+        let Some(PopupResponse {
+            request:
+                ComponentRequest::Usecase(UsecaseRequest::ContinueRemoteJournalUpload {
+                    issue_id,
+                    journal_id,
+                    resolved_notes,
+                }),
+            keep: false,
+        }) = component.process_event(key_event(KeyCode::Enter))
         else {
             panic!("continue should return selected notes");
         };
+        assert_eq!((issue_id, journal_id), (IssueId::new(3), JournalId::new(1)));
         assert_eq!(resolved_notes, "server notes");
     }
 
@@ -299,11 +349,11 @@ mod tests {
 
         assert!(matches!(
             component.process_event(key_event(KeyCode::Char('q'))),
-            Some(EventProcessResult::Canceled)
+            Some(PopupResponse { request: ComponentRequest::Usecase(UsecaseRequest::CancelRemoteJournalUpload { issue_id, journal_id }), keep: false }) if issue_id == IssueId::new(3) && journal_id == JournalId::new(1)
         ));
         assert!(matches!(
             component.process_event(key_event(KeyCode::Esc)),
-            Some(EventProcessResult::Canceled)
+            Some(PopupResponse { request: ComponentRequest::Usecase(UsecaseRequest::CancelRemoteJournalUpload { issue_id, journal_id }), keep: false }) if issue_id == IssueId::new(3) && journal_id == JournalId::new(1)
         ));
     }
 
@@ -315,7 +365,7 @@ mod tests {
         component.process_event(key_event(KeyCode::Char('l')));
         assert!(matches!(
             component.process_event(key_event(KeyCode::Enter)),
-            Some(EventProcessResult::Canceled)
+            Some(PopupResponse { request: ComponentRequest::Usecase(UsecaseRequest::CancelRemoteJournalUpload { issue_id, journal_id }), keep: false }) if issue_id == IssueId::new(3) && journal_id == JournalId::new(1)
         ));
     }
 
@@ -326,15 +376,27 @@ mod tests {
         component.process_event(key_event(KeyCode::Char('j')));
         let result = component.process_event(key_event(KeyCode::Enter));
 
-        let Some(EventProcessResult::Continued { resolved_notes }) = result else {
+        let Some(PopupResponse {
+            request:
+                ComponentRequest::Usecase(UsecaseRequest::ContinueRemoteJournalUpload {
+                    issue_id,
+                    journal_id,
+                    resolved_notes,
+                }),
+            keep: false,
+        }) = result
+        else {
             panic!("continue should return selected notes");
         };
+        assert_eq!((issue_id, journal_id), (IssueId::new(3), JournalId::new(1)));
         assert_eq!(resolved_notes, "local notes");
     }
 
     #[test]
     fn update_keeps_cursor_visible_when_notes_wrap() {
         let mut component = RemoteJournalConflictComponent::new(
+            IssueId::new(3),
+            JournalId::new(1),
             JournalNotesDiff {
                 before: "before notes".to_string(),
                 after: "local notes that are long enough to wrap over several lines".to_string(),

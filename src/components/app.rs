@@ -17,9 +17,7 @@ use crate::components::{
 use crate::platform::host::CursorRendering;
 use crate::platform::input::{InputEvent, KeyCode};
 use crate::stores::{Dispatcher, Store};
-use crate::usecases::{
-    IssueCreationId, NewIssueDraft, UsecaseEvent, UsecaseFailure, UsecaseRequest,
-};
+use crate::usecases::{IssueCreationId, UsecaseEvent, UsecaseFailure, UsecaseRequest};
 use crate::vos::{IssueId, JournalId};
 
 use super::attachment_input_popup::AttachmentInputPopupComponent;
@@ -56,37 +54,19 @@ enum PendingEditorContext {
     },
 }
 
-/// 添付入力popupで入力したファイルの送り先。
-enum AttachmentDestination {
-    /// 取得済みのIssueへすぐに添付する。
-    Issue(IssueId),
-    /// 下書きに積み、作成と同時に添付する。
-    Draft(Rc<RefCell<NewIssueDraft>>),
-}
-
 #[expect(
     clippy::large_enum_variant,
     reason = "開いているpopupの数しか作らず、Rc<RefCell<_>>に置くためmoveもされない"
 )]
 enum PopupComponent<'a> {
-    AttachmentInput {
-        destination: AttachmentDestination,
-        component: AttachmentInputPopupComponent<'a>,
-    },
+    AttachmentInput(AttachmentInputPopupComponent<'a>),
     SelectBox(SelectBoxPopupComponent<'a>),
     SpentTimeInput(SpentTimeInputPopupComponent<'a>),
     DatePicker(DatePickerPopupComponent<'a>),
     NumberInput(NumberInputPopupComponent<'a>),
     IssueSelect(IssueSelectPopupComponent),
-    IssuePropertyConflict {
-        issue_id: IssueId,
-        component: IssuePropertyConflictComponent,
-    },
-    RemoteJournalConflict {
-        issue_id: IssueId,
-        journal_id: JournalId,
-        component: RemoteJournalConflictComponent,
-    },
+    IssuePropertyConflict(IssuePropertyConflictComponent),
+    RemoteJournalConflict(RemoteJournalConflictComponent),
 }
 
 /// popupの下に表示する画面。
@@ -202,11 +182,6 @@ impl<'a> AppComponent<'a> {
         }
     }
 
-    fn select_issue(&mut self, issue_id: IssueId, sink: &mut RequestSink) {
-        self.popup_components.pop_back();
-        self.open_issue(issue_id, sink);
-    }
-
     /// Issueを開き、Issue自身と、分かっていれば親の取得を要求する。起動するかは`fetch_issue`が判定する。
     ///
     /// 取得済みのIssueは取得の完了が起きず、完了の後続要求で親を取得できないため、
@@ -270,12 +245,12 @@ impl<'a> AppComponent<'a> {
             {
                 popup_component.update(store, area);
             }
-            if let PopupComponent::IssuePropertyConflict { component, .. } =
+            if let PopupComponent::IssuePropertyConflict(component) =
                 &mut *popup_component.borrow_mut()
             {
                 component.update(area);
             }
-            if let PopupComponent::RemoteJournalConflict { component, .. } =
+            if let PopupComponent::RemoteJournalConflict(component) =
                 &mut *popup_component.borrow_mut()
             {
                 component.update(area);
@@ -347,7 +322,7 @@ impl<'a> AppComponent<'a> {
             let popup_component = popup_component.borrow();
             match &*popup_component {
                 // ratatui_textarea::TextAreaが表示するカーソルをそのまま使用する
-                PopupComponent::AttachmentInput { .. } => None,
+                PopupComponent::AttachmentInput(_) => None,
                 PopupComponent::SelectBox(_) => None,
                 PopupComponent::SpentTimeInput(popup_component) => {
                     popup_component.cursor_position(area)
@@ -356,12 +331,8 @@ impl<'a> AppComponent<'a> {
                 // ratatui_textarea::TextAreaが表示するカーソルをそのまま使用する
                 PopupComponent::NumberInput(_) => None,
                 PopupComponent::IssueSelect(_) => None,
-                PopupComponent::IssuePropertyConflict { component, .. } => {
-                    component.cursor_position(area)
-                }
-                PopupComponent::RemoteJournalConflict { component, .. } => {
-                    component.cursor_position(area)
-                }
+                PopupComponent::IssuePropertyConflict(component) => component.cursor_position(area),
+                PopupComponent::RemoteJournalConflict(component) => component.cursor_position(area),
             }
         } else if let Some(issue_component) = self.issue_component() {
             issue_component.calc_cursor_position(store, area)
@@ -377,6 +348,7 @@ mod tests {
     use super::*;
     use std::num::NonZeroUsize;
 
+    use crate::components::attachment_input_popup::AttachmentDestination;
     use crate::entities::{Issue, ProjectIssuesPage};
     use crate::platform::input::{InputEvent, KeyCode, KeyEvent, KeyModifiers};
     use crate::stores::{
@@ -938,8 +910,8 @@ mod tests {
         assert_eq!(app.popup_components.len(), 1);
         assert!(matches!(
             &*app.popup_components.back().unwrap().borrow(),
-            PopupComponent::IssuePropertyConflict { issue_id, .. }
-                if *issue_id == IssueId::new(3)
+            PopupComponent::IssuePropertyConflict(component)
+                if component.issue_id() == IssueId::new(3)
         ));
     }
 
@@ -1540,8 +1512,9 @@ mod tests {
         assert_eq!(app.popup_components.len(), 1);
         assert!(matches!(
             &*app.popup_components.back().unwrap().borrow(),
-            PopupComponent::RemoteJournalConflict { issue_id, journal_id, .. }
-                if *issue_id == IssueId::new(3) && *journal_id == JournalId::new(1)
+            PopupComponent::RemoteJournalConflict(component)
+                if component.issue_id() == IssueId::new(3)
+                    && component.journal_id() == JournalId::new(1)
         ));
     }
 
@@ -1639,11 +1612,7 @@ mod tests {
             &mut sink,
         );
         sink.take_usecases();
-        app.popup_components
-            .push_back(Rc::new(RefCell::new(PopupComponent::AttachmentInput {
-                destination: AttachmentDestination::Issue(3.into()),
-                component: AttachmentInputPopupComponent::new(),
-            })));
+        app.push_attachment_input_popup(AttachmentDestination::Issue(3.into()));
         for code in "a.png"
             .chars()
             .map(KeyCode::Char)

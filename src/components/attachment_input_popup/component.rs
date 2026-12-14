@@ -4,12 +4,17 @@ use ratatui::style::{Modifier, Style};
 use ratatui_textarea::{Input, Key, TextArea};
 
 use super::widget::AttachmentInputPopupWidget;
+use crate::components::{ComponentRequest, PopupResponse};
 use crate::platform::input::{InputEvent, KeyCode, KeyEvent};
+use crate::usecases::{DraftAttachment, UsecaseRequest};
+use crate::vos::IssueId;
 
-pub enum EventProcessResult {
-    Entered { filename: String, path: PathBuf },
-    Canceled,
-    Handled,
+/// 入力したファイルの送り先。
+pub enum AttachmentDestination {
+    /// 取得済みのIssueへすぐに添付する。
+    Issue(IssueId),
+    /// 下書きに積み、作成と同時に添付する。下書きへ積むobserverは開く側が渡す。
+    Draft(Box<dyn FnMut(DraftAttachment)>),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -22,6 +27,7 @@ pub(super) enum Field {
 ///
 /// どちらかが空のままでは確定しない。
 pub struct AttachmentInputPopupComponent<'a> {
+    destination: AttachmentDestination,
     filename: TextArea<'a>,
     path: TextArea<'a>,
     focused: Field,
@@ -29,8 +35,9 @@ pub struct AttachmentInputPopupComponent<'a> {
 }
 
 impl AttachmentInputPopupComponent<'_> {
-    pub fn new() -> Self {
+    pub fn new(destination: AttachmentDestination) -> Self {
         Self {
+            destination,
             filename: Self::textarea(),
             path: Self::textarea(),
             focused: Field::Filename,
@@ -45,17 +52,17 @@ impl AttachmentInputPopupComponent<'_> {
         textarea
     }
 
-    pub fn process_event(&mut self, event: InputEvent) -> Option<EventProcessResult> {
+    pub fn process_event(&mut self, event: InputEvent) -> Option<PopupResponse> {
         let InputEvent::Key(key) = event;
         match key.code {
             KeyCode::Enter => Some(self.confirm()),
-            KeyCode::Esc => Some(EventProcessResult::Canceled),
+            KeyCode::Esc => Some(PopupResponse::close(ComponentRequest::Handled)),
             KeyCode::Tab | KeyCode::BackTab => {
                 self.focused = match self.focused {
                     Field::Filename => Field::Path,
                     Field::Path => Field::Filename,
                 };
-                Some(EventProcessResult::Handled)
+                Some(PopupResponse::keep(ComponentRequest::Handled))
             }
             KeyCode::Char(_)
             | KeyCode::Backspace
@@ -70,7 +77,7 @@ impl AttachmentInputPopupComponent<'_> {
                 };
                 textarea.input(textarea_input(key));
                 self.is_incomplete = false;
-                Some(EventProcessResult::Handled)
+                Some(PopupResponse::keep(ComponentRequest::Handled))
             }
         }
     }
@@ -84,16 +91,26 @@ impl AttachmentInputPopupComponent<'_> {
         )
     }
 
-    fn confirm(&mut self) -> EventProcessResult {
+    fn confirm(&mut self) -> PopupResponse {
         let filename = self.filename.lines()[0].clone();
         let path = self.path.lines()[0].clone();
         if filename.is_empty() || path.is_empty() {
             self.is_incomplete = true;
-            return EventProcessResult::Handled;
+            return PopupResponse::keep(ComponentRequest::Handled);
         }
-        EventProcessResult::Entered {
-            filename,
-            path: PathBuf::from(path),
+        let path = PathBuf::from(path);
+        match &mut self.destination {
+            AttachmentDestination::Issue(issue_id) => PopupResponse::close(
+                ComponentRequest::Usecase(UsecaseRequest::StartAttachmentUpload {
+                    issue_id: *issue_id,
+                    filename,
+                    path,
+                }),
+            ),
+            AttachmentDestination::Draft(observer) => {
+                observer(DraftAttachment { filename, path });
+                PopupResponse::close(ComponentRequest::Handled)
+            }
         }
     }
 }
@@ -130,36 +147,87 @@ mod tests {
         InputEvent::Key(KeyEvent::new(code, KeyModifiers::none()))
     }
 
+    fn issue_component() -> AttachmentInputPopupComponent<'static> {
+        AttachmentInputPopupComponent::new(AttachmentDestination::Issue(IssueId::new(3)))
+    }
+
     fn type_text(component: &mut AttachmentInputPopupComponent<'_>, text: &str) {
         for c in text.chars() {
             component.process_event(key_event(KeyCode::Char(c)));
         }
     }
 
-    #[test]
-    fn enter_returns_the_filename_and_the_path() {
-        let mut component = AttachmentInputPopupComponent::new();
-        type_text(&mut component, "screen.png");
+    fn fill_in(component: &mut AttachmentInputPopupComponent<'_>) {
+        type_text(component, "screen.png");
         component.process_event(key_event(KeyCode::Tab));
-        type_text(&mut component, "/tmp/q.png");
+        type_text(component, "/tmp/q.png");
+    }
+
+    #[test]
+    fn enter_for_an_issue_requests_the_upload_and_closes() {
+        let mut component = issue_component();
+        fill_in(&mut component);
 
         let result = component.process_event(key_event(KeyCode::Enter));
 
-        let Some(EventProcessResult::Entered { filename, path }) = result else {
-            panic!("expected Entered");
+        let Some(PopupResponse {
+            request: ComponentRequest::Usecase(request),
+            keep: false,
+        }) = result
+        else {
+            panic!("expected an upload request that closes the popup");
         };
-        assert_eq!(filename, "screen.png");
-        assert_eq!(path, PathBuf::from("/tmp/q.png"));
+        assert_eq!(
+            request,
+            UsecaseRequest::StartAttachmentUpload {
+                issue_id: IssueId::new(3),
+                filename: "screen.png".to_string(),
+                path: PathBuf::from("/tmp/q.png"),
+            }
+        );
+    }
+
+    #[test]
+    fn enter_for_a_draft_passes_the_file_to_the_observer_and_closes() {
+        let received = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+        let mut component = AttachmentInputPopupComponent::new(AttachmentDestination::Draft({
+            let received = received.clone();
+            Box::new(move |attachment| received.borrow_mut().push(attachment))
+        }));
+        fill_in(&mut component);
+
+        let result = component.process_event(key_event(KeyCode::Enter));
+
+        assert!(matches!(
+            result,
+            Some(PopupResponse {
+                request: ComponentRequest::Handled,
+                keep: false
+            })
+        ));
+        assert_eq!(
+            *received.borrow(),
+            vec![DraftAttachment {
+                filename: "screen.png".to_string(),
+                path: PathBuf::from("/tmp/q.png"),
+            }]
+        );
     }
 
     #[test]
     fn enter_with_an_empty_field_keeps_the_popup_open_until_edited() {
-        let mut component = AttachmentInputPopupComponent::new();
+        let mut component = issue_component();
         type_text(&mut component, "screen.png");
 
         let result = component.process_event(key_event(KeyCode::Enter));
 
-        assert!(matches!(result, Some(EventProcessResult::Handled)));
+        assert!(matches!(
+            result,
+            Some(PopupResponse {
+                request: ComponentRequest::Handled,
+                keep: true
+            })
+        ));
         assert!(component.is_incomplete);
         component.process_event(key_event(KeyCode::Tab));
         type_text(&mut component, "/");
@@ -168,18 +236,24 @@ mod tests {
 
     #[test]
     fn q_is_typed_and_esc_cancels() {
-        let mut component = AttachmentInputPopupComponent::new();
+        let mut component = issue_component();
 
         type_text(&mut component, "q");
         let result = component.process_event(key_event(KeyCode::Esc));
 
         assert_eq!(component.filename.lines()[0], "q");
-        assert!(matches!(result, Some(EventProcessResult::Canceled)));
+        assert!(matches!(
+            result,
+            Some(PopupResponse {
+                request: ComponentRequest::Handled,
+                keep: false
+            })
+        ));
     }
 
     #[test]
     fn snapshot_attachment_input_popup_incomplete() {
-        let mut component = AttachmentInputPopupComponent::new();
+        let mut component = issue_component();
         type_text(&mut component, "screen.png");
         component.process_event(key_event(KeyCode::Tab));
         component.process_event(key_event(KeyCode::Enter));

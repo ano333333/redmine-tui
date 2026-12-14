@@ -3,7 +3,7 @@ use std::num::NonZeroUsize;
 
 use ratatui::layout::Rect;
 
-use crate::components::RequestSink;
+use crate::components::{ComponentRequest, NavigationRequest, PopupResponse, RequestSink};
 use crate::platform::input::InputEvent;
 use crate::stores::{ProjectIssuesPageState, Store};
 use crate::usecases::UsecaseRequest;
@@ -14,18 +14,6 @@ use super::widget::{
     IssueSelectPopupFocusColumn, IssueSelectPopupIssue, IssueSelectPopupProject,
     IssueSelectPopupWidget, IssueSelectPopupWidgetState,
 };
-
-pub enum EventProcessResult {
-    Selected {
-        issue_id: IssueId,
-    },
-    /// フォーカス中のプロジェクトにIssueを新規作成する。
-    CreateRequested {
-        project_id: ProjectId,
-    },
-    Quited,
-    Handled,
-}
 
 pub struct IssueSelectPopupComponent {
     projects: Vec<IssueSelectPopupProject>,
@@ -111,40 +99,51 @@ impl IssueSelectPopupComponent {
         );
     }
 
-    pub fn process_event(
-        &mut self,
-        event: InputEvent,
-        store: &Store,
-        sink: &mut RequestSink,
-    ) -> Option<EventProcessResult> {
+    /// Issueの選択と新規作成では画面の切り替えを要求してpopupを閉じる。
+    /// 表示するpageが変わる入力では、popupを残したままそのpageの取得を要求する。
+    pub fn process_event(&mut self, event: InputEvent, store: &Store) -> Option<PopupResponse> {
         let focus_before = self.focus_position();
         let result = self.focus_state.process_event(event)?;
         if self.focus_position() != focus_before {
             self.initial_issue_id = None;
         }
-        Some(match result {
-            focus_state::EventProcessResult::Selected => self
-                .focused_issue_id(store)
-                .map_or(EventProcessResult::Handled, |issue_id| {
-                    EventProcessResult::Selected { issue_id }
-                }),
-            focus_state::EventProcessResult::CreateRequested => self
-                .focused_project_id()
-                .map_or(EventProcessResult::Handled, |project_id| {
-                    EventProcessResult::CreateRequested { project_id }
-                }),
-            focus_state::EventProcessResult::Quited => EventProcessResult::Quited,
-            focus_state::EventProcessResult::Handled => EventProcessResult::Handled,
+        let page_request = match result {
+            focus_state::EventProcessResult::Selected => {
+                return Some(self.focused_issue_id(store).map_or(
+                    PopupResponse::keep(ComponentRequest::Handled),
+                    |id| {
+                        PopupResponse::close(ComponentRequest::Navigation(
+                            NavigationRequest::OpenIssue { id },
+                        ))
+                    },
+                ));
+            }
+            focus_state::EventProcessResult::CreateRequested => {
+                return Some(self.focused_project_id().map_or(
+                    PopupResponse::keep(ComponentRequest::Handled),
+                    |project_id| {
+                        PopupResponse::close(ComponentRequest::Navigation(
+                            NavigationRequest::NewIssue {
+                                project_id,
+                                parent_issue_id: None,
+                            },
+                        ))
+                    },
+                ));
+            }
+            focus_state::EventProcessResult::Quited => {
+                return Some(PopupResponse::close(ComponentRequest::Handled));
+            }
+            focus_state::EventProcessResult::Handled => None,
             focus_state::EventProcessResult::ProjectChanged => {
-                if let Some(project_id) = self.focused_project_id() {
+                self.focused_project_id().map(|project_id| {
                     let page = *self
                         .display_pages
                         .entry(project_id)
                         .or_insert(NonZeroUsize::MIN);
                     self.activate_focused_project(store);
-                    self.request_page(project_id, page, sink);
-                }
-                EventProcessResult::Handled
+                    self.request_page(project_id, page)
+                })
             }
             focus_state::EventProcessResult::PreviousPageRequested => {
                 if let Some((project_id, page)) = self.focused_project_and_page()
@@ -154,9 +153,10 @@ impl IssueSelectPopupComponent {
                     )
                     && let Some(previous) = page.get().checked_sub(1).and_then(NonZeroUsize::new)
                 {
-                    self.navigate_to_page(store, project_id, previous, sink);
+                    Some(self.navigate_to_page(store, project_id, previous))
+                } else {
+                    None
                 }
-                EventProcessResult::Handled
             }
             focus_state::EventProcessResult::NextPageRequested => {
                 if let Some((project_id, page)) = self.focused_project_and_page()
@@ -170,9 +170,10 @@ impl IssueSelectPopupComponent {
                     && offset.saturating_add(issues.len()) < *total_count
                     && let Some(next) = page.get().checked_add(1).and_then(NonZeroUsize::new)
                 {
-                    self.navigate_to_page(store, project_id, next, sink);
+                    Some(self.navigate_to_page(store, project_id, next))
+                } else {
+                    None
                 }
-                EventProcessResult::Handled
             }
             focus_state::EventProcessResult::RetryRequested => {
                 if let Some((project_id, page)) = self.focused_project_and_page()
@@ -181,11 +182,16 @@ impl IssueSelectPopupComponent {
                         Some(ProjectIssuesPageState::Failed { .. })
                     )
                 {
-                    self.request_page(project_id, page, sink);
+                    Some(self.request_page(project_id, page))
+                } else {
+                    None
                 }
-                EventProcessResult::Handled
             }
-        })
+        };
+        Some(PopupResponse::keep(page_request.map_or(
+            ComponentRequest::Handled,
+            ComponentRequest::Usecase,
+        )))
     }
 
     pub fn create_widget<'a>(&'a self, store: &'a Store) -> IssueSelectPopupWidget<'a> {
@@ -343,18 +349,18 @@ impl IssueSelectPopupComponent {
         store: &Store,
         project_id: ProjectId,
         page: NonZeroUsize,
-        sink: &mut RequestSink,
-    ) {
+    ) -> UsecaseRequest {
         self.initial_issue_id = None;
         self.display_pages.insert(project_id, page);
         self.activate_focused_project(store);
-        self.request_page(project_id, page, sink);
+        self.request_page(project_id, page)
     }
 
-    fn request_page(&mut self, project_id: ProjectId, page: NonZeroUsize, sink: &mut RequestSink) {
+    /// `page`を表示するpageにし、その取得要求を返す。
+    fn request_page(&mut self, project_id: ProjectId, page: NonZeroUsize) -> UsecaseRequest {
         self.display_pages.insert(project_id, page);
         self.focus_state.reset_issue_focus();
-        sink.request_usecase(UsecaseRequest::FetchProjectIssuesPage { project_id, page });
+        UsecaseRequest::FetchProjectIssuesPage { project_id, page }
     }
 }
 
@@ -382,6 +388,26 @@ mod tests {
 
     fn key_event(code: KeyCode) -> InputEvent {
         InputEvent::Key(KeyEvent::new(code, KeyModifiers::none()))
+    }
+
+    /// `AppComponent`と同じく、応答のUsecase要求を`sink`へ書く。ページの取得ではpopupを残す。
+    fn press(
+        component: &mut IssueSelectPopupComponent,
+        code: KeyCode,
+        store: &Store,
+        sink: &mut RequestSink,
+    ) {
+        match component.process_event(key_event(code), store) {
+            Some(PopupResponse {
+                request: ComponentRequest::Usecase(request),
+                keep: true,
+            }) => sink.request_usecase(request),
+            Some(PopupResponse {
+                request: ComponentRequest::Handled,
+                keep: true,
+            }) => {}
+            other => panic!("unexpected page navigation response: {other:?}"),
+        }
     }
 
     fn unloaded_store() -> Store {
@@ -577,9 +603,9 @@ mod tests {
         );
         let mut component = IssueSelectPopupComponent::new(&store, Some(1.into()), &mut sink);
         sink.take_usecases();
-        component.process_event(key_event(KeyCode::Char('l')), &store, &mut sink);
+        press(&mut component, KeyCode::Char('l'), &store, &mut sink);
 
-        component.process_event(key_event(KeyCode::Char('j')), &store, &mut sink);
+        press(&mut component, KeyCode::Char('j'), &store, &mut sink);
         assert!(matches!(
             sink.take_usecases()[..],
             [UsecaseRequest::FetchProjectIssuesPage { page: requested_page, .. }] if requested_page == page(2)
@@ -604,7 +630,7 @@ mod tests {
             .into(),
         );
         component.update(&store, AREA);
-        component.process_event(key_event(KeyCode::Char('r')), &store, &mut sink);
+        press(&mut component, KeyCode::Char('r'), &store, &mut sink);
         assert!(matches!(
             sink.take_usecases()[..],
             [UsecaseRequest::FetchProjectIssuesPage { page: requested_page, .. }] if requested_page == page(2)
@@ -636,7 +662,7 @@ mod tests {
         let mut component = IssueSelectPopupComponent::new(&store, Some(1.into()), &mut sink);
         sink.take_usecases();
 
-        component.process_event(key_event(KeyCode::Char('r')), &store, &mut sink);
+        press(&mut component, KeyCode::Char('r'), &store, &mut sink);
 
         assert_eq!(sink.take_usecases(), [fetch_page(1, 1)]);
     }
@@ -663,9 +689,9 @@ mod tests {
         );
         let mut component = IssueSelectPopupComponent::new(&store, Some(1.into()), &mut sink);
         sink.take_usecases();
-        component.process_event(key_event(KeyCode::Char('l')), &store, &mut sink);
+        press(&mut component, KeyCode::Char('l'), &store, &mut sink);
 
-        component.process_event(key_event(KeyCode::Char('j')), &store, &mut sink);
+        press(&mut component, KeyCode::Char('j'), &store, &mut sink);
 
         assert!(matches!(
             sink.take_usecases()[..],
@@ -696,9 +722,9 @@ mod tests {
         );
         let mut component = IssueSelectPopupComponent::new(&store, Some(1.into()), &mut sink);
         sink.take_usecases();
-        component.process_event(key_event(KeyCode::Char('l')), &store, &mut sink);
+        press(&mut component, KeyCode::Char('l'), &store, &mut sink);
 
-        component.process_event(key_event(KeyCode::Char('j')), &store, &mut sink);
+        press(&mut component, KeyCode::Char('j'), &store, &mut sink);
 
         assert_eq!(sink.take_usecases(), [fetch_page(1, 2)]);
         assert!(matches!(
@@ -729,9 +755,9 @@ mod tests {
         );
         let mut component = IssueSelectPopupComponent::new(&store, Some(1.into()), &mut sink);
         sink.take_usecases();
-        component.process_event(key_event(KeyCode::Char('l')), &store, &mut sink);
+        press(&mut component, KeyCode::Char('l'), &store, &mut sink);
 
-        component.process_event(key_event(KeyCode::Char('j')), &store, &mut sink);
+        press(&mut component, KeyCode::Char('j'), &store, &mut sink);
 
         assert_eq!(sink.take_usecases(), []);
         assert_eq!(component.create_widget(&store).issues[0].issue_id, 1);
@@ -752,8 +778,8 @@ mod tests {
         let mut component = IssueSelectPopupComponent::new(&store, Some(1.into()), &mut sink);
         assert_eq!(sink.take_usecases(), [fetch_page(1, 1)]);
 
-        component.process_event(key_event(KeyCode::Char('h')), &store, &mut sink);
-        component.process_event(key_event(KeyCode::Char('j')), &store, &mut sink);
+        press(&mut component, KeyCode::Char('h'), &store, &mut sink);
+        press(&mut component, KeyCode::Char('j'), &store, &mut sink);
 
         assert_eq!(sink.take_usecases(), [fetch_page(2, 1)]);
     }
@@ -788,16 +814,16 @@ mod tests {
         );
         let mut component = IssueSelectPopupComponent::new(&store, Some(1.into()), &mut sink);
         sink.take_usecases();
-        component.process_event(key_event(KeyCode::Char('l')), &store, &mut sink);
-        component.process_event(key_event(KeyCode::Char('j')), &store, &mut sink);
+        press(&mut component, KeyCode::Char('l'), &store, &mut sink);
+        press(&mut component, KeyCode::Char('j'), &store, &mut sink);
         sink.take_usecases();
 
-        component.process_event(key_event(KeyCode::Char('h')), &store, &mut sink);
-        component.process_event(key_event(KeyCode::Char('j')), &store, &mut sink);
+        press(&mut component, KeyCode::Char('h'), &store, &mut sink);
+        press(&mut component, KeyCode::Char('j'), &store, &mut sink);
         assert_eq!(component.create_widget(&store).issues[0].issue_id, 42);
         assert_eq!(sink.take_usecases(), [fetch_page(2, 1)]);
 
-        component.process_event(key_event(KeyCode::Char('k')), &store, &mut sink);
+        press(&mut component, KeyCode::Char('k'), &store, &mut sink);
         assert_eq!(component.create_widget(&store).issues[0].issue_id, 11);
         assert_eq!(sink.take_usecases(), [fetch_page(1, 2)]);
     }
@@ -825,9 +851,9 @@ mod tests {
         let mut component = IssueSelectPopupComponent::new(&store, Some(1.into()), &mut sink);
         sink.take_usecases();
 
-        component.process_event(key_event(KeyCode::Char('j')), &store, &mut sink);
+        press(&mut component, KeyCode::Char('j'), &store, &mut sink);
         sink.take_usecases();
-        component.process_event(key_event(KeyCode::Char('k')), &store, &mut sink);
+        press(&mut component, KeyCode::Char('k'), &store, &mut sink);
 
         assert_eq!(sink.take_usecases(), [fetch_page(1, 1)]);
     }
@@ -862,14 +888,14 @@ mod tests {
         );
         let mut component = IssueSelectPopupComponent::new(&store, Some(1.into()), &mut sink);
         sink.take_usecases();
-        component.process_event(key_event(KeyCode::Char('l')), &store, &mut sink);
-        component.process_event(key_event(KeyCode::Char('j')), &store, &mut sink);
+        press(&mut component, KeyCode::Char('l'), &store, &mut sink);
+        press(&mut component, KeyCode::Char('j'), &store, &mut sink);
         sink.take_usecases();
-        component.process_event(key_event(KeyCode::Char('h')), &store, &mut sink);
-        component.process_event(key_event(KeyCode::Char('j')), &store, &mut sink);
+        press(&mut component, KeyCode::Char('h'), &store, &mut sink);
+        press(&mut component, KeyCode::Char('j'), &store, &mut sink);
         sink.take_usecases();
 
-        component.process_event(key_event(KeyCode::Char('k')), &store, &mut sink);
+        press(&mut component, KeyCode::Char('k'), &store, &mut sink);
 
         assert_eq!(sink.take_usecases(), [fetch_page(1, 2)]);
     }
@@ -889,16 +915,19 @@ mod tests {
         let mut component = IssueSelectPopupComponent::new(&store, Some(1.into()), &mut sink);
 
         assert_eq!(sink.take_usecases(), [fetch_page(1, 1)]);
-        component.process_event(key_event(KeyCode::Char('l')), &store, &mut sink);
+        press(&mut component, KeyCode::Char('l'), &store, &mut sink);
         assert_eq!(
             component.create_widget(&store).focused_column,
             IssueSelectPopupFocusColumn::Project
         );
         assert!(matches!(
-            component.process_event(key_event(KeyCode::Enter), &store, &mut sink),
-            Some(EventProcessResult::Handled)
+            component.process_event(key_event(KeyCode::Enter), &store),
+            Some(PopupResponse {
+                request: ComponentRequest::Handled,
+                keep: true
+            })
         ));
-        component.process_event(key_event(KeyCode::Char('r')), &store, &mut sink);
+        press(&mut component, KeyCode::Char('r'), &store, &mut sink);
         assert_eq!(sink.take_usecases(), []);
     }
 
@@ -916,8 +945,8 @@ mod tests {
         );
         let mut component = IssueSelectPopupComponent::new(&store, Some(1.into()), &mut sink);
         sink.take_usecases();
-        component.process_event(key_event(KeyCode::Char('l')), &store, &mut sink);
-        component.process_event(key_event(KeyCode::Char('j')), &store, &mut sink);
+        press(&mut component, KeyCode::Char('l'), &store, &mut sink);
+        press(&mut component, KeyCode::Char('j'), &store, &mut sink);
         sink.take_usecases();
         let request_id = crate::stores::ProjectIssuesRequestId::new();
         store.consume_action(
@@ -944,13 +973,13 @@ mod tests {
         );
         component.update(&store, AREA);
 
-        component.process_event(key_event(KeyCode::Char('h')), &store, &mut sink);
-        component.process_event(key_event(KeyCode::Char('l')), &store, &mut sink);
+        press(&mut component, KeyCode::Char('h'), &store, &mut sink);
+        press(&mut component, KeyCode::Char('l'), &store, &mut sink);
         assert_eq!(
             component.create_widget(&store).focused_column,
             IssueSelectPopupFocusColumn::Issue
         );
-        component.process_event(key_event(KeyCode::Char('k')), &store, &mut sink);
+        press(&mut component, KeyCode::Char('k'), &store, &mut sink);
 
         assert!(matches!(
             sink.take_usecases()[..],
@@ -980,13 +1009,13 @@ mod tests {
         );
         let mut component = IssueSelectPopupComponent::new(&store, Some(1.into()), &mut sink);
         sink.take_usecases();
-        component.process_event(key_event(KeyCode::Char('l')), &store, &mut sink);
-        component.process_event(key_event(KeyCode::Char('j')), &store, &mut sink);
+        press(&mut component, KeyCode::Char('l'), &store, &mut sink);
+        press(&mut component, KeyCode::Char('j'), &store, &mut sink);
         sink.take_usecases();
 
         load_project_page(&mut store, 1, 1, Vec::new(), 0, 0);
 
-        component.process_event(key_event(KeyCode::Char('k')), &store, &mut sink);
+        press(&mut component, KeyCode::Char('k'), &store, &mut sink);
         sink.take_usecases();
         component.update(&store, AREA);
 
@@ -1062,7 +1091,7 @@ mod tests {
         let mut component = IssueSelectPopupComponent::new(&store, Some(3.into()), &mut sink);
         sink.take_usecases();
 
-        component.process_event(key_event(KeyCode::Char('l')), &store, &mut sink);
+        press(&mut component, KeyCode::Char('l'), &store, &mut sink);
         load_project_page(
             &mut store,
             1,
@@ -1088,7 +1117,7 @@ mod tests {
         let mut component = IssueSelectPopupComponent::new(&store, Some(3.into()), &mut sink);
         sink.take_usecases();
 
-        component.process_event(key_event(KeyCode::Char('k')), &store, &mut sink);
+        press(&mut component, KeyCode::Char('k'), &store, &mut sink);
         load_project_page(
             &mut store,
             1,
@@ -1122,7 +1151,7 @@ mod tests {
         );
         let mut component = IssueSelectPopupComponent::new(&store, Some(3.into()), &mut sink);
         sink.take_usecases();
-        component.process_event(key_event(KeyCode::Char('j')), &store, &mut sink);
+        press(&mut component, KeyCode::Char('j'), &store, &mut sink);
         sink.take_usecases();
         load_project_page(
             &mut store,
@@ -1134,7 +1163,7 @@ mod tests {
         );
         component.update(&store, AREA);
 
-        component.process_event(key_event(KeyCode::Char('k')), &store, &mut sink);
+        press(&mut component, KeyCode::Char('k'), &store, &mut sink);
         load_project_page(
             &mut store,
             1,
@@ -1186,9 +1215,9 @@ mod tests {
         let mut component = IssueSelectPopupComponent::new(&store, Some(1.into()), &mut sink);
         sink.take_usecases();
 
-        component.process_event(key_event(KeyCode::Char('h')), &store, &mut sink);
-        component.process_event(key_event(KeyCode::Char('j')), &store, &mut sink);
-        component.process_event(key_event(KeyCode::Char('l')), &store, &mut sink);
+        press(&mut component, KeyCode::Char('h'), &store, &mut sink);
+        press(&mut component, KeyCode::Char('j'), &store, &mut sink);
+        press(&mut component, KeyCode::Char('l'), &store, &mut sink);
         let widget = component.create_widget(&store);
 
         assert_eq!(widget.focused_project_index, 1);
@@ -1201,9 +1230,15 @@ mod tests {
         let store = store();
         let mut component = IssueSelectPopupComponent::new(&store, Some(1.into()), &mut sink);
 
-        let result = component.process_event(key_event(KeyCode::Char('q')), &store, &mut sink);
+        let result = component.process_event(key_event(KeyCode::Char('q')), &store);
 
-        assert!(matches!(result, Some(EventProcessResult::Quited)));
+        assert!(matches!(
+            result,
+            Some(PopupResponse {
+                request: ComponentRequest::Handled,
+                keep: false
+            })
+        ));
     }
 
     #[test]
@@ -1212,15 +1247,46 @@ mod tests {
         let store = store();
         let mut component = IssueSelectPopupComponent::new(&store, Some(1.into()), &mut sink);
 
-        component.process_event(key_event(KeyCode::Char('l')), &store, &mut sink);
-        component.process_event(key_event(KeyCode::Char('j')), &store, &mut sink);
-        let result = component.process_event(key_event(KeyCode::Enter), &store, &mut sink);
+        press(&mut component, KeyCode::Char('l'), &store, &mut sink);
+        press(&mut component, KeyCode::Char('j'), &store, &mut sink);
+        let result = component.process_event(key_event(KeyCode::Enter), &store);
 
-        match result {
-            Some(EventProcessResult::Selected { issue_id }) => {
-                assert_eq!(issue_id, IssueId::new(2));
+        let Some(PopupResponse {
+            request: ComponentRequest::Navigation(request),
+            keep: false,
+        }) = result
+        else {
+            panic!("expected a navigation that closes the popup");
+        };
+        assert_eq!(
+            request,
+            NavigationRequest::OpenIssue {
+                id: IssueId::new(2)
             }
-            _ => panic!("expected selected issue"),
-        }
+        );
+    }
+
+    #[test]
+    fn process_event_n_opens_a_draft_in_the_focused_project_and_closes() {
+        let mut sink = RequestSink::default();
+        let store = store();
+        let mut component = IssueSelectPopupComponent::new(&store, None, &mut sink);
+
+        let result = component.process_event(key_event(KeyCode::Char('n')), &store);
+
+        let Some(PopupResponse {
+            request: ComponentRequest::Navigation(request),
+            keep: false,
+        }) = result
+        else {
+            panic!("expected a navigation that closes the popup");
+        };
+        assert_eq!(
+            request,
+            NavigationRequest::NewIssue {
+                project_id: ProjectId::new(1),
+                parent_issue_id: None,
+            }
+        );
     }
 }
