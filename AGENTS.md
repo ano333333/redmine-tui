@@ -16,6 +16,7 @@
 - `cargo insta test`: snapshot テストを実行する
 - `bash tests/redmine_seeder_files_test.sh`: Redmine seeder fixture の整合性を確認する
 - `cargo xtask check-locales`: 日本語のメッセージカタログが英語と同じメッセージと変数を同じ順序で持ち、IDが重複していないかを確認する
+- `cargo xtask check-docs`: `docs/` の同名の Markdown と HTML がそろい、見出しが対応し、ローカルリンクの参照先があり、HTML が `docs/assets/doc.css` を読み込んでページごとの `<style>` を持たないか、Markdown に生の HTML がないかを確認する
 - `cargo xtask test-redmine-client`: Docker 上の Redmine に接続する Redmine client テストを実行する
 - `cargo xtask test-e2e`: Docker 上の Redmine に接続し、PTY 上で TUI を操作する E2E を実行する
 - `cargo xtask coverage`: 単体テストと E2E のカバレッジをまとめたレポートを作成する
@@ -28,6 +29,7 @@
 - アーキテクチャ上の判断に関わる変更は、先に [docs/architecture.md](docs/architecture.md) と関連 ADR を確認してください。
 - アーキテクチャ方針を変える場合は、コードだけでなく `docs/architecture.md` の更新、または `docs/adrs/` への新規追加も検討してください。特に `docs/adrs/` の既存ファイルはユーザーからの指示があるまで更新せず、新しい内容は原則新規ファイルに記載してください。
 - `docs/` の HTML（`architecture.html`、`adrs/*.html`）は同名の markdown の内容を [docs/assets/template.html](docs/assets/template.html) の骨組みで書き起こし、見た目は `docs/assets/doc.css` に集めてページごとの `<style>` は書かないでください。
+- `docs/` の Markdown にはコメント以外の生の HTML を書かず、図は Mermaid で書いてください。
 - UI 表示の変更では、影響する snapshot を確認してください。snapshot の更新は意図した差分だと判断できる場合に限って行ってください。
 - `datas/`、`xtask/src/seed_redmine.rs`、`docker/redmine/fresh_test_data.sql`、`tests/redmine_seeder_files_test.sh` はローカル Redmine テストデータの整合性に関わります。fixture 追加・変更時はあわせて確認してください。
 - ドキュメントやコメントを書く・直すときは、置き場所と書き方を [.agents/skills/documentation-layers/SKILL.md](.agents/skills/documentation-layers/SKILL.md) に従って決めてください。

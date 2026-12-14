@@ -80,6 +80,14 @@ cargo xtask check-test-rules
 
 期待値の検査は `#[test]`、`#[tokio::test]`、`#[cfg(test)]` のコードと、`tests`、`*_tests`、`*test_support` という名前のファイルやディレクトリに限ります。`assert_eq!` と `assert_ne!` の第 2 引数が小文字で始まる変数や、そのフィールド、添字、メソッド呼び出しの場合は警告が出ます。警告だけなら検査は通ります。マクロの展開やデータフローの追跡は行いません。テスト専用アクセサの有無や、型で保証された性質しか確認していないテストはレビューで確認してください。
 
+設計文書（`docs/architecture` と `docs/adrs/`）を変えたら、CI と同じ検査を実行します。
+
+```sh
+cargo xtask check-docs
+```
+
+`docs/assets/` を除く `docs/` の Markdown と HTML について、同名のもう一方があるか、見出しのレベルと文字列が同じ順序で並ぶか、ローカルリンクの参照先があるかを確認します。HTML には `docs/assets/doc.css` の読み込みを求め、`<style>` 要素があると失敗します。`<script>` を含むすべての要素の `href` と `src` を確かめます。HTML はスクリプト無効の HTML5 として読むため、`<template>` の中身は数えず、`<noscript>` の中身はほかの要素と同じく確かめます。`disabled` や `alternate` を付けた `<link>`、`type` が `text/css` 以外の `<link>`、`<noscript>` の中の `<link>` は CSS の読み込みとみなしません。リンクはファイルの場所を起点に確かめるため、`href` を持つ `<base>` 要素がある HTML は失敗します。Markdown は CommonMark として読み、見出しは表示される文字列で比べ、リンクは参照形式の定義も確かめます。Markdown にコメント以外の生の HTML を書くと失敗します。リポジトリの外を指すローカルリンクと `/` で始まるリンクは失敗します。外部 URL とページ内アンカーの参照先は確認しません。リンクのパスはパーセントエンコードをデコードしてから確かめ、`/` で終わるパスはディレクトリでなければ失敗します。`<link>` の `media` は見ません。`docs/` の書き方の規約は [AGENTS.md](AGENTS.md) にあります。
+
 Snapshot テストには `cargo-insta` を使います。
 
 ```sh

@@ -80,6 +80,14 @@ The check scans Rust files under `src/`, `xtask/src/`, and `crates/fixture-data/
 
 The assertion check applies to code marked with `#[test]`, `#[tokio::test]`, or `#[cfg(test)]` and files or directories named `tests`, `*_tests`, or `*test_support`. The check warns when the second argument to `assert_eq!` or `assert_ne!` is a lowercase variable or a field, index, or method access on that variable. Warnings do not fail CI. The check does not expand macros or trace data flow. Review test-only accessors and tests of type guarantees manually.
 
+After changing design documents (`docs/architecture` and `docs/adrs/`), run the same check as CI.
+
+```sh
+cargo xtask check-docs
+```
+
+For Markdown and HTML files under `docs/` (excluding `docs/assets/`), the check confirms that each file has a counterpart with the same name, that headings appear in the same order with the same level and text, and that local link targets exist. HTML files must load `docs/assets/doc.css` and must not contain a `<style>` element. `href` and `src` of every element, including `<script>`, are checked. HTML is parsed as HTML5 with scripting disabled, so the contents of `<template>` are ignored and `<noscript>` is checked like other elements. A `<link>` with `disabled`, `alternate`, or a `type` other than `text/css`, or inside `<noscript>`, does not count as loading the stylesheet. HTML with a `<base>` element that has `href` fails, because links are checked relative to the file. Markdown is parsed as CommonMark: headings are compared by their rendered text, and reference-style link definitions are checked too. Raw HTML in Markdown fails, except comments. Local links that point outside the repository or start with `/` fail. External URLs and in-page anchors are not checked. Link paths are percent-decoded before they are checked, and a path that ends with `/` must be a directory. `media` on `<link>` is not considered. The writing rules for `docs/` are in [AGENTS.md](AGENTS.md).
+
 Snapshot tests use `cargo-insta`:
 
 ```sh

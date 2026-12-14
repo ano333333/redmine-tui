@@ -2,6 +2,7 @@ use std::path::PathBuf;
 use std::process::Command;
 
 mod build_pages;
+mod check_docs;
 mod check_locales;
 mod check_test_rules;
 mod coverage;
@@ -34,6 +35,7 @@ fn run() -> Result<(), String> {
         "test-redmine-client" => test_redmine_client(args.collect()),
         "test-e2e" => test_e2e(args.collect()),
         "build-pages" => build_pages::build_pages(args.collect()),
+        "check-docs" => check_docs::check_docs(args.collect()),
         "check-locales" => check_locales::check_locales(args.collect()),
         "check-test-rules" => check_test_rules::check_test_rules(args.collect()),
         "coverage" => coverage::coverage(args.collect()),
@@ -108,6 +110,7 @@ pub(crate) fn usage() -> String {
         "  cargo xtask test-redmine-client",
         "  cargo xtask test-e2e",
         "  cargo xtask build-pages --public-url URL",
+        "  cargo xtask check-docs",
         "  cargo xtask check-locales",
         "  cargo xtask check-test-rules",
         "  cargo xtask coverage [cargo llvm-cov report options (default: --html)]",

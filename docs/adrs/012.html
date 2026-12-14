@@ -20,7 +20,7 @@
 <p>Optionを返す取得メソッドはtry_get_xxxとする。存在を前提とするget_xxxは値または参照を直接返し、前提違反はpanicする。try_は通信の試行ではなく、取得対象がない場合をOptionで表すことを意味する。</p>
 <p>今回の変更対象はIssueStore、JournalStore、およびそれらを公開する親Storeのgetterと呼び出し側とする。他のStoreやマスターデータのgetterへの命名適用は別途行い、不在時の意味を変えない。boolを返すhas_xxx、sliceやiteratorを返すcollection getterはこの改名の対象外とする。</p>
 <h3 id="issueの取得済み状態と読み込み状態を分ける">Issueの取得済み状態と読み込み状態を分ける</h3>
-<p>公開型とgetterの契約を以下とする。引数型のimpl Into&lt;IssueId&gt;など既存の利便性は維持してよい。</p>
+<p>公開型とgetterの契約を以下とする。引数型の<code>impl Into&lt;IssueId&gt;</code>など既存の利便性は維持してよい。</p>
 <pre><code class="language-rust">enum IssueState {
     Synced,
     Edited,
