@@ -171,8 +171,7 @@ impl Checker<'_> {
     }
 
     fn check_literal(&mut self, literal: &LitStr) {
-        const READERS: [&str; 3] = [
-            "src/clients/redmine/demo/fixture.rs",
+        const READERS: [&str; 2] = [
             "src/clients/local_file/demo.rs",
             "xtask/src/seed_redmine.rs",
         ];
@@ -294,10 +293,6 @@ fn production() { include_str!("datas/issues/3.yml"); }
     #[test]
     fn permits_only_the_fixture_readers_outside_tests() {
         for (path, source) in [
-            (
-                "src/clients/redmine/demo/fixture.rs",
-                r#"macro_rules! source { () => { include_str!(concat!("/datas/", "users.yml")) }; }"#,
-            ),
             (
                 "src/clients/local_file/demo.rs",
                 r#"const IMAGE: &[u8] = include_bytes!("/datas/attachment_files/sample_web.png");"#,

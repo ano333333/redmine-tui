@@ -76,7 +76,7 @@ CI と同じテスト規約の検査を実行します。
 cargo xtask check-test-rules
 ```
 
-検査は `src/`、`xtask/src/`、`crates/fixture-data/src/` の Rust ファイルを読みます。パスの一部に `datas` を含む文字列リテラルがあると失敗します。Web デモの fixture 読み込み、サンプル画像の埋め込み、seeder の本番コードでは参照を許可します。Redmine container テスト、E2E、`#[ignore = "fixture consistency"]` を付けた専用検査は対象外です。
+検査は `src/`、`xtask/src/`、`crates/fixture-data/src/` の Rust ファイルを読みます。パスの一部に `datas` を含む文字列リテラルがあると失敗します。サンプル画像の埋め込みと seeder の本番コードでは参照を許可します。Redmine container テスト、E2E、`#[ignore = "fixture consistency"]` を付けた専用検査は対象外です。
 
 期待値の検査は `#[test]`、`#[tokio::test]`、`#[cfg(test)]` のコードと、`tests`、`*_tests`、`*test_support` という名前のファイルやディレクトリに限ります。`assert_eq!` と `assert_ne!` の第 2 引数が小文字で始まる変数や、そのフィールド、添字、メソッド呼び出しの場合は警告が出ます。警告だけなら検査は通ります。マクロの展開やデータフローの追跡は行いません。テスト専用アクセサの有無や、型で保証された性質しか確認していないテストはレビューで確認してください。
 

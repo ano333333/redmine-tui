@@ -15,32 +15,8 @@ use crate::vos::{
     TargetVersionId, TimeEntityActivityId, TrackerId, UserId,
 };
 
-macro_rules! embedded_fixtures {
-    (
-        masters: [$($master:literal),*],
-        issues: [$($issue:literal),*],
-        journals: [$($journal:literal),*],
-        attachments: [$($attachment:literal),*]
-    ) => {{
-        macro_rules! source {
-            ($file:expr) => {
-                include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/datas/", $file)).to_owned()
-            };
-        }
-        Fixtures::parse(
-            |path| Ok(match path {
-                $($master => source!($master),)*
-                $(concat!("issues/", $issue, ".yml") => source!(concat!("issues/", $issue, ".yml")),)*
-                $(concat!("journals/", $journal, ".yml") => source!(concat!("journals/", $journal, ".yml")),)*
-                $(concat!("attachments/", $attachment, ".yml") => source!(concat!("attachments/", $attachment, ".yml")),)*
-                _ => return Err(format!("missing embedded fixture: {path}")),
-            }),
-            &[$($issue),*],
-            &[$($journal),*],
-            &[$($attachment),*],
-        )
-    }};
-}
+// `build.rs`が`datas/`から生成した`embedded_fixture`と、Issue・Journal・添付ファイルのID一覧。
+include!(concat!(env!("OUT_DIR"), "/demo_fixtures.rs"));
 
 pub struct DemoFixtureState {
     pub users: Vec<User>,
@@ -69,16 +45,15 @@ pub struct PendingUpload {
 impl DemoFixtureState {
     /// 呼び出すたびにfixtureを再解析し、デモの変更を引き継がない初期状態を返す。
     pub fn initial() -> Self {
-        // FIXME: fixtureを追加・削除したときは、埋め込み対象の一覧も更新する。
-        let data = embedded_fixtures!(
-            masters: [
-                "users.yml", "issue_statuses.yml", "priorities.yml", "projects.yml",
-                "trackers.yml", "target_versions.yml", "categories.yml",
-                "time_entity_activities.yml", "custom_fields.yml"
-            ],
-            issues: [1, 2, 3, 4],
-            journals: [1, 2, 3, 4],
-            attachments: [1]
+        let data = Fixtures::parse(
+            |path| {
+                embedded_fixture(path)
+                    .map(str::to_owned)
+                    .ok_or_else(|| format!("missing embedded fixture: {path}"))
+            },
+            ISSUE_IDS,
+            JOURNAL_IDS,
+            ATTACHMENT_IDS,
         )
         .expect("embedded fixtures must be valid");
 
@@ -230,38 +205,6 @@ mod tests {
         assert!(journals(2).is_empty());
         assert_eq!(journals(3), vec![1, 2, 3]);
         assert!(journals(4).is_empty());
-        let files = |directory: &str| {
-            std::fs::read_dir(directory)
-                .unwrap()
-                .map(|entry| {
-                    entry
-                        .unwrap()
-                        .path()
-                        .file_stem()
-                        .unwrap()
-                        .to_str()
-                        .unwrap()
-                        .parse::<u32>()
-                        .unwrap()
-                })
-                .collect::<BTreeSet<_>>()
-        };
-
-        assert_eq!(issue_ids, files("datas/issues"));
-        let embedded_journals = state
-            .journals
-            .values()
-            .flatten()
-            .map(|journal| journal.id.get())
-            .collect::<BTreeSet<_>>();
-        assert_eq!(embedded_journals, files("datas/journals"));
-        let embedded_attachments = state
-            .attachments
-            .values()
-            .flatten()
-            .map(|attachment| attachment.id.get())
-            .collect::<BTreeSet<_>>();
-        assert_eq!(embedded_attachments, files("datas/attachments"));
         let issue_3_attachments = &state.attachments[&crate::vos::IssueId::new(3)];
         assert_eq!(
             issue_3_attachments
