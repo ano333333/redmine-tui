@@ -9,24 +9,18 @@ use ratatui::layout::Rect;
 use crate::components::attachment_input_popup::{
     AttachmentInputPopupComponent, EventProcessResult as AttachmentInputPopupEventProcessResult,
 };
-use crate::components::date_picker_popup::component::{
-    DatePickerPopupComponent, EventProcessResult as DatePickerPopupEventProcessResult,
-};
+use crate::components::date_picker_popup::component::DatePickerPopupComponent;
 use crate::components::issue_property_conflict_popup::{
     EventProcessResult as IssuePropertyConflictEventProcessResult, IssuePropertyConflictComponent,
 };
 use crate::components::issue_select_popup::component::EventProcessResult as IssueSelectPopupEventProcessResult;
 use crate::components::issue_select_popup::component::IssueSelectPopupComponent;
 use crate::components::new_issue::NewIssueComponent;
-use crate::components::number_input_popup::{
-    EventProcessResult as NumberInputPopupEventProcessResult, NumberInputPopupComponent,
-};
+use crate::components::number_input_popup::NumberInputPopupComponent;
 use crate::components::remote_journal_conflict_popup::{
     EventProcessResult as RemoteJournalConflictEventProcessResult, RemoteJournalConflictComponent,
 };
-use crate::components::select_box_popup::{
-    EventProcessResult as SelectBoxPopupEventProcessResult, SelectBoxPopupComponent,
-};
+use crate::components::select_box_popup::SelectBoxPopupComponent;
 use crate::components::spent_time_input_popup::{
     EventProcessResult as SpentTimeInputPopupEventProcessResult, SpentTimeInputPopupComponent,
 };
@@ -52,7 +46,7 @@ impl<'a> AppComponent<'a> {
             .back()
             .expect("caller checked that a popup exists")
             .clone();
-        match &mut *(popup_component_rc.borrow_mut()) {
+        let response = match &mut *(popup_component_rc.borrow_mut()) {
             PopupComponent::AttachmentInput {
                 destination,
                 component,
@@ -84,19 +78,9 @@ impl<'a> AppComponent<'a> {
                     }
                     AttachmentInputPopupEventProcessResult::Handled => {}
                 }
+                return true;
             }
-            PopupComponent::SelectBox(popup_component) => {
-                let Some(result) = popup_component.process_event(event) else {
-                    return false;
-                };
-                match result {
-                    SelectBoxPopupEventProcessResult::Entered
-                    | SelectBoxPopupEventProcessResult::Quited => {
-                        self.popup_components.pop_back();
-                    }
-                    SelectBoxPopupEventProcessResult::Handled => {}
-                }
-            }
+            PopupComponent::SelectBox(popup_component) => popup_component.process_event(event),
             PopupComponent::SpentTimeInput(popup_component) => {
                 let Some(result) = popup_component.process_event(event) else {
                     return false;
@@ -118,31 +102,10 @@ impl<'a> AppComponent<'a> {
                     }
                     SpentTimeInputPopupEventProcessResult::Handled => {}
                 }
+                return true;
             }
-            PopupComponent::DatePicker(popup_component) => {
-                let Some(result) = popup_component.process_event(event) else {
-                    return false;
-                };
-                match result {
-                    DatePickerPopupEventProcessResult::Entered
-                    | DatePickerPopupEventProcessResult::Canceled => {
-                        self.popup_components.pop_back();
-                    }
-                    DatePickerPopupEventProcessResult::Handled => {}
-                }
-            }
-            PopupComponent::NumberInput(popup_component) => {
-                let Some(result) = popup_component.process_event(event) else {
-                    return false;
-                };
-                match result {
-                    NumberInputPopupEventProcessResult::Entered
-                    | NumberInputPopupEventProcessResult::Canceled => {
-                        self.popup_components.pop_back();
-                    }
-                    NumberInputPopupEventProcessResult::Handled => {}
-                }
-            }
+            PopupComponent::DatePicker(popup_component) => popup_component.process_event(event),
+            PopupComponent::NumberInput(popup_component) => popup_component.process_event(event),
             PopupComponent::IssueSelect(popup_component) => {
                 let result = {
                     let dispatcher = dispatcher.borrow();
@@ -166,6 +129,7 @@ impl<'a> AppComponent<'a> {
                     }
                     IssueSelectPopupEventProcessResult::Handled => {}
                 }
+                return true;
             }
             PopupComponent::IssuePropertyConflict {
                 issue_id,
@@ -188,6 +152,7 @@ impl<'a> AppComponent<'a> {
                     }
                     IssuePropertyConflictEventProcessResult::Handled => {}
                 }
+                return true;
             }
             PopupComponent::RemoteJournalConflict {
                 issue_id,
@@ -215,8 +180,16 @@ impl<'a> AppComponent<'a> {
                     }
                     RemoteJournalConflictEventProcessResult::Handled => {}
                 }
+                return true;
             }
+        };
+        let Some(response) = response else {
+            return false;
+        };
+        if !response.keep {
+            self.popup_components.pop_back();
         }
+        self.handle_component_request(response.request, sink);
         true
     }
 

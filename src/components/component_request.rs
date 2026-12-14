@@ -22,6 +22,30 @@ pub enum ComponentRequest {
     Toast(ToastRequest),
 }
 
+/// popupが入力を使ったときに`AppComponent`へ返す応答。
+#[derive(Debug)]
+pub struct PopupResponse {
+    pub request: ComponentRequest,
+    /// `false`なら、`AppComponent`は`request`を処理する前に応答したpopupを下ろす。
+    pub keep: bool,
+}
+
+impl PopupResponse {
+    pub fn keep(request: ComponentRequest) -> Self {
+        Self {
+            request,
+            keep: true,
+        }
+    }
+
+    pub fn close(request: ComponentRequest) -> Self {
+        Self {
+            request,
+            keep: false,
+        }
+    }
+}
+
 #[derive(Debug, PartialEq, Eq)]
 pub enum EditorIntent {
     /// `target`を`initial_text`から編集する。起動できる状態かは`AppComponent`が最後に確かめる。
