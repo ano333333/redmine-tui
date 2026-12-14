@@ -6,25 +6,31 @@ use std::rc::Rc;
 use ratatui::Frame;
 use ratatui::layout::Rect;
 
-use crate::components::RequestSink;
 use crate::components::attachment_input_popup::{
     AttachmentInputPopupComponent, EventProcessResult as AttachmentInputPopupEventProcessResult,
 };
-use crate::components::date_picker_popup::component::EventProcessResult as DatePickerPopupEventProcessResult;
+use crate::components::date_picker_popup::component::{
+    DatePickerPopupComponent, EventProcessResult as DatePickerPopupEventProcessResult,
+};
 use crate::components::issue_property_conflict_popup::{
     EventProcessResult as IssuePropertyConflictEventProcessResult, IssuePropertyConflictComponent,
 };
 use crate::components::issue_select_popup::component::EventProcessResult as IssueSelectPopupEventProcessResult;
 use crate::components::issue_select_popup::component::IssueSelectPopupComponent;
 use crate::components::new_issue::NewIssueComponent;
-use crate::components::number_input_popup::EventProcessResult as NumberInputPopupEventProcessResult;
+use crate::components::number_input_popup::{
+    EventProcessResult as NumberInputPopupEventProcessResult, NumberInputPopupComponent,
+};
 use crate::components::remote_journal_conflict_popup::{
     EventProcessResult as RemoteJournalConflictEventProcessResult, RemoteJournalConflictComponent,
 };
 use crate::components::select_box_popup::{
     EventProcessResult as SelectBoxPopupEventProcessResult, SelectBoxPopupComponent,
 };
-use crate::components::spent_time_input_popup::EventProcessResult as SpentTimeInputPopupEventProcessResult;
+use crate::components::spent_time_input_popup::{
+    EventProcessResult as SpentTimeInputPopupEventProcessResult, SpentTimeInputPopupComponent,
+};
+use crate::components::{PopupRequest, RequestSink};
 use crate::platform::input::InputEvent;
 use crate::stores::{Dispatcher, Store};
 use crate::usecases::{DraftAttachment, UsecaseRequest};
@@ -239,18 +245,40 @@ impl<'a> AppComponent<'a> {
             })));
     }
 
-    /// SelectBoxPopupComponentを構築し、popup stackへ積む。
-    pub(super) fn push_select_box_popup(
-        &mut self,
-        items: &[(u32, String)],
-        focused_index: usize,
-        include_none: bool,
-        observer: Box<dyn FnMut(Option<u32>) + 'a>,
-    ) {
+    pub(super) fn push_popup(&mut self, popup: PopupRequest) {
+        let popup_component = match popup {
+            PopupRequest::SelectBox {
+                items,
+                focused_index,
+                include_none,
+                observer,
+            } => PopupComponent::SelectBox(SelectBoxPopupComponent::new(
+                &items,
+                focused_index,
+                include_none,
+                observer,
+            )),
+            PopupRequest::DatePicker {
+                selected_date,
+                observer,
+            } => PopupComponent::DatePicker(DatePickerPopupComponent::new(selected_date, observer)),
+            PopupRequest::NumberInput {
+                title,
+                value,
+                observer,
+            } => {
+                PopupComponent::NumberInput(NumberInputPopupComponent::new(title, value, observer))
+            }
+            PopupRequest::SpentTimeInput => PopupComponent::SpentTimeInput(
+                SpentTimeInputPopupComponent::new(self.dispatcher.borrow().store()),
+            ),
+            PopupRequest::AttachmentInput { issue_id } => {
+                self.push_attachment_input_popup(AttachmentDestination::Issue(issue_id));
+                return;
+            }
+        };
         self.popup_components
-            .push_back(Rc::new(RefCell::new(PopupComponent::SelectBox(
-                SelectBoxPopupComponent::new(items, focused_index, include_none, observer),
-            ))));
+            .push_back(Rc::new(RefCell::new(popup_component)));
     }
 
     pub(super) fn open_issue_property_conflict_popup_if_needed(&mut self, store: &Store) {

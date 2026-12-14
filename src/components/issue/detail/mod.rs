@@ -16,5 +16,5 @@ pub mod markdown_view;
 pub mod property;
 pub mod widget;
 
-pub use component::{EventProcessResult, IssueDetailComponent};
+pub use component::IssueDetailComponent;
 pub use widget::{IssueDetailWidget, IssueDetailWidgetState};

@@ -1,13 +1,37 @@
 //! 外部editorの起動要求と、editorで編集したテキストの反映。
 
-use crate::components::RequestSink;
+use crate::components::{EditorTarget, RequestSink};
 use crate::platform::editor::EditorRequest;
 use crate::stores::{
     Action, DeletedJournalState, IssueAction, IssueState, JournalAction, LocalJournalState,
     RemoteJournalState, Store,
 };
+use crate::vos::IssueId;
 
 use super::{AppComponent, MainComponent, PendingEditorContext};
+
+impl From<EditorTarget> for PendingEditorContext {
+    fn from(target: EditorTarget) -> Self {
+        match target {
+            EditorTarget::IssueBody { id } => Self::IssueBody { id },
+            EditorTarget::RemoteJournal {
+                issue_id,
+                journal_id,
+            } => Self::RemoteJournal {
+                issue_id,
+                journal_id,
+            },
+            EditorTarget::LocalJournal { issue_id } => Self::LocalJournal { issue_id },
+            EditorTarget::DeletedJournal {
+                issue_id,
+                original_id,
+            } => Self::DeletedJournal {
+                issue_id,
+                original_id,
+            },
+        }
+    }
+}
 
 /// Storeの状態遷移違反とeditor sessionの二重起動を防ぐため、editorの起動を要求できる状態かを最終確認する。
 ///
@@ -67,6 +91,26 @@ impl AppComponent<'_> {
         ) {
             self.pending_editor_context = Some(context);
             sink.request_editor(EditorRequest { initial_text });
+        }
+    }
+
+    /// Local Journalを作り、空の本文でeditorを起動する。
+    ///
+    /// `CreateLocal`はまだ消費されておらず`can_start_editing`はLocal Journalを見つけられないため、
+    /// editorが開いていないことだけを確かめる。
+    pub(super) fn create_local_journal_and_start_editing(
+        &mut self,
+        issue_id: IssueId,
+        sink: &mut RequestSink,
+    ) {
+        if self.pending_editor_context.is_none() {
+            self.dispatcher
+                .borrow_mut()
+                .dispatch(Action::Journal(JournalAction::CreateLocal { issue_id }));
+            self.pending_editor_context = Some(PendingEditorContext::LocalJournal { issue_id });
+            sink.request_editor(EditorRequest {
+                initial_text: String::new(),
+            });
         }
     }
 

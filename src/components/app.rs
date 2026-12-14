@@ -6,28 +6,17 @@ use ratatui::Frame;
 use ratatui::layout::{Position, Rect};
 use ratatui::style::Modifier;
 
-use crate::components::RequestSink;
-use crate::components::issue::{
-    EventProcessResult as IssueEventProcessResult, IssueComponent, IssueDetailEventProcessResult,
-};
+use crate::components::issue::IssueComponent;
 use crate::components::issue_property_conflict_popup::IssuePropertyConflictComponent;
 use crate::components::issue_select_popup::component::IssueSelectPopupComponent;
 use crate::components::new_issue::NewIssueComponent;
 use crate::components::remote_journal_conflict_popup::RemoteJournalConflictComponent;
-use crate::i18n::tr;
-use crate::platform::editor::EditorRequest;
+use crate::components::{
+    ComponentRequest, EditorIntent, NavigationRequest, RequestSink, ToastRequest,
+};
 use crate::platform::host::CursorRendering;
 use crate::platform::input::{InputEvent, KeyCode};
-use crate::stores::{Action, Dispatcher, JournalAction, RemoteJournalState, Store};
-use crate::usecases::issue_popup_options::{
-    assigned_to_popup_observer, build_assigned_to_options, build_category_options,
-    build_done_ratio_options, build_issue_status_options, build_priority_options,
-    build_project_options, build_target_version_options, build_tracker_options,
-    category_popup_observer, current_due_date, current_estimated_hours, current_start_date,
-    done_ratio_popup_observer, due_date_popup_observer, estimated_hours_popup_observer,
-    issue_status_popup_observer, priority_popup_observer, project_popup_observer,
-    start_date_popup_observer, target_version_popup_observer, tracker_popup_observer,
-};
+use crate::stores::{Dispatcher, Store};
 use crate::usecases::{
     IssueCreationId, NewIssueDraft, UsecaseEvent, UsecaseFailure, UsecaseRequest,
 };
@@ -43,8 +32,6 @@ use super::toast_list::ToastListComponent;
 mod editor;
 mod new_issue;
 mod popup;
-
-use editor::can_start_editing;
 
 enum PendingEditorContext {
     IssueBody {
@@ -158,376 +145,63 @@ impl<'a> AppComponent<'a> {
             return self.process_popup_event(event, dispatcher, sink);
         }
         match &self.main_component {
-            Some(MainComponent::Issue(_)) => self.process_issue_event(event, dispatcher, sink),
+            Some(MainComponent::Issue(_)) => self.process_issue_event(event, sink),
             Some(MainComponent::NewIssue(_)) => self.process_new_issue_event(event, sink),
             None => false,
         }
     }
 
-    /// IssueComponentへイベントを渡し、結果に応じてpopupの開閉や要求の発行を行う。
+    /// IssueComponentへイベントを渡し、返った要求を実行する。
     /// IssueComponentがイベントを使った場合にtrueを返す。
-    fn process_issue_event(
-        &mut self,
-        event: InputEvent,
-        dispatcher: Rc<RefCell<Dispatcher>>,
-        sink: &mut RequestSink,
-    ) -> bool {
-        let (result, issue_id) = {
-            let app_dispatcher = self.dispatcher.clone();
-            let issue_component = self
-                .issue_component_mut()
-                .expect("caller checked that IssueComponent exists");
-            (
-                issue_component.process_event(event, app_dispatcher),
-                issue_component.issue_id(),
-            )
+    fn process_issue_event(&mut self, event: InputEvent, sink: &mut RequestSink) -> bool {
+        let request = {
+            let dispatcher = self.dispatcher.clone();
+            self.issue_component_mut()
+                .expect("caller checked that IssueComponent exists")
+                .process_event(event, dispatcher)
         };
-        let Some(result) = result else {
+        let Some(request) = request else {
             return false;
         };
-        match result {
-            IssueEventProcessResult::FetchRequested { id } => {
-                sink.request_usecase(UsecaseRequest::FetchIssue {
-                    id,
-                    with_parent: true,
-                });
+        self.handle_component_request(request, sink);
+        true
+    }
+
+    fn handle_component_request(&mut self, request: ComponentRequest, sink: &mut RequestSink) {
+        match request {
+            ComponentRequest::Handled => {}
+            ComponentRequest::Usecase(request) => sink.request_usecase(request),
+            ComponentRequest::Editor(EditorIntent::Edit {
+                target,
+                initial_text,
+            }) => self.start_editing(target.into(), initial_text, sink),
+            ComponentRequest::Editor(EditorIntent::CreateLocalJournal { issue_id }) => {
+                self.create_local_journal_and_start_editing(issue_id, sink);
             }
-            IssueEventProcessResult::UploadConfirmationRetryRequested { id } => {
-                sink.request_usecase(UsecaseRequest::RetryIssueUploadConfirmation { id });
-            }
-            IssueEventProcessResult::OpenIssueSelectPopup => {
-                self.open_issue_select_popup(Some(issue_id), sink);
-            }
-            IssueEventProcessResult::Detail(
-                IssueDetailEventProcessResult::EditIssueBodyRequested { id, body },
-            ) => {
-                let context = PendingEditorContext::IssueBody { id };
-                if can_start_editing(
-                    &context,
-                    self.pending_editor_context.is_some(),
-                    dispatcher.borrow().store(),
-                ) {
-                    self.pending_editor_context = Some(context);
-                    sink.request_editor(EditorRequest { initial_text: body });
-                }
-            }
-            IssueEventProcessResult::Detail(
-                IssueDetailEventProcessResult::OpenIssueStatusPopup,
-            ) => {
-                let (items, focused_index) =
-                    build_issue_status_options(dispatcher.borrow().store(), None);
-                self.push_select_box_popup(
-                    &items,
-                    focused_index,
-                    false,
-                    issue_status_popup_observer(dispatcher.clone(), issue_id),
-                );
-            }
-            IssueEventProcessResult::Detail(IssueDetailEventProcessResult::OpenTrackerPopup) => {
-                let (items, focused_index) = {
-                    let dispatcher = dispatcher.borrow();
-                    let store = dispatcher.store();
-                    let current = store.get_issue(issue_id).0.tracker_id();
-                    build_tracker_options(store, Some(current))
-                };
-                self.push_select_box_popup(
-                    &items,
-                    focused_index,
-                    false,
-                    tracker_popup_observer(dispatcher.clone(), issue_id),
-                );
-            }
-            // FIXME: 子Issueを持つ親Issueの優先度・開始日・期日・進捗率は子から計算され、Redmineは更新を
-            // エラーなしで無視する。親Issueでも編集できるため、ローカルでは変更済みに見えてしまう。
-            IssueEventProcessResult::Detail(IssueDetailEventProcessResult::OpenPriorityPopup) => {
-                let (items, focused_index) = {
-                    let dispatcher = dispatcher.borrow();
-                    let store = dispatcher.store();
-                    let current = store.get_issue(issue_id).0.priority_id();
-                    build_priority_options(store, Some(current))
-                };
-                self.push_select_box_popup(
-                    &items,
-                    focused_index,
-                    false,
-                    priority_popup_observer(dispatcher.clone(), issue_id),
-                );
-            }
-            IssueEventProcessResult::Detail(IssueDetailEventProcessResult::OpenProjectPopup) => {
-                let (items, focused_index) =
-                    build_project_options(dispatcher.borrow().store(), issue_id);
-                self.push_select_box_popup(
-                    &items,
-                    focused_index,
-                    false,
-                    project_popup_observer(dispatcher.clone(), issue_id),
-                );
-            }
-            IssueEventProcessResult::Detail(IssueDetailEventProcessResult::OpenAssignedToPopup) => {
-                let (items, focused_index) = {
-                    let dispatcher = dispatcher.borrow();
-                    let store = dispatcher.store();
-                    let current = store.get_issue(issue_id).0.assigned_to_id();
-                    build_assigned_to_options(store, current)
-                };
-                self.push_select_box_popup(
-                    &items,
-                    focused_index,
-                    true,
-                    assigned_to_popup_observer(dispatcher.clone(), issue_id),
-                );
-            }
-            IssueEventProcessResult::Detail(
-                IssueDetailEventProcessResult::OpenTargetVersionPopup,
-            ) => {
-                let (items, focused_index) = {
-                    let dispatcher = dispatcher.borrow();
-                    let store = dispatcher.store();
-                    let (issue, _) = store.get_issue(issue_id);
-                    build_target_version_options(
-                        store,
-                        issue.project_id(),
-                        issue.target_version_id(),
-                    )
-                };
-                self.push_select_box_popup(
-                    &items,
-                    focused_index,
-                    true,
-                    target_version_popup_observer(dispatcher.clone(), issue_id),
-                );
-            }
-            IssueEventProcessResult::Detail(IssueDetailEventProcessResult::OpenStartDatePopup) => {
-                let selected_date = current_start_date(dispatcher.borrow().store(), issue_id);
-                self.popup_components
-                    .push_back(Rc::new(RefCell::new(PopupComponent::DatePicker(
-                        DatePickerPopupComponent::new(
-                            selected_date,
-                            start_date_popup_observer(dispatcher.clone(), issue_id),
-                        ),
-                    ))));
-            }
-            IssueEventProcessResult::Detail(IssueDetailEventProcessResult::OpenDueDatePopup) => {
-                let selected_date = current_due_date(dispatcher.borrow().store(), issue_id);
-                self.popup_components
-                    .push_back(Rc::new(RefCell::new(PopupComponent::DatePicker(
-                        DatePickerPopupComponent::new(
-                            selected_date,
-                            due_date_popup_observer(dispatcher.clone(), issue_id),
-                        ),
-                    ))));
-            }
-            IssueEventProcessResult::Detail(IssueDetailEventProcessResult::OpenDoneRatioPopup) => {
-                let current = dispatcher
-                    .borrow()
-                    .store()
-                    .get_issue(issue_id)
-                    .0
-                    .done_ratio();
-                let (items, focused_index) = build_done_ratio_options(Some(current));
-                self.push_select_box_popup(
-                    &items,
-                    focused_index,
-                    false,
-                    done_ratio_popup_observer(dispatcher.clone(), issue_id),
-                );
-            }
-            IssueEventProcessResult::Detail(IssueDetailEventProcessResult::OpenCategoryPopup) => {
-                let (items, focused_index) = {
-                    let dispatcher = dispatcher.borrow();
-                    let store = dispatcher.store();
-                    let (issue, _) = store.get_issue(issue_id);
-                    build_category_options(store, issue.project_id(), issue.category_id())
-                };
-                self.push_select_box_popup(
-                    &items,
-                    focused_index,
-                    true,
-                    category_popup_observer(dispatcher.clone(), issue_id),
-                );
-            }
-            IssueEventProcessResult::Detail(
-                IssueDetailEventProcessResult::OpenEstimatedHoursPopup,
-            ) => {
-                let estimated_hours =
-                    current_estimated_hours(dispatcher.borrow().store(), issue_id);
-                self.popup_components.push_back(Rc::new(RefCell::new(
-                    PopupComponent::NumberInput(NumberInputPopupComponent::new(
-                        tr!("property-estimated-hours"),
-                        estimated_hours,
-                        estimated_hours_popup_observer(dispatcher.clone(), issue_id),
-                    )),
-                )));
-            }
-            IssueEventProcessResult::Detail(
-                IssueDetailEventProcessResult::OpenSpentTimeInputPopup,
-            ) => {
-                self.popup_components.push_back(Rc::new(RefCell::new(
-                    PopupComponent::SpentTimeInput(SpentTimeInputPopupComponent::new(
-                        dispatcher.borrow().store(),
-                    )),
-                )));
-            }
-            IssueEventProcessResult::Detail(
-                IssueDetailEventProcessResult::AddAttachmentRequested { issue_id },
-            ) => {
-                self.push_attachment_input_popup(AttachmentDestination::Issue(issue_id));
-            }
-            IssueEventProcessResult::Detail(IssueDetailEventProcessResult::StartIssueUpload) => {
-                sink.request_usecase(UsecaseRequest::StartIssueUpload { id: issue_id });
-            }
-            IssueEventProcessResult::Detail(IssueDetailEventProcessResult::SaveRequested {
-                issue_id,
-                id,
-            }) => {
-                let is_edited = {
-                    let dispatcher = dispatcher.borrow();
-                    matches!(
-                        dispatcher.store().get_remote_journal(issue_id, id).state,
-                        RemoteJournalState::Edited { .. }
-                    )
-                };
-                if is_edited {
-                    sink.request_usecase(UsecaseRequest::StartRemoteJournalUpload {
-                        issue_id,
-                        journal_id: id,
-                    });
-                }
-            }
-            IssueEventProcessResult::Detail(
-                IssueDetailEventProcessResult::SaveLocalJournalRequested { issue_id },
-            ) => {
-                // Local Journal側が保存可能な状態でだけ要求を返すため、ここでは状態を再検査しない。
-                sink.request_usecase(UsecaseRequest::StartLocalJournalUpload { issue_id });
-            }
-            IssueEventProcessResult::Detail(
-                IssueDetailEventProcessResult::SaveDeletedJournalRequested {
-                    issue_id,
-                    original_id,
-                },
-            ) => {
-                // 退避したJournal側が投稿可能な状態でだけ要求を返すため、ここでは状態を再検査しない。
-                sink.request_usecase(UsecaseRequest::StartDeletedJournalUpload {
-                    issue_id,
-                    original_id,
-                });
-            }
-            IssueEventProcessResult::Detail(
-                IssueDetailEventProcessResult::DiscardDeletedJournalRequested {
-                    issue_id,
-                    original_id,
-                },
-            ) => {
-                self.dispatcher.borrow_mut().dispatch(Action::Journal(
-                    JournalAction::DiscardDeleted {
-                        issue_id,
-                        original_id,
-                    },
-                ));
-            }
-            IssueEventProcessResult::Detail(
-                IssueDetailEventProcessResult::EditDeletedJournalRequested {
-                    issue_id,
-                    original_id,
-                    notes,
-                },
-            ) => {
-                let context = PendingEditorContext::DeletedJournal {
-                    issue_id,
-                    original_id,
-                };
-                if can_start_editing(
-                    &context,
-                    self.pending_editor_context.is_some(),
-                    dispatcher.borrow().store(),
-                ) {
-                    self.pending_editor_context = Some(context);
-                    sink.request_editor(EditorRequest {
-                        initial_text: notes,
-                    });
-                }
-            }
-            IssueEventProcessResult::Detail(
-                IssueDetailEventProcessResult::EditJournalRequested {
-                    issue_id,
-                    id,
-                    notes,
-                },
-            ) => {
-                let context = PendingEditorContext::RemoteJournal {
-                    issue_id,
-                    journal_id: id,
-                };
-                if can_start_editing(
-                    &context,
-                    self.pending_editor_context.is_some(),
-                    dispatcher.borrow().store(),
-                ) {
-                    self.pending_editor_context = Some(context);
-                    sink.request_editor(EditorRequest {
-                        initial_text: notes,
-                    });
-                }
-            }
-            IssueEventProcessResult::Detail(
-                IssueDetailEventProcessResult::EditLocalJournalRequested { issue_id, notes },
-            ) => {
-                let context = PendingEditorContext::LocalJournal { issue_id };
-                if can_start_editing(
-                    &context,
-                    self.pending_editor_context.is_some(),
-                    dispatcher.borrow().store(),
-                ) {
-                    self.pending_editor_context = Some(context);
-                    sink.request_editor(EditorRequest {
-                        initial_text: notes,
-                    });
-                }
-            }
-            IssueEventProcessResult::Detail(
-                IssueDetailEventProcessResult::CreateLocalJournalRequested { issue_id },
-            ) => {
-                if self.pending_editor_context.is_none() {
-                    self.dispatcher
-                        .borrow_mut()
-                        .dispatch(Action::Journal(JournalAction::CreateLocal { issue_id }));
-                    self.pending_editor_context =
-                        Some(PendingEditorContext::LocalJournal { issue_id });
-                    sink.request_editor(EditorRequest {
-                        initial_text: String::new(),
-                    });
-                }
-            }
-            IssueEventProcessResult::Detail(
-                IssueDetailEventProcessResult::OpenIssueRequested { id },
-            ) => {
+            ComponentRequest::Popup(popup) => self.push_popup(popup),
+            ComponentRequest::Navigation(NavigationRequest::OpenIssue { id }) => {
                 self.open_issue(id, sink);
             }
-            IssueEventProcessResult::Detail(
-                IssueDetailEventProcessResult::CreateChildRequested { parent_id },
-            ) => {
-                // 子は親と同じプロジェクトに作る。
-                let project_id = dispatcher
-                    .borrow()
-                    .store()
-                    .get_issue(parent_id)
-                    .0
-                    .project_id();
+            ComponentRequest::Navigation(NavigationRequest::OpenIssueSelect {
+                focused_issue_id,
+            }) => self.open_issue_select_popup(focused_issue_id, sink),
+            ComponentRequest::Navigation(NavigationRequest::NewIssue {
+                project_id,
+                parent_issue_id,
+            }) => {
                 self.main_component = Some(MainComponent::NewIssue(NewIssueComponent::new(
                     project_id,
-                    Some(parent_id),
+                    parent_issue_id,
                 )));
             }
-            // 子Componentがキーを解釈済みで、App側に要求はない。
-            IssueEventProcessResult::Detail(
-                IssueDetailEventProcessResult::ComputedPropertyNotEditable { issue_id, property },
-            ) => {
+            ComponentRequest::Toast(ToastRequest::ComputedPropertyNotEditable {
+                issue_id,
+                property,
+            }) => {
                 self.toast_list
-                    .push_computed_property_not_editable(issue_id, &property.label());
+                    .push_computed_property_not_editable(issue_id, &property);
             }
-            IssueEventProcessResult::Detail(IssueDetailEventProcessResult::Handled) => {}
         }
-        true
     }
 
     fn issue_component(&self) -> Option<&IssueComponent> {
@@ -715,12 +389,15 @@ impl<'a> AppComponent<'a> {
 
 #[cfg(test)]
 mod tests {
+    use super::editor::can_start_editing;
     use super::*;
     use std::num::NonZeroUsize;
 
     use crate::entities::{Issue, ProjectIssuesPage};
     use crate::platform::input::{InputEvent, KeyCode, KeyEvent, KeyModifiers};
-    use crate::stores::{IssueAction, JournalAction, JournalFetchedAction, ProjectIssuesAction};
+    use crate::stores::{
+        Action, IssueAction, JournalAction, JournalFetchedAction, ProjectIssuesAction,
+    };
     use crate::usecases::DraftAttachment;
     use crate::vos::ProjectId;
 
