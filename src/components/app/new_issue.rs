@@ -1,8 +1,5 @@
 //! 新規Issue画面の操作結果に応じたeditor・popupの起動と作成要求。
 
-use std::cell::RefCell;
-use std::rc::Rc;
-
 use crate::components::RequestSink;
 use crate::components::attachment_input_popup::AttachmentDestination;
 use crate::components::date_picker_popup::component::DatePickerPopupComponent;
@@ -46,24 +43,21 @@ impl AppComponent<'_> {
                     ),
                     DraftField::StartDate | DraftField::DueDate => {
                         let (selected_date, observer) = new_issue_component.date_popup(field);
-                        self.popup_components.push_back(Rc::new(RefCell::new(
-                            PopupComponent::DatePicker(DatePickerPopupComponent::new(
-                                selected_date,
-                                observer,
-                            )),
-                        )));
+                        self.popup_components.push_back(PopupComponent::DatePicker(
+                            DatePickerPopupComponent::new(selected_date, observer),
+                        ));
                         return true;
                     }
                     DraftField::EstimatedHours => {
                         let (estimated_hours, observer) =
                             new_issue_component.estimated_hours_popup();
-                        self.popup_components.push_back(Rc::new(RefCell::new(
-                            PopupComponent::NumberInput(NumberInputPopupComponent::new(
+                        self.popup_components.push_back(PopupComponent::NumberInput(
+                            NumberInputPopupComponent::new(
                                 tr!("property-estimated-hours"),
                                 estimated_hours,
                                 observer,
-                            )),
-                        )));
+                            ),
+                        ));
                         return true;
                     }
                     field => {
@@ -84,7 +78,7 @@ impl AppComponent<'_> {
                                 popup
                             };
                             self.popup_components
-                                .push_back(Rc::new(RefCell::new(PopupComponent::SelectBox(popup))));
+                                .push_back(PopupComponent::SelectBox(popup));
                         }
                         return true;
                     }
