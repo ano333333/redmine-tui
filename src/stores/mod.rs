@@ -36,6 +36,8 @@ mod issue_attachments_tests;
 #[cfg(test)]
 mod issue_journals_tests;
 #[cfg(test)]
+mod issue_store_property_tests;
+#[cfg(test)]
 mod issue_store_tests;
 #[cfg(test)]
 mod project_issues_store_tests;
