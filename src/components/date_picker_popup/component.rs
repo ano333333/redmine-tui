@@ -1,16 +1,10 @@
 use chrono::{DateTime, Datelike, Days, Local, Months, NaiveDate, TimeZone};
 use ratatui_textarea::TextArea;
 
+use crate::components::{ComponentRequest, PopupResponse};
 use crate::platform::input::{InputEvent, KeyCode, KeyEvent};
 
 use super::widget::{DatePickerPopupFocus, DatePickerPopupWidget};
-
-pub enum EventProcessResult {
-    Entered,
-    Canceled,
-    /// popupを開いたまま、イベントを内部で処理した
-    Handled,
-}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FocusField {
@@ -80,7 +74,7 @@ impl<'a> DatePickerPopupComponent<'a> {
         }
     }
 
-    pub fn process_event(&mut self, event: InputEvent) -> Option<EventProcessResult> {
+    pub fn process_event(&mut self, event: InputEvent) -> Option<PopupResponse> {
         let InputEvent::Key(key) = event;
         let action = self.interpret_key_event(key)?;
         self.process_action(action)
@@ -147,49 +141,49 @@ impl<'a> DatePickerPopupComponent<'a> {
         }
     }
 
-    fn process_action(&mut self, action: Action) -> Option<EventProcessResult> {
+    fn process_action(&mut self, action: Action) -> Option<PopupResponse> {
         match action {
             Action::FocusNext => {
                 self.focus_next();
-                Some(EventProcessResult::Handled)
+                Some(PopupResponse::keep(ComponentRequest::Handled))
             }
             Action::FocusPrevious => {
                 self.focus_previous();
-                Some(EventProcessResult::Handled)
+                Some(PopupResponse::keep(ComponentRequest::Handled))
             }
             Action::FocusLeft => {
                 self.focus_left();
-                Some(EventProcessResult::Handled)
+                Some(PopupResponse::keep(ComponentRequest::Handled))
             }
             Action::FocusRight => {
                 self.focus_right();
-                Some(EventProcessResult::Handled)
+                Some(PopupResponse::keep(ComponentRequest::Handled))
             }
             Action::FocusDown => {
                 self.focus_down();
-                Some(EventProcessResult::Handled)
+                Some(PopupResponse::keep(ComponentRequest::Handled))
             }
             Action::FocusUp => {
                 self.focus_up();
-                Some(EventProcessResult::Handled)
+                Some(PopupResponse::keep(ComponentRequest::Handled))
             }
             Action::MoveFocusedDate(days) => {
                 self.move_focused_date(days);
-                Some(EventProcessResult::Handled)
+                Some(PopupResponse::keep(ComponentRequest::Handled))
             }
             Action::MoveFocusedMonth(months) => {
                 self.move_focused_month(months);
-                Some(EventProcessResult::Handled)
+                Some(PopupResponse::keep(ComponentRequest::Handled))
             }
             Action::Confirm => self.confirm(),
-            Action::Cancel => Some(EventProcessResult::Canceled),
+            Action::Cancel => Some(PopupResponse::close(ComponentRequest::Handled)),
             Action::CloseCalendar => {
                 self.focused_field = FocusField::CalendarButton;
-                Some(EventProcessResult::Handled)
+                Some(PopupResponse::keep(ComponentRequest::Handled))
             }
             Action::InputKey(field, key) => {
                 self.textarea_mut(field).input(Self::textarea_input(key));
-                Some(EventProcessResult::Handled)
+                Some(PopupResponse::keep(ComponentRequest::Handled))
             }
         }
     }
@@ -314,25 +308,25 @@ impl<'a> DatePickerPopupComponent<'a> {
         }
     }
 
-    fn confirm(&mut self) -> Option<EventProcessResult> {
+    fn confirm(&mut self) -> Option<PopupResponse> {
         match self.focused_field {
             FocusField::Date(_) => {
                 let Some(date) = self.input_date() else {
-                    return Some(EventProcessResult::Handled);
+                    return Some(PopupResponse::keep(ComponentRequest::Handled));
                 };
                 self.selected_date = Some(date);
                 (self.observer)(date);
-                Some(EventProcessResult::Entered)
+                Some(PopupResponse::close(ComponentRequest::Handled))
             }
             FocusField::CalendarButton => {
                 self.open_calendar();
-                Some(EventProcessResult::Handled)
+                Some(PopupResponse::keep(ComponentRequest::Handled))
             }
             FocusField::Calendar => {
                 self.apply_calendar_date();
-                Some(EventProcessResult::Handled)
+                Some(PopupResponse::keep(ComponentRequest::Handled))
             }
-            FocusField::Cancel => Some(EventProcessResult::Canceled),
+            FocusField::Cancel => Some(PopupResponse::close(ComponentRequest::Handled)),
         }
     }
 
@@ -539,7 +533,13 @@ mod tests {
 
         let result = component.process_event(key_event(KeyCode::Enter));
 
-        assert!(matches!(result, Some(EventProcessResult::Handled)));
+        assert!(matches!(
+            result,
+            Some(PopupResponse {
+                request: ComponentRequest::Handled,
+                keep: true
+            })
+        ));
         assert_eq!(component.focused_field, FocusField::Calendar);
         assert_eq!(
             component.focused_date,
@@ -654,7 +654,13 @@ mod tests {
 
         let result = component.process_event(key_event(KeyCode::Enter));
 
-        assert!(matches!(result, Some(EventProcessResult::Handled)));
+        assert!(matches!(
+            result,
+            Some(PopupResponse {
+                request: ComponentRequest::Handled,
+                keep: true
+            })
+        ));
         assert_eq!(component.focused_field, FocusField::CalendarButton);
         assert_eq!(textarea_text(&component.year_textarea), "2026");
         assert_eq!(textarea_text(&component.month_textarea), "03");
@@ -672,7 +678,13 @@ mod tests {
 
             let result = component.process_event(key_event(code));
 
-            assert!(matches!(result, Some(EventProcessResult::Handled)));
+            assert!(matches!(
+                result,
+                Some(PopupResponse {
+                    request: ComponentRequest::Handled,
+                    keep: true
+                })
+            ));
             assert_eq!(component.focused_field, FocusField::CalendarButton);
             assert_eq!(textarea_text(&component.year_textarea), "2026");
             assert_eq!(textarea_text(&component.month_textarea), "02");
@@ -694,7 +706,13 @@ mod tests {
 
         let result = component.process_event(key_event(KeyCode::Enter));
 
-        assert!(matches!(result, Some(EventProcessResult::Entered)));
+        assert!(matches!(
+            result,
+            Some(PopupResponse {
+                request: ComponentRequest::Handled,
+                keep: false
+            })
+        ));
         assert_eq!(
             *selected.borrow(),
             Some(local_datetime("2026-04-30T00:00:00+09:00"))
@@ -712,7 +730,13 @@ mod tests {
 
         let result = component.process_event(key_event(KeyCode::Enter));
 
-        assert!(matches!(result, Some(EventProcessResult::Handled)));
+        assert!(matches!(
+            result,
+            Some(PopupResponse {
+                request: ComponentRequest::Handled,
+                keep: true
+            })
+        ));
         assert_eq!(*selected.borrow(), None);
     }
 
@@ -724,7 +748,13 @@ mod tests {
 
         let result = component.process_event(key_event(KeyCode::Enter));
 
-        assert!(matches!(result, Some(EventProcessResult::Canceled)));
+        assert!(matches!(
+            result,
+            Some(PopupResponse {
+                request: ComponentRequest::Handled,
+                keep: false
+            })
+        ));
         assert_eq!(*selected.borrow(), None);
     }
 
@@ -734,7 +764,13 @@ mod tests {
 
         let result = component.process_event(key_event(KeyCode::Char('q')));
 
-        assert!(matches!(result, Some(EventProcessResult::Handled)));
+        assert!(matches!(
+            result,
+            Some(PopupResponse {
+                request: ComponentRequest::Handled,
+                keep: true
+            })
+        ));
         assert!(textarea_text(&component.year_textarea).contains('q'));
     }
 
@@ -747,7 +783,13 @@ mod tests {
 
         let result = component.process_event(key_event(KeyCode::Char('q')));
 
-        assert!(matches!(result, Some(EventProcessResult::Canceled)));
+        assert!(matches!(
+            result,
+            Some(PopupResponse {
+                request: ComponentRequest::Handled,
+                keep: false
+            })
+        ));
     }
 
     #[test]
@@ -756,7 +798,13 @@ mod tests {
 
         let result = component.process_event(key_event(KeyCode::Tab));
 
-        assert!(matches!(result, Some(EventProcessResult::Handled)));
+        assert!(matches!(
+            result,
+            Some(PopupResponse {
+                request: ComponentRequest::Handled,
+                keep: true
+            })
+        ));
     }
 
     #[test]

@@ -2,13 +2,8 @@ use ratatui::style::{Modifier, Style};
 use ratatui_textarea::{Input, Key, TextArea};
 
 use super::widget::NumberInputPopupWidget;
+use crate::components::{ComponentRequest, PopupResponse};
 use crate::platform::input::{InputEvent, KeyCode, KeyEvent};
-
-pub enum EventProcessResult {
-    Entered,
-    Canceled,
-    Handled,
-}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Action {
@@ -46,7 +41,7 @@ impl<'a> NumberInputPopupComponent<'a> {
         }
     }
 
-    pub fn process_event(&mut self, event: InputEvent) -> Option<EventProcessResult> {
+    pub fn process_event(&mut self, event: InputEvent) -> Option<PopupResponse> {
         let InputEvent::Key(key) = event;
 
         let action = self.interpret_key_event(key)?;
@@ -101,21 +96,21 @@ impl<'a> NumberInputPopupComponent<'a> {
         }
     }
 
-    fn process_action(&mut self, action: Action) -> Option<EventProcessResult> {
+    fn process_action(&mut self, action: Action) -> Option<PopupResponse> {
         match action {
             Action::Confirm => {
                 let Some(value) = parse_value(&self.textarea.lines()[0]) else {
                     self.is_invalid = true;
-                    return Some(EventProcessResult::Handled);
+                    return Some(PopupResponse::keep(ComponentRequest::Handled));
                 };
                 (self.observer)(value);
-                Some(EventProcessResult::Entered)
+                Some(PopupResponse::close(ComponentRequest::Handled))
             }
-            Action::Cancel => Some(EventProcessResult::Canceled),
+            Action::Cancel => Some(PopupResponse::close(ComponentRequest::Handled)),
             Action::InputKey(key) => {
                 self.textarea.input(Self::textarea_input(key));
                 self.is_invalid = false;
-                Some(EventProcessResult::Handled)
+                Some(PopupResponse::keep(ComponentRequest::Handled))
             }
         }
     }
@@ -188,7 +183,13 @@ mod tests {
 
         let result = component.process_event(key_event(KeyCode::Enter));
 
-        assert!(matches!(result, Some(EventProcessResult::Entered)));
+        assert!(matches!(
+            result,
+            Some(PopupResponse {
+                request: ComponentRequest::Handled,
+                keep: false
+            })
+        ));
         assert_eq!(*entered.borrow(), Some(Some(2.25)));
     }
 
@@ -200,7 +201,13 @@ mod tests {
 
         let result = component.process_event(key_event(KeyCode::Enter));
 
-        assert!(matches!(result, Some(EventProcessResult::Entered)));
+        assert!(matches!(
+            result,
+            Some(PopupResponse {
+                request: ComponentRequest::Handled,
+                keep: false
+            })
+        ));
         assert_eq!(*entered.borrow(), Some(None));
     }
 
@@ -256,7 +263,13 @@ mod tests {
 
         let result = component.process_event(key_event(KeyCode::Enter));
 
-        assert!(matches!(result, Some(EventProcessResult::Entered)));
+        assert!(matches!(
+            result,
+            Some(PopupResponse {
+                request: ComponentRequest::Handled,
+                keep: false
+            })
+        ));
         assert_eq!(*entered.borrow(), Some(Some(1.0)));
     }
 
@@ -270,7 +283,13 @@ mod tests {
 
         let result = component.process_event(key_event(KeyCode::Enter));
 
-        assert!(matches!(result, Some(EventProcessResult::Entered)));
+        assert!(matches!(
+            result,
+            Some(PopupResponse {
+                request: ComponentRequest::Handled,
+                keep: false
+            })
+        ));
         assert_eq!(*entered.borrow(), Some(Some(0.0)));
     }
 
@@ -282,7 +301,13 @@ mod tests {
 
         let result = component.process_event(key_event(KeyCode::Enter));
 
-        assert!(matches!(result, Some(EventProcessResult::Handled)));
+        assert!(matches!(
+            result,
+            Some(PopupResponse {
+                request: ComponentRequest::Handled,
+                keep: true
+            })
+        ));
         assert!(component.is_invalid);
         assert_eq!(*entered.borrow(), None);
 
@@ -298,7 +323,13 @@ mod tests {
 
             let result = component.process_event(key_event(code));
 
-            assert!(matches!(result, Some(EventProcessResult::Canceled)));
+            assert!(matches!(
+                result,
+                Some(PopupResponse {
+                    request: ComponentRequest::Handled,
+                    keep: false
+                })
+            ));
             assert_eq!(*entered.borrow(), None);
         }
     }

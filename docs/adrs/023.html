@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="ja">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>ADR 23 — popupからAppへの応答の共通化</title>
+    <link rel="stylesheet" href="../assets/doc.css" />
+  </head>
+  <body>
+    <main>
+<h1>23. popupからAppへの応答の共通化</h1>
+<h2 id="status">Status</h2>
+<p><span class="status status--accepted">Accepted</span></p>
+<h2 id="context">Context</h2>
+<p><a href="022.html">ADR 22</a>でIssueとIssue詳細からAppへの要求を<code>ComponentRequest</code>に共通化したが、popupが返す結果の型とその処理は対象外とした。今は8つのpopupがそれぞれ独自の<code>EventProcessResult</code>を返し、<code>AppComponent::process_popup_event</code>がpopupごとにVariantをmatchしている。</p>
+<ul>
+<li>閉じるだけ: <code>SelectBox</code>、<code>DatePicker</code>、<code>NumberInput</code>の確定と取消しは、結果をobserverへ渡し終えており、Appはpopupを下ろすだけである。</li>
+<li>Usecaseの起動: <code>IssuePropertyConflict</code>と<code>RemoteJournalConflict</code>の続行と取消しでは、Appが<code>PopupComponent</code>に持たせた<code>issue_id</code>や<code>journal_id</code>と結果を組み合わせて<code>UsecaseRequest</code>を作る。<code>AttachmentInput</code>の確定では、Appが持つ送り先に応じて、Issueならupload要求を作り、下書きなら下書きに添付を積む。</li>
+<li>画面遷移: <code>IssueSelect</code>の選択と新規作成では、Appがpopupを下ろしてからIssueや下書きの画面に切り替える。</li>
+<li>popupを重ねる: <code>SpentTimeInput</code>の作業分類の選択では、AppがStoreから選択肢を読み、<code>PopupComponent</code>の<code>Weak</code>をobserverに渡して<code>SelectBox</code>を積む。選んだ値は、observerが<code>PopupComponent::SpentTimeInput</code>にmatchして書き戻す。</li>
+</ul>
+<p>popupが何をするかを知っているのはpopup自身なのに、要求の組み立てがAppにある。popupを1つ足すと、結果の型とAppのmatch腕がpopupごとに増える。<code>SpentTimeInput</code>は、自分の入力の一部をAppの<code>PopupComponent</code>の形に頼って受け取っている。</p>
+<h2 id="decision">Decision</h2>
+<h3 id="popupはoptionpopupresponseを返す">popupは<code>Option&lt;PopupResponse&gt;</code>を返す</h3>
+<p>8つのpopupの<code>process_event</code>は、Appへの応答を同じ型で返す。型は<code>component_request.rs</code>に置く。</p>
+<pre><code class="language-rust">pub struct PopupResponse {
+    pub request: ComponentRequest,
+    pub keep: bool,
+}
+</code></pre>
+<p><code>None</code>は今までどおり、popupが入力を使わなかったことを表す。</p>
+<h3 id="効果とpopup-stackの操作を分ける">効果とpopup stackの操作を分ける</h3>
+<p><code>PopupResponse</code>は、Appに起こしてほしい効果と、popup stackの操作を別のフィールドで表す。</p>
+<div class="table-wrap">
+<table>
+<thead>
+<tr><th>フィールド</th><th>表すもの</th><th>Appが行うこと</th></tr>
+</thead>
+<tbody>
+<tr><td><code>request</code></td><td>効果。<a href="022.html">ADR 22</a>と同じ<code>ComponentRequest</code>で、効果がなければ<code>Handled</code></td><td><code>handle_component_request</code>で処理する</td></tr>
+<tr><td><code>keep</code></td><td>応答したpopupをstackに残すか</td><td><code>false</code>なら、効果を処理する前にpopupを下ろす</td></tr>
+</tbody>
+</table>
+</div>
+<p>例えば、Issueを選ぶと選択popupを閉じて画面を移る。作業分類を選ぶときは作業時間のpopupを残し、その上に選択肢を重ねる。</p>
+<p><code>Handled</code>は<code>ComponentRequest</code>に残す。Issue側でも、未処理の入力と、外部への要求を伴わずに処理した入力を区別するためである。</p>
+<h3 id="要求の値はpopupが組み立てる">要求の値はpopupが組み立てる</h3>
+<p>popupは応答を組み立てるのに必要な値を自分で持つ。</p>
+<ul>
+<li>競合popupは、対象の<code>issue_id</code>や<code>journal_id</code>を持ち、続行と取消しの<code>UsecaseRequest</code>を返す。</li>
+<li><code>AttachmentInput</code>は、開く側から送り先を受け取る。Issueが送り先ならupload要求を返し、下書きが送り先なら開く側が渡したobserverで下書きに積む。</li>
+<li><code>IssueSelect</code>は、選択と新規作成を<code>NavigationRequest</code>で返す。入力に伴うページ取得はUsecase要求として返し、生成時の取得処理は変えない。</li>
+</ul>
+<h3 id="spenttimeinputは作業分類の選択を自分で持つ"><code>SpentTimeInput</code>は作業分類の選択を自分で持つ</h3>
+<p><code>SpentTimeInput</code>は、選んだ作業分類を自分と共有する場所に持ち、作業分類の<code>SelectBox</code>を自分で組み立てて<code>PopupRequest::SelectBox</code>として返す。observerはその共有の場所に書き、<code>PopupComponent</code>にはmatchしない。<code>SpentTimeInput</code>はAppの<code>PopupComponent</code>の形を知らずに選択の結果を受け取れる。</p>
+<h3 id="対象外">対象外</h3>
+<ul>
+<li><code>FocusState</code>の構成と戻り値</li>
+<li>起動時に<code>IssueSelect</code>を開く処理と、<code>update</code>で競合popupを開く処理</li>
+</ul>
+<h2 id="rationale">Rationale</h2>
+<p>popupが応答の値を組み立てると、Appはpopupの種類を見ずに、<code>keep</code>と要求の種類だけで処理できる。popupを足しても、Appのpopup処理の分岐は増えない。</p>
+<p>効果と<code>keep</code>を分けるのは、2つが独立に組み合わさるためである。閉じるかどうかを<code>ComponentRequest</code>のVariantに含めると、効果の種類ごとに閉じる版と残す版が要る。</p>
+<p><code>SpentTimeInput</code>の選択を<code>PopupComponent</code>から切り離すのは、Appの<code>PopupComponent</code>をobserverが知る今の形では、<code>SpentTimeInput</code>が自分で<code>SelectBox</code>を組み立てられないためである。</p>
+<h2 id="consequences">Consequences</h2>
+<ul>
+<li><code>process_popup_event</code>のmatchは、最前面のpopupに入力を渡す部分を除いて、popupの種類によらない1つの処理になる。</li>
+<li>popupごとの<code>EventProcessResult</code>と、その型をAppでimportする記述がなくなる。</li>
+<li>競合popupの<code>issue_id</code>や<code>journal_id</code>、<code>AttachmentInput</code>の送り先が、<code>PopupComponent</code>のVariantからpopupのComponentへ移る。</li>
+<li><code>SpentTimeInput</code>はStoreから作業分類の選択肢を読む。Appの<code>create_spent_time_input_popup_component</code>はなくなる。</li>
+<li>popupが<code>ComponentRequest</code>に依存し、<code>AttachmentInput</code>の下書き向けのobserverのように、開く側がpopupの確定後の処理を渡す形が増える。</li>
+</ul>
+<h2 id="alternatives-considered">Alternatives Considered</h2>
+<ul>
+<li>popupの戻り値を<code>ComponentRequest</code>だけにし、閉じるかを<code>Close</code>のようなVariantで表す: 型は1つで済むが、閉じてUsecaseを起動するような組み合わせを表すには、要求を入れ子にするか、効果ごとに閉じる版を足す必要がある。採用しない。</li>
+<li>popupに<code>RequestSink</code>を渡し、Usecaseの起動要求を直接書かせる: 競合popupの詰め替えはなくなるが、<a href="015.html">ADR 15</a>で決めた、要求を発行できる入口の範囲が広がる。画面遷移とpopupの積み下ろしは<code>RequestSink</code>で表せず、戻り値も残る。採用しない。</li>
+<li><code>SpentTimeInput</code>の選択を今の<code>PopupComponent</code>経由のまま残す: 変更は小さいが、作業分類の<code>SelectBox</code>の組み立てだけがAppに残り、popupがpopupを重ねる応答を共通の型で表せない。採用しない。</li>
+</ul>
+    </main>
+  </body>
+</html>

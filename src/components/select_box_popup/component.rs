@@ -1,13 +1,8 @@
+use crate::components::{ComponentRequest, PopupResponse};
 use crate::i18n::tr;
 use crate::platform::input::{InputEvent, KeyCode};
 
 use super::SelectBoxPopupWidget;
-
-pub enum EventProcessResult {
-    Entered,
-    Quited,
-    Handled,
-}
 
 pub struct SelectBoxPopupComponent<'a> {
     items: Vec<(Option<u32>, String)>,
@@ -49,27 +44,27 @@ impl<'a> SelectBoxPopupComponent<'a> {
         self
     }
 
-    pub fn process_event(&mut self, event: InputEvent) -> Option<EventProcessResult> {
+    pub fn process_event(&mut self, event: InputEvent) -> Option<PopupResponse> {
         let InputEvent::Key(key) = event;
         match key.code {
             KeyCode::Char('j') => {
                 if self.focused_index + 1 < self.items.len() {
                     self.focused_index += 1;
                 }
-                Some(EventProcessResult::Handled)
+                Some(PopupResponse::keep(ComponentRequest::Handled))
             }
             KeyCode::Char('k') => {
                 if self.focused_index > 0 {
                     self.focused_index -= 1;
                 }
-                Some(EventProcessResult::Handled)
+                Some(PopupResponse::keep(ComponentRequest::Handled))
             }
             KeyCode::Enter => {
                 let (id, _) = self.items[self.focused_index];
                 (self.observer)(id);
-                Some(EventProcessResult::Entered)
+                Some(PopupResponse::close(ComponentRequest::Handled))
             }
-            KeyCode::Char('q') => Some(EventProcessResult::Quited),
+            KeyCode::Char('q') => Some(PopupResponse::close(ComponentRequest::Handled)),
             _ => None,
         }
     }
@@ -181,7 +176,13 @@ mod tests {
 
         let result = component.process_event(key_event(KeyCode::Char('j')));
 
-        assert!(matches!(result, Some(EventProcessResult::Handled)));
+        assert!(matches!(
+            result,
+            Some(PopupResponse {
+                request: ComponentRequest::Handled,
+                keep: true
+            })
+        ));
         assert_eq!(component.create_widget().focused_index, 1);
     }
 
@@ -193,7 +194,13 @@ mod tests {
 
         let result = component.process_event(key_event(KeyCode::Char('j')));
 
-        assert!(matches!(result, Some(EventProcessResult::Handled)));
+        assert!(matches!(
+            result,
+            Some(PopupResponse {
+                request: ComponentRequest::Handled,
+                keep: true
+            })
+        ));
         assert_eq!(component.create_widget().focused_index, 2);
     }
 
@@ -205,7 +212,13 @@ mod tests {
 
         let result = component.process_event(key_event(KeyCode::Char('k')));
 
-        assert!(matches!(result, Some(EventProcessResult::Handled)));
+        assert!(matches!(
+            result,
+            Some(PopupResponse {
+                request: ComponentRequest::Handled,
+                keep: true
+            })
+        ));
         assert_eq!(component.create_widget().focused_index, 1);
     }
 
@@ -217,7 +230,13 @@ mod tests {
 
         let result = component.process_event(key_event(KeyCode::Char('k')));
 
-        assert!(matches!(result, Some(EventProcessResult::Handled)));
+        assert!(matches!(
+            result,
+            Some(PopupResponse {
+                request: ComponentRequest::Handled,
+                keep: true
+            })
+        ));
         assert_eq!(component.create_widget().focused_index, 0);
     }
 
@@ -229,7 +248,13 @@ mod tests {
             component_with_observer(1, false, selected_id.clone(), selected_dispatcher.clone());
         let result = component.process_event(key_event(KeyCode::Enter));
 
-        assert!(matches!(result, Some(EventProcessResult::Entered)));
+        assert!(matches!(
+            result,
+            Some(PopupResponse {
+                request: ComponentRequest::Handled,
+                keep: false
+            })
+        ));
         assert_eq!(*selected_id.borrow(), Some(Some(2)));
         assert!(selected_dispatcher.borrow().is_none());
         assert_eq!(component.create_widget().focused_index, 1);
@@ -244,8 +269,20 @@ mod tests {
         let move_result = component.process_event(key_event(KeyCode::Char('k')));
         let result = component.process_event(key_event(KeyCode::Enter));
 
-        assert!(matches!(move_result, Some(EventProcessResult::Handled)));
-        assert!(matches!(result, Some(EventProcessResult::Entered)));
+        assert!(matches!(
+            move_result,
+            Some(PopupResponse {
+                request: ComponentRequest::Handled,
+                keep: true
+            })
+        ));
+        assert!(matches!(
+            result,
+            Some(PopupResponse {
+                request: ComponentRequest::Handled,
+                keep: false
+            })
+        ));
         assert_eq!(*selected_id.borrow(), Some(None));
         assert!(selected_dispatcher.borrow().is_none());
         assert_eq!(component.create_widget().focused_index, 0);
@@ -259,7 +296,13 @@ mod tests {
 
         let result = component.process_event(key_event(KeyCode::Char('j')));
 
-        assert!(matches!(result, Some(EventProcessResult::Handled)));
+        assert!(matches!(
+            result,
+            Some(PopupResponse {
+                request: ComponentRequest::Handled,
+                keep: true
+            })
+        ));
     }
 
     #[test]
@@ -270,7 +313,13 @@ mod tests {
 
         let result = component.process_event(key_event(KeyCode::Char('q')));
 
-        assert!(matches!(result, Some(EventProcessResult::Quited)));
+        assert!(matches!(
+            result,
+            Some(PopupResponse {
+                request: ComponentRequest::Handled,
+                keep: false
+            })
+        ));
         assert_eq!(component.create_widget().focused_index, 1);
     }
 }

@@ -1,9 +1,11 @@
 use ratatui::layout::{Position, Rect, Size};
 
+use crate::components::{ComponentRequest, PopupResponse};
 use crate::entities::IssueAggregate;
 use crate::i18n::tr;
 use crate::platform::input::InputEvent;
-use crate::vos::{EntityIdValue, IssuePropertyDiff};
+use crate::usecases::UsecaseRequest;
+use crate::vos::{EntityIdValue, IssueId, IssuePropertyDiff};
 use crate::widgets::{VerticalScrollWidget, VerticalScrollWidgetState};
 
 use super::focus_state::{EventProcessResult as RawEventProcessResult, FocusState, FocusTarget};
@@ -11,13 +13,8 @@ use super::widget::{
     IssuePropertyConflictFocus, IssuePropertyConflictRow, IssuePropertyConflictWidget,
 };
 
-pub enum EventProcessResult {
-    Canceled,
-    Continued { diffs: Vec<IssuePropertyDiff> },
-    Handled,
-}
-
 pub struct IssuePropertyConflictComponent {
+    issue_id: IssueId,
     server_issue: IssueAggregate,
     diffs: Vec<IssuePropertyDiff>,
     selected_choices: Vec<IssuePropertyConflictFocus>,
@@ -26,12 +23,17 @@ pub struct IssuePropertyConflictComponent {
 }
 
 impl IssuePropertyConflictComponent {
-    /// サーバーの現在値と競合解決対象の差分からComponentを作成する。
+    /// `issue_id`のuploadで競合した、サーバーの現在値と競合解決対象の差分からComponentを作成する。
     ///
     /// 渡された差分は、サーバー現在値からローカル編集後値へ変更する候補として扱う。
-    pub fn new(server_issue: IssueAggregate, diffs: Vec<IssuePropertyDiff>) -> Self {
+    pub fn new(
+        issue_id: IssueId,
+        server_issue: IssueAggregate,
+        diffs: Vec<IssuePropertyDiff>,
+    ) -> Self {
         let selected_choices = vec![IssuePropertyConflictFocus::After; diffs.len()];
         Self {
+            issue_id,
             server_issue,
             focus_state: FocusState::new(diffs.len()),
             vertical_scroll_state: VerticalScrollWidgetState::new(),
@@ -46,8 +48,12 @@ impl IssuePropertyConflictComponent {
         self.vertical_scroll_state.update(cursor, area.height);
     }
 
-    /// キーイベントを処理し、popupの終了や続行が必要な場合は結果を返す。
-    pub fn process_event(&mut self, event: InputEvent) -> Option<EventProcessResult> {
+    pub fn issue_id(&self) -> IssueId {
+        self.issue_id
+    }
+
+    /// キーイベントを処理し、取消しと続行ではuploadの再開か中止を要求してpopupを閉じる。
+    pub fn process_event(&mut self, event: InputEvent) -> Option<PopupResponse> {
         self.focus_state
             .process_event(event)
             .map(|result| match result {
@@ -55,13 +61,18 @@ impl IssuePropertyConflictComponent {
                     if let Some(selected_choice) = self.selected_choices.get_mut(row_index) {
                         *selected_choice = choice;
                     }
-                    EventProcessResult::Handled
+                    PopupResponse::keep(ComponentRequest::Handled)
                 }
-                RawEventProcessResult::Canceled => EventProcessResult::Canceled,
-                RawEventProcessResult::Continued => EventProcessResult::Continued {
-                    diffs: self.resolved_diffs(),
-                },
-                RawEventProcessResult::Handled => EventProcessResult::Handled,
+                RawEventProcessResult::Canceled => PopupResponse::close(ComponentRequest::Usecase(
+                    UsecaseRequest::CancelIssueUpload { id: self.issue_id },
+                )),
+                RawEventProcessResult::Continued => PopupResponse::close(
+                    ComponentRequest::Usecase(UsecaseRequest::ContinueIssueUpload {
+                        id: self.issue_id,
+                        selected_local_diffs: self.resolved_diffs(),
+                    }),
+                ),
+                RawEventProcessResult::Handled => PopupResponse::keep(ComponentRequest::Handled),
             })
     }
 
@@ -314,7 +325,7 @@ mod tests {
         let mut server_issue =
             sample_issue_aggregate(1, "server subject", 1.into(), None, None, None, 0);
         server_issue.issue.description = "server body".to_string();
-        IssuePropertyConflictComponent::new(server_issue, diffs)
+        IssuePropertyConflictComponent::new(IssueId::new(1), server_issue, diffs)
     }
 
     #[test]
@@ -361,7 +372,10 @@ mod tests {
 
         assert!(matches!(
             component.process_event(key_event(KeyCode::Char('j'))),
-            Some(EventProcessResult::Handled)
+            Some(PopupResponse {
+                request: ComponentRequest::Handled,
+                keep: true
+            })
         ));
         component.update(AREA);
         assert_eq!(
@@ -371,7 +385,10 @@ mod tests {
 
         assert!(matches!(
             component.process_event(key_event(KeyCode::Char('k'))),
-            Some(EventProcessResult::Handled)
+            Some(PopupResponse {
+                request: ComponentRequest::Handled,
+                keep: true
+            })
         ));
         component.update(AREA);
         assert_eq!(
@@ -387,7 +404,10 @@ mod tests {
 
         assert!(matches!(
             component.process_event(key_event(KeyCode::Char('l'))),
-            Some(EventProcessResult::Handled)
+            Some(PopupResponse {
+                request: ComponentRequest::Handled,
+                keep: true
+            })
         ));
         component.update(AREA);
         assert_eq!(
@@ -397,7 +417,10 @@ mod tests {
 
         assert!(matches!(
             component.process_event(key_event(KeyCode::Char('h'))),
-            Some(EventProcessResult::Handled)
+            Some(PopupResponse {
+                request: ComponentRequest::Handled,
+                keep: true
+            })
         ));
         component.update(AREA);
         assert_eq!(
@@ -413,15 +436,28 @@ mod tests {
         component.process_event(key_event(KeyCode::Char('l')));
         let result = component.process_event(key_event(KeyCode::Enter));
 
-        assert!(matches!(result, Some(EventProcessResult::Handled)));
+        assert!(matches!(
+            result,
+            Some(PopupResponse {
+                request: ComponentRequest::Handled,
+                keep: true
+            })
+        ));
         component.process_event(key_event(KeyCode::Char('j')));
         component.process_event(key_event(KeyCode::Char('j')));
 
-        let Some(EventProcessResult::Continued { diffs }) =
-            component.process_event(key_event(KeyCode::Enter))
+        let Some(PopupResponse {
+            request:
+                ComponentRequest::Usecase(UsecaseRequest::ContinueIssueUpload {
+                    id,
+                    selected_local_diffs: diffs,
+                }),
+            keep: false,
+        }) = component.process_event(key_event(KeyCode::Enter))
         else {
             panic!("continue should return selected diffs");
         };
+        assert_eq!(id, IssueId::new(1));
         assert_eq!(
             diffs,
             vec![IssuePropertyDiff::Description(IssueDescriptionDiff {
@@ -458,7 +494,7 @@ mod tests {
 
         assert!(matches!(
             component.process_event(key_event(KeyCode::Char('q'))),
-            Some(EventProcessResult::Canceled)
+            Some(PopupResponse { request: ComponentRequest::Usecase(UsecaseRequest::CancelIssueUpload { id }), keep: false }) if id == IssueId::new(1)
         ));
 
         component.process_event(key_event(KeyCode::Char('j')));
@@ -466,7 +502,7 @@ mod tests {
         component.process_event(key_event(KeyCode::Char('h')));
         assert!(matches!(
             component.process_event(key_event(KeyCode::Enter)),
-            Some(EventProcessResult::Canceled)
+            Some(PopupResponse { request: ComponentRequest::Usecase(UsecaseRequest::CancelIssueUpload { id }), keep: false }) if id == IssueId::new(1)
         ));
     }
 
@@ -480,9 +516,18 @@ mod tests {
         component.process_event(key_event(KeyCode::Char('j')));
         let result = component.process_event(key_event(KeyCode::Enter));
 
-        let Some(EventProcessResult::Continued { diffs }) = result else {
+        let Some(PopupResponse {
+            request:
+                ComponentRequest::Usecase(UsecaseRequest::ContinueIssueUpload {
+                    id,
+                    selected_local_diffs: diffs,
+                }),
+            keep: false,
+        }) = result
+        else {
             panic!("continue should return selected diffs");
         };
+        assert_eq!(id, IssueId::new(1));
         assert_eq!(
             diffs,
             vec![IssuePropertyDiff::Description(IssueDescriptionDiff {

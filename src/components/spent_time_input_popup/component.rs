@@ -1,20 +1,17 @@
+use std::cell::Cell;
+use std::rc::Rc;
+
 use ratatui::layout::Position;
 use ratatui::style::{Modifier, Style};
 use ratatui_textarea::{Input, Key, TextArea};
 
+use crate::components::{ComponentRequest, PopupRequest, PopupResponse};
 use crate::i18n::tr;
 use crate::platform::input::{InputEvent, KeyCode, KeyEvent};
 use crate::stores::Store;
-use crate::vos::TimeEntityActivityId;
+use crate::vos::{EntityIdValue, TimeEntityActivityId};
 
 use super::widget::SpentTimeInputPopupWidget;
-
-pub enum EventProcessResult {
-    Submited,
-    OpenTimeEntityActivitiesPopup,
-    Quited,
-    Handled,
-}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FocusField {
@@ -47,7 +44,8 @@ enum Action {
 }
 
 pub struct SpentTimeInputPopupComponent<'a> {
-    activity_id: TimeEntityActivityId,
+    /// 作業分類の`SelectBox`のobserverと共有する。
+    activity_id: Rc<Cell<TimeEntityActivityId>>,
     // AppComponentがこのstructを保持するためTextareaを'statisで持つ。
     // enum PopupComponentの定義を参照。
     hours_textarea: TextArea<'a>,
@@ -77,7 +75,7 @@ impl<'a> SpentTimeInputPopupComponent<'a> {
             .0;
 
         Self {
-            activity_id: *activity_id,
+            activity_id: Rc::new(Cell::new(*activity_id)),
             hours_textarea,
             memo_textarea,
             focused_field: FocusField::Activity,
@@ -85,14 +83,16 @@ impl<'a> SpentTimeInputPopupComponent<'a> {
         }
     }
 
-    pub fn process_event(&mut self, event: InputEvent) -> Option<EventProcessResult> {
+    pub fn process_event(&mut self, event: InputEvent, store: &Store) -> Option<PopupResponse> {
         let InputEvent::Key(key) = event;
         let action = self.interpret_key_event(key);
-        self.process_action(action)
+        self.process_action(action, store)
     }
 
     pub fn create_widget<'b>(&'b self, store: &'b Store) -> SpentTimeInputPopupWidget<'b> {
-        let activity = store.get_time_entity_activities().get(&self.activity_id);
+        let activity = store
+            .get_time_entity_activities()
+            .get(&self.activity_id.get());
         SpentTimeInputPopupWidget::new(
             activity.map(|act| act.name.as_str()).unwrap_or(""),
             &self.hours_textarea,
@@ -117,10 +117,6 @@ impl<'a> SpentTimeInputPopupComponent<'a> {
             // ratatui_textarea::TextAreaが表示するカーソルをそのまま使用する
             _ => None,
         }
-    }
-
-    pub fn on_time_entity_activity_selected(&mut self, id: TimeEntityActivityId) {
-        self.activity_id = id;
     }
 
     fn interpret_key_event(&self, key: KeyEvent) -> Option<Action> {
@@ -166,25 +162,29 @@ impl<'a> SpentTimeInputPopupComponent<'a> {
         }
     }
 
-    fn process_action(&mut self, action: Option<Action>) -> Option<EventProcessResult> {
+    fn process_action(&mut self, action: Option<Action>, store: &Store) -> Option<PopupResponse> {
+        let handled = Some(PopupResponse::keep(ComponentRequest::Handled));
         match action {
-            Some(Action::Quit) => Some(EventProcessResult::Quited),
+            Some(Action::Quit) => Some(PopupResponse::close(ComponentRequest::Handled)),
             Some(Action::Focus(field)) => {
                 self.focus(field);
-                Some(EventProcessResult::Handled)
+                handled
             }
-            Some(Action::NoOpNavigation) => Some(EventProcessResult::Handled),
+            Some(Action::NoOpNavigation) => handled,
             Some(Action::Confirm) => match self.focused_field {
-                FocusField::Activity => Some(EventProcessResult::OpenTimeEntityActivitiesPopup),
+                FocusField::Activity => Some(PopupResponse::keep(ComponentRequest::Popup(
+                    self.activity_select_box(store),
+                ))),
                 FocusField::Hours => {
                     self.toggle_input_mode(EditableField::Hours);
-                    Some(EventProcessResult::Handled)
+                    handled
                 }
                 FocusField::Memo => {
                     self.toggle_input_mode(EditableField::Memo);
-                    Some(EventProcessResult::Handled)
+                    handled
                 }
-                FocusField::Submit => Some(EventProcessResult::Submited),
+                // FIXME: Storeの更新
+                FocusField::Submit => Some(PopupResponse::close(ComponentRequest::Handled)),
             },
             Some(Action::InputKey(key)) => {
                 match self.input_mode {
@@ -196,9 +196,33 @@ impl<'a> SpentTimeInputPopupComponent<'a> {
                     }
                     InputMode::Navigating => {}
                 }
-                Some(EventProcessResult::Handled)
+                handled
             }
             None => None,
+        }
+    }
+
+    /// 選んだ作業分類を`activity_id`に書き戻す。今の選択ではなく既定の作業分類にfocusする。
+    fn activity_select_box(&self, store: &Store) -> PopupRequest {
+        let activities = store.get_time_entity_activities();
+        let items = activities
+            .iter()
+            .map(|(id, activity)| (id.get(), activity.name.clone()))
+            .collect::<Vec<_>>();
+        let focused_index = activities
+            .values()
+            .position(|activity| activity.is_default)
+            .unwrap_or(0);
+        let activity_id = Rc::clone(&self.activity_id);
+        PopupRequest::SelectBox {
+            items,
+            focused_index,
+            include_none: false,
+            observer: Box::new(move |selected| {
+                if let Some(id) = selected {
+                    activity_id.set(TimeEntityActivityId::new(id));
+                }
+            }),
         }
     }
 
@@ -277,7 +301,7 @@ impl<'a> SpentTimeInputPopupComponent<'a> {
 mod tests {
     use super::*;
     use crate::platform::input::KeyModifiers;
-    use crate::test_support::sync_sample_masters;
+    use crate::test_support::{render_snapshot, sync_sample_masters};
     use ratatui::buffer::Buffer;
     use ratatui::layout::Rect;
     use ratatui::widgets::Widget;
@@ -296,6 +320,26 @@ mod tests {
         InputEvent::Key(KeyEvent::new(code, modifiers))
     }
 
+    fn is_handled(response: &Option<PopupResponse>) -> bool {
+        matches!(
+            response,
+            Some(PopupResponse {
+                request: ComponentRequest::Handled,
+                keep: true,
+            })
+        )
+    }
+
+    fn is_closed(response: &Option<PopupResponse>) -> bool {
+        matches!(
+            response,
+            Some(PopupResponse {
+                request: ComponentRequest::Handled,
+                keep: false,
+            })
+        )
+    }
+
     fn render_widget_text(
         widget: SpentTimeInputPopupWidget<'_>,
         width: u16,
@@ -310,37 +354,97 @@ mod tests {
             .collect()
     }
 
+    /// 作業分類の`SelectBox`を開き、そのobserverに`selected`を渡す。
+    fn select_activity(
+        component: &mut SpentTimeInputPopupComponent<'_>,
+        store: &Store,
+        selected: Option<u32>,
+    ) {
+        let Some(PopupResponse {
+            request: ComponentRequest::Popup(PopupRequest::SelectBox { mut observer, .. }),
+            ..
+        }) = component.process_event(key_event(KeyCode::Enter), store)
+        else {
+            panic!("Enter on activity should open a select box");
+        };
+        observer(selected);
+    }
+
     #[test]
     fn new_selects_default_activity_and_focuses_activity() {
         let store = store_with_time_entity_activities();
-        let default_activity_id = store
-            .get_time_entity_activities()
-            .iter()
-            .find(|(_, activity)| activity.is_default)
-            .or(store.get_time_entity_activities().iter().next())
-            .map(|(id, _)| *id)
-            .unwrap();
 
         let component = SpentTimeInputPopupComponent::new(&store);
 
-        assert_eq!(component.activity_id, default_activity_id);
+        // sample_time_entity_activitiesでは「設計」が既定
+        render_snapshot(
+            "spent_time_input_popup_default_activity",
+            60,
+            20,
+            component.create_widget(&store),
+        );
         assert_eq!(component.focused_field, FocusField::Activity);
         assert_eq!(component.input_mode, InputMode::Navigating);
     }
 
     #[test]
-    fn enter_on_activity_requests_open_time_entity_activities_popup() {
+    fn enter_on_activity_opens_select_box_on_default_activity_over_this_popup() {
         let store = store_with_time_entity_activities();
         let mut component = SpentTimeInputPopupComponent::new(&store);
 
-        let result = component.process_event(key_event(KeyCode::Enter));
+        let response = component.process_event(key_event(KeyCode::Enter), &store);
 
-        assert!(matches!(
-            result,
-            Some(EventProcessResult::OpenTimeEntityActivitiesPopup)
-        ));
+        let Some(PopupResponse {
+            request:
+                ComponentRequest::Popup(PopupRequest::SelectBox {
+                    items,
+                    focused_index,
+                    include_none,
+                    ..
+                }),
+            keep,
+        }) = response
+        else {
+            panic!("Enter on activity should open a select box");
+        };
+        assert!(keep);
+        assert!(!include_none);
+        assert_eq!(items.len(), 3);
+        assert_eq!(items[focused_index].1, "設計");
         assert_eq!(component.focused_field, FocusField::Activity);
         assert_eq!(component.input_mode, InputMode::Navigating);
+    }
+
+    #[test]
+    fn choosing_activity_in_select_box_changes_displayed_activity() {
+        let store = store_with_time_entity_activities();
+        let mut component = SpentTimeInputPopupComponent::new(&store);
+
+        select_activity(&mut component, &store, Some(2));
+
+        // sample_time_entity_activitiesではid 2が「実装」
+        render_snapshot(
+            "spent_time_input_popup_selected_activity",
+            60,
+            20,
+            component.create_widget(&store),
+        );
+    }
+
+    #[test]
+    fn empty_selection_keeps_displayed_activity() {
+        let store = store_with_time_entity_activities();
+        let mut component = SpentTimeInputPopupComponent::new(&store);
+        select_activity(&mut component, &store, Some(2));
+
+        select_activity(&mut component, &store, None);
+
+        render_snapshot(
+            "spent_time_input_popup_activity_after_empty_selection",
+            60,
+            20,
+            component.create_widget(&store),
+        );
     }
 
     #[test]
@@ -348,10 +452,10 @@ mod tests {
         let store = store_with_time_entity_activities();
         let mut component = SpentTimeInputPopupComponent::new(&store);
 
-        let result = component.process_event(InputEvent::Key(KeyEvent::new(
-            KeyCode::Char('x'),
-            KeyModifiers::none(),
-        )));
+        let result = component.process_event(
+            InputEvent::Key(KeyEvent::new(KeyCode::Char('x'), KeyModifiers::none())),
+            &store,
+        );
 
         assert!(result.is_none());
         assert_eq!(component.focused_field, FocusField::Activity);
@@ -384,54 +488,46 @@ mod tests {
         let store = store_with_time_entity_activities();
         let mut component = SpentTimeInputPopupComponent::new(&store);
 
-        assert!(matches!(
-            component.process_event(key_event(KeyCode::Char('l'))),
-            Some(EventProcessResult::Handled)
+        assert!(is_handled(
+            &component.process_event(key_event(KeyCode::Char('l')), &store)
         ));
         assert_eq!(component.focused_field, FocusField::Hours);
 
-        assert!(matches!(
-            component.process_event(key_event(KeyCode::Char('j'))),
-            Some(EventProcessResult::Handled)
+        assert!(is_handled(
+            &component.process_event(key_event(KeyCode::Char('j')), &store)
         ));
         assert_eq!(component.focused_field, FocusField::Memo);
 
-        assert!(matches!(
-            component.process_event(key_event(KeyCode::Char('j'))),
-            Some(EventProcessResult::Handled)
+        assert!(is_handled(
+            &component.process_event(key_event(KeyCode::Char('j')), &store)
         ));
         assert_eq!(component.focused_field, FocusField::Submit);
 
-        assert!(matches!(
-            component.process_event(key_event(KeyCode::Char('j'))),
-            Some(EventProcessResult::Handled)
+        assert!(is_handled(
+            &component.process_event(key_event(KeyCode::Char('j')), &store)
         ));
         assert_eq!(component.focused_field, FocusField::Submit);
 
-        assert!(matches!(
-            component.process_event(key_event(KeyCode::Char('k'))),
-            Some(EventProcessResult::Handled)
+        assert!(is_handled(
+            &component.process_event(key_event(KeyCode::Char('k')), &store)
         ));
         assert_eq!(component.focused_field, FocusField::Memo);
 
-        assert!(matches!(
-            component.process_event(key_event(KeyCode::Char('k'))),
-            Some(EventProcessResult::Handled)
+        assert!(is_handled(
+            &component.process_event(key_event(KeyCode::Char('k')), &store)
         ));
         assert_eq!(component.focused_field, FocusField::Activity);
 
-        component.process_event(key_event(KeyCode::Char('l')));
+        component.process_event(key_event(KeyCode::Char('l')), &store);
         assert_eq!(component.focused_field, FocusField::Hours);
 
-        assert!(matches!(
-            component.process_event(key_event(KeyCode::Char('h'))),
-            Some(EventProcessResult::Handled)
+        assert!(is_handled(
+            &component.process_event(key_event(KeyCode::Char('h')), &store)
         ));
         assert_eq!(component.focused_field, FocusField::Activity);
 
-        assert!(matches!(
-            component.process_event(key_event(KeyCode::Char('k'))),
-            Some(EventProcessResult::Handled)
+        assert!(is_handled(
+            &component.process_event(key_event(KeyCode::Char('k')), &store)
         ));
         assert_eq!(component.focused_field, FocusField::Activity);
     }
@@ -440,18 +536,16 @@ mod tests {
     fn l_on_hours_and_h_on_activity_are_handled_without_moving_focus() {
         let store = store_with_time_entity_activities();
         let mut component = SpentTimeInputPopupComponent::new(&store);
-        component.process_event(key_event(KeyCode::Char('l')));
+        component.process_event(key_event(KeyCode::Char('l')), &store);
 
-        assert!(matches!(
-            component.process_event(key_event(KeyCode::Char('l'))),
-            Some(EventProcessResult::Handled)
+        assert!(is_handled(
+            &component.process_event(key_event(KeyCode::Char('l')), &store)
         ));
         assert_eq!(component.focused_field, FocusField::Hours);
 
-        component.process_event(key_event(KeyCode::Char('h')));
-        assert!(matches!(
-            component.process_event(key_event(KeyCode::Char('h'))),
-            Some(EventProcessResult::Handled)
+        component.process_event(key_event(KeyCode::Char('h')), &store);
+        assert!(is_handled(
+            &component.process_event(key_event(KeyCode::Char('h')), &store)
         ));
         assert_eq!(component.focused_field, FocusField::Activity);
     }
@@ -460,11 +554,10 @@ mod tests {
     fn enter_on_hours_toggles_edit_mode_and_inputs_text() {
         let store = store_with_time_entity_activities();
         let mut component = SpentTimeInputPopupComponent::new(&store);
-        component.process_event(key_event(KeyCode::Char('l')));
+        component.process_event(key_event(KeyCode::Char('l')), &store);
 
-        assert!(matches!(
-            component.process_event(key_event(KeyCode::Enter)),
-            Some(EventProcessResult::Handled)
+        assert!(is_handled(
+            &component.process_event(key_event(KeyCode::Enter), &store)
         ));
         assert_eq!(component.focused_field, FocusField::Hours);
         assert_eq!(
@@ -472,29 +565,25 @@ mod tests {
             InputMode::Editing(EditableField::Hours)
         );
 
-        assert!(matches!(
-            component.process_event(key_event(KeyCode::Char('1'))),
-            Some(EventProcessResult::Handled)
+        assert!(is_handled(
+            &component.process_event(key_event(KeyCode::Char('1')), &store)
         ));
         assert_eq!(component.focused_field, FocusField::Hours);
         assert_eq!(component.hours_textarea.lines()[0], "1");
 
-        assert!(matches!(
-            component.process_event(key_event(KeyCode::Char('j'))),
-            Some(EventProcessResult::Handled)
+        assert!(is_handled(
+            &component.process_event(key_event(KeyCode::Char('j')), &store)
         ));
         assert_eq!(component.focused_field, FocusField::Hours);
         assert_eq!(component.hours_textarea.lines()[0], "1j");
 
-        assert!(matches!(
-            component.process_event(key_event(KeyCode::Enter)),
-            Some(EventProcessResult::Handled)
+        assert!(is_handled(
+            &component.process_event(key_event(KeyCode::Enter), &store)
         ));
         assert_eq!(component.input_mode, InputMode::Navigating);
 
-        assert!(matches!(
-            component.process_event(key_event(KeyCode::Char('j'))),
-            Some(EventProcessResult::Handled)
+        assert!(is_handled(
+            &component.process_event(key_event(KeyCode::Char('j')), &store)
         ));
         assert_eq!(component.focused_field, FocusField::Memo);
     }
@@ -503,11 +592,10 @@ mod tests {
     fn enter_on_memo_toggles_edit_mode_and_inputs_text() {
         let store = store_with_time_entity_activities();
         let mut component = SpentTimeInputPopupComponent::new(&store);
-        component.process_event(key_event(KeyCode::Char('j')));
+        component.process_event(key_event(KeyCode::Char('j')), &store);
 
-        assert!(matches!(
-            component.process_event(key_event(KeyCode::Enter)),
-            Some(EventProcessResult::Handled)
+        assert!(is_handled(
+            &component.process_event(key_event(KeyCode::Enter), &store)
         ));
         assert_eq!(component.focused_field, FocusField::Memo);
         assert_eq!(
@@ -515,70 +603,68 @@ mod tests {
             InputMode::Editing(EditableField::Memo)
         );
 
-        assert!(matches!(
-            component.process_event(key_event(KeyCode::Char('a'))),
-            Some(EventProcessResult::Handled)
+        assert!(is_handled(
+            &component.process_event(key_event(KeyCode::Char('a')), &store)
         ));
         assert_eq!(component.memo_textarea.lines()[0], "a");
 
-        assert!(matches!(
-            component.process_event(key_event(KeyCode::Enter)),
-            Some(EventProcessResult::Handled)
+        assert!(is_handled(
+            &component.process_event(key_event(KeyCode::Enter), &store)
         ));
         assert_eq!(component.input_mode, InputMode::Navigating);
     }
 
     #[test]
-    fn enter_on_submit_returns_submitted() {
+    fn enter_on_submit_closes_popup() {
         let store = store_with_time_entity_activities();
         let mut component = SpentTimeInputPopupComponent::new(&store);
-        component.process_event(key_event(KeyCode::Char('j')));
-        component.process_event(key_event(KeyCode::Char('j')));
-        component.process_event(key_event(KeyCode::Char('j')));
+        component.process_event(key_event(KeyCode::Char('j')), &store);
+        component.process_event(key_event(KeyCode::Char('j')), &store);
+        component.process_event(key_event(KeyCode::Char('j')), &store);
 
-        let result = component.process_event(key_event(KeyCode::Enter));
+        let result = component.process_event(key_event(KeyCode::Enter), &store);
 
-        assert!(matches!(result, Some(EventProcessResult::Submited)));
+        assert!(is_closed(&result));
         assert_eq!(component.focused_field, FocusField::Submit);
         assert_eq!(component.input_mode, InputMode::Navigating);
     }
 
     #[test]
-    fn q_while_navigating_returns_quited() {
+    fn q_while_navigating_closes_popup() {
         let store = store_with_time_entity_activities();
         let mut component = SpentTimeInputPopupComponent::new(&store);
 
-        let result = component.process_event(key_event(KeyCode::Char('q')));
+        let result = component.process_event(key_event(KeyCode::Char('q')), &store);
 
-        assert!(matches!(result, Some(EventProcessResult::Quited)));
+        assert!(is_closed(&result));
     }
 
     #[test]
     fn q_while_editing_memo_is_input_and_handled() {
         let store = store_with_time_entity_activities();
         let mut component = SpentTimeInputPopupComponent::new(&store);
-        component.process_event(key_event(KeyCode::Char('j')));
-        component.process_event(key_event(KeyCode::Enter));
+        component.process_event(key_event(KeyCode::Char('j')), &store);
+        component.process_event(key_event(KeyCode::Enter), &store);
 
-        let result = component.process_event(key_event(KeyCode::Char('q')));
+        let result = component.process_event(key_event(KeyCode::Char('q')), &store);
 
-        assert!(matches!(result, Some(EventProcessResult::Handled)));
+        assert!(is_handled(&result));
         assert_eq!(component.memo_textarea.lines(), ["q"]);
     }
 
     #[test]
-    fn esc_and_ctrl_c_quit() {
+    fn esc_and_ctrl_c_close_popup() {
         let store = store_with_time_entity_activities();
 
         let mut component = SpentTimeInputPopupComponent::new(&store);
-        let esc_result = component.process_event(key_event(KeyCode::Esc));
-        assert!(matches!(esc_result, Some(EventProcessResult::Quited)));
+        let esc_result = component.process_event(key_event(KeyCode::Esc), &store);
+        assert!(is_closed(&esc_result));
 
         let mut component = SpentTimeInputPopupComponent::new(&store);
-        let ctrl_c_result = component.process_event(key_event_with_modifiers(
-            KeyCode::Char('c'),
-            KeyModifiers::control(),
-        ));
-        assert!(matches!(ctrl_c_result, Some(EventProcessResult::Quited)));
+        let ctrl_c_result = component.process_event(
+            key_event_with_modifiers(KeyCode::Char('c'), KeyModifiers::control()),
+            &store,
+        );
+        assert!(is_closed(&ctrl_c_result));
     }
 }

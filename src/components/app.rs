@@ -17,9 +17,7 @@ use crate::components::{
 use crate::platform::host::CursorRendering;
 use crate::platform::input::{InputEvent, KeyCode};
 use crate::stores::{Dispatcher, Store};
-use crate::usecases::{
-    IssueCreationId, NewIssueDraft, UsecaseEvent, UsecaseFailure, UsecaseRequest,
-};
+use crate::usecases::{IssueCreationId, UsecaseEvent, UsecaseFailure, UsecaseRequest};
 use crate::vos::{IssueId, JournalId};
 
 use super::attachment_input_popup::AttachmentInputPopupComponent;
@@ -56,37 +54,16 @@ enum PendingEditorContext {
     },
 }
 
-/// 添付入力popupで入力したファイルの送り先。
-enum AttachmentDestination {
-    /// 取得済みのIssueへすぐに添付する。
-    Issue(IssueId),
-    /// 下書きに積み、作成と同時に添付する。
-    Draft(Rc<RefCell<NewIssueDraft>>),
-}
-
-#[expect(
-    clippy::large_enum_variant,
-    reason = "開いているpopupの数しか作らず、Rc<RefCell<_>>に置くためmoveもされない"
-)]
+#[expect(clippy::large_enum_variant, reason = "開いているpopupの数しか作らない")]
 enum PopupComponent<'a> {
-    AttachmentInput {
-        destination: AttachmentDestination,
-        component: AttachmentInputPopupComponent<'a>,
-    },
+    AttachmentInput(AttachmentInputPopupComponent<'a>),
     SelectBox(SelectBoxPopupComponent<'a>),
     SpentTimeInput(SpentTimeInputPopupComponent<'a>),
     DatePicker(DatePickerPopupComponent<'a>),
     NumberInput(NumberInputPopupComponent<'a>),
     IssueSelect(IssueSelectPopupComponent),
-    IssuePropertyConflict {
-        issue_id: IssueId,
-        component: IssuePropertyConflictComponent,
-    },
-    RemoteJournalConflict {
-        issue_id: IssueId,
-        journal_id: JournalId,
-        component: RemoteJournalConflictComponent,
-    },
+    IssuePropertyConflict(IssuePropertyConflictComponent),
+    RemoteJournalConflict(RemoteJournalConflictComponent),
 }
 
 /// popupの下に表示する画面。
@@ -99,7 +76,7 @@ enum MainComponent {
 pub struct AppComponent<'a> {
     main_component: Option<MainComponent>,
     // popup追加の際は末尾に追加する、先頭要素が最奥に表示される
-    popup_components: VecDeque<Rc<RefCell<PopupComponent<'a>>>>,
+    popup_components: VecDeque<PopupComponent<'a>>,
     dispatcher: Rc<RefCell<Dispatcher>>,
     /// editorを開いている間だけ`Some`になる。
     pending_editor_context: Option<PendingEditorContext>,
@@ -141,8 +118,15 @@ impl<'a> AppComponent<'a> {
         if self.pending_editor_context.is_some() {
             return false;
         }
-        if self.popup_components.back().is_some() {
-            return self.process_popup_event(event, dispatcher, sink);
+        if let Some(popup) = self.popup_components.back_mut() {
+            let Some(response) = popup.process_event(event, &dispatcher) else {
+                return false;
+            };
+            if !response.keep {
+                self.popup_components.pop_back();
+            }
+            self.handle_component_request(response.request, sink);
+            return true;
         }
         match &mut self.main_component {
             Some(MainComponent::Issue(issue_component)) => {
@@ -200,11 +184,6 @@ impl<'a> AppComponent<'a> {
             Some(MainComponent::Issue(issue_component)) => Some(issue_component),
             Some(MainComponent::NewIssue(_)) | None => None,
         }
-    }
-
-    fn select_issue(&mut self, issue_id: IssueId, sink: &mut RequestSink) {
-        self.popup_components.pop_back();
-        self.open_issue(issue_id, sink);
     }
 
     /// Issueを開き、Issue自身と、分かっていれば親の取得を要求する。起動するかは`fetch_issue`が判定する。
@@ -265,20 +244,12 @@ impl<'a> AppComponent<'a> {
             None => {}
         }
 
-        for popup_component in &self.popup_components {
-            if let PopupComponent::IssueSelect(popup_component) = &mut *popup_component.borrow_mut()
-            {
-                popup_component.update(store, area);
-            }
-            if let PopupComponent::IssuePropertyConflict { component, .. } =
-                &mut *popup_component.borrow_mut()
-            {
-                component.update(area);
-            }
-            if let PopupComponent::RemoteJournalConflict { component, .. } =
-                &mut *popup_component.borrow_mut()
-            {
-                component.update(area);
+        for popup_component in &mut self.popup_components {
+            match popup_component {
+                PopupComponent::IssueSelect(popup_component) => popup_component.update(store, area),
+                PopupComponent::IssuePropertyConflict(component) => component.update(area),
+                PopupComponent::RemoteJournalConflict(component) => component.update(area),
+                _ => {}
             }
         }
     }
@@ -344,10 +315,9 @@ impl<'a> AppComponent<'a> {
 
     fn cursor_position(&self, store: &Store, area: Rect) -> Option<Position> {
         if let Some(popup_component) = self.popup_components.back() {
-            let popup_component = popup_component.borrow();
-            match &*popup_component {
+            match popup_component {
                 // ratatui_textarea::TextAreaが表示するカーソルをそのまま使用する
-                PopupComponent::AttachmentInput { .. } => None,
+                PopupComponent::AttachmentInput(_) => None,
                 PopupComponent::SelectBox(_) => None,
                 PopupComponent::SpentTimeInput(popup_component) => {
                     popup_component.cursor_position(area)
@@ -356,12 +326,8 @@ impl<'a> AppComponent<'a> {
                 // ratatui_textarea::TextAreaが表示するカーソルをそのまま使用する
                 PopupComponent::NumberInput(_) => None,
                 PopupComponent::IssueSelect(_) => None,
-                PopupComponent::IssuePropertyConflict { component, .. } => {
-                    component.cursor_position(area)
-                }
-                PopupComponent::RemoteJournalConflict { component, .. } => {
-                    component.cursor_position(area)
-                }
+                PopupComponent::IssuePropertyConflict(component) => component.cursor_position(area),
+                PopupComponent::RemoteJournalConflict(component) => component.cursor_position(area),
             }
         } else if let Some(issue_component) = self.issue_component() {
             issue_component.calc_cursor_position(store, area)
@@ -377,6 +343,7 @@ mod tests {
     use super::*;
     use std::num::NonZeroUsize;
 
+    use crate::components::attachment_input_popup::AttachmentDestination;
     use crate::entities::{Issue, ProjectIssuesPage};
     use crate::platform::input::{InputEvent, KeyCode, KeyEvent, KeyModifiers};
     use crate::stores::{
@@ -937,9 +904,9 @@ mod tests {
 
         assert_eq!(app.popup_components.len(), 1);
         assert!(matches!(
-            &*app.popup_components.back().unwrap().borrow(),
-            PopupComponent::IssuePropertyConflict { issue_id, .. }
-                if *issue_id == IssueId::new(3)
+            app.popup_components.back().unwrap(),
+            PopupComponent::IssuePropertyConflict(component)
+                if component.issue_id() == IssueId::new(3)
         ));
     }
 
@@ -1229,7 +1196,7 @@ mod tests {
 
         app.process_event(key_event(KeyCode::Enter), dispatcher.clone(), &mut sink);
         assert!(matches!(
-            &*app.popup_components.back().unwrap().borrow(),
+            app.popup_components.back().unwrap(),
             PopupComponent::DatePicker(_)
         ));
         app.popup_components.clear();
@@ -1239,7 +1206,7 @@ mod tests {
         app.process_event(key_event(KeyCode::Enter), dispatcher.clone(), &mut sink);
 
         assert!(matches!(
-            &*app.popup_components.back().unwrap().borrow(),
+            app.popup_components.back().unwrap(),
             PopupComponent::NumberInput(_)
         ));
     }
@@ -1474,9 +1441,10 @@ mod tests {
             &mut sink,
         );
         app.popup_components
-            .push_back(Rc::new(RefCell::new(PopupComponent::DatePicker(
-                DatePickerPopupComponent::new(None, Box::new(|_| {})),
-            ))));
+            .push_back(PopupComponent::DatePicker(DatePickerPopupComponent::new(
+                None,
+                Box::new(|_| {}),
+            )));
         for code in [KeyCode::Tab, KeyCode::Tab, KeyCode::Tab, KeyCode::Enter] {
             app.handle_key_event(key_event(code), dispatcher.clone(), &mut sink);
         }
@@ -1486,7 +1454,7 @@ mod tests {
 
         assert!(should_continue);
         assert!(matches!(
-            &*app.popup_components.back().unwrap().borrow(),
+            app.popup_components.back().unwrap(),
             PopupComponent::DatePicker(_)
         ));
     }
@@ -1539,9 +1507,10 @@ mod tests {
 
         assert_eq!(app.popup_components.len(), 1);
         assert!(matches!(
-            &*app.popup_components.back().unwrap().borrow(),
-            PopupComponent::RemoteJournalConflict { issue_id, journal_id, .. }
-                if *issue_id == IssueId::new(3) && *journal_id == JournalId::new(1)
+            app.popup_components.back().unwrap(),
+            PopupComponent::RemoteJournalConflict(component)
+                if component.issue_id() == IssueId::new(3)
+                    && component.journal_id() == JournalId::new(1)
         ));
     }
 
@@ -1591,9 +1560,10 @@ mod tests {
 
     fn push_date_picker(app: &mut AppComponent<'static>) {
         app.popup_components
-            .push_back(Rc::new(RefCell::new(PopupComponent::DatePicker(
-                DatePickerPopupComponent::new(None, Box::new(|_| {})),
-            ))));
+            .push_back(PopupComponent::DatePicker(DatePickerPopupComponent::new(
+                None,
+                Box::new(|_| {}),
+            )));
     }
 
     fn push_spent_time_input(
@@ -1601,9 +1571,9 @@ mod tests {
         dispatcher: &Rc<RefCell<Dispatcher>>,
     ) {
         app.popup_components
-            .push_back(Rc::new(RefCell::new(PopupComponent::SpentTimeInput(
+            .push_back(PopupComponent::SpentTimeInput(
                 SpentTimeInputPopupComponent::new(dispatcher.borrow().store()),
-            ))));
+            ));
     }
 
     #[test]
@@ -1623,7 +1593,7 @@ mod tests {
 
         assert!(should_continue);
         assert!(matches!(
-            &*app.popup_components.back().unwrap().borrow(),
+            app.popup_components.back().unwrap(),
             PopupComponent::DatePicker(_)
         ));
     }
@@ -1639,11 +1609,7 @@ mod tests {
             &mut sink,
         );
         sink.take_usecases();
-        app.popup_components
-            .push_back(Rc::new(RefCell::new(PopupComponent::AttachmentInput {
-                destination: AttachmentDestination::Issue(3.into()),
-                component: AttachmentInputPopupComponent::new(),
-            })));
+        app.push_attachment_input_popup(AttachmentDestination::Issue(3.into()));
         for code in "a.png"
             .chars()
             .map(KeyCode::Char)
@@ -1691,6 +1657,32 @@ mod tests {
     }
 
     #[test]
+    fn cancelling_activity_selection_leaves_the_spent_time_popup_open() {
+        let mut sink = RequestSink::default();
+        let dispatcher = loaded_dispatcher();
+        let mut app = AppComponent::new(
+            dispatcher.clone(),
+            Some(3.into()),
+            CursorRendering::Terminal,
+            &mut sink,
+        );
+        push_spent_time_input(&mut app, &dispatcher);
+
+        app.handle_key_event(key_event(KeyCode::Enter), dispatcher.clone(), &mut sink);
+        assert!(matches!(
+            app.popup_components.back(),
+            Some(PopupComponent::SelectBox(_))
+        ));
+        app.handle_key_event(key_event(KeyCode::Char('q')), dispatcher, &mut sink);
+
+        assert_eq!(app.popup_components.len(), 1);
+        assert!(matches!(
+            app.popup_components.back(),
+            Some(PopupComponent::SpentTimeInput(_))
+        ));
+    }
+
+    #[test]
     fn q_on_navigating_spent_time_input_closes_popup_without_quitting() {
         let mut sink = RequestSink::default();
         let dispatcher = loaded_dispatcher();
@@ -1707,6 +1699,31 @@ mod tests {
 
         assert!(should_continue);
         assert!(app.popup_components.is_empty());
+    }
+
+    #[test]
+    fn enter_on_spent_time_activity_stacks_select_box_over_spent_time_input() {
+        let mut sink = RequestSink::default();
+        let dispatcher = loaded_dispatcher();
+        let mut app = AppComponent::new(
+            dispatcher.clone(),
+            Some(3.into()),
+            CursorRendering::Terminal,
+            &mut sink,
+        );
+        push_spent_time_input(&mut app, &dispatcher);
+
+        app.handle_key_event(key_event(KeyCode::Enter), dispatcher.clone(), &mut sink);
+
+        assert_eq!(app.popup_components.len(), 2);
+        assert!(matches!(
+            app.popup_components.front().unwrap(),
+            PopupComponent::SpentTimeInput(_)
+        ));
+        assert!(matches!(
+            app.popup_components.back().unwrap(),
+            PopupComponent::SelectBox(_)
+        ));
     }
 
     #[test]
@@ -1730,7 +1747,7 @@ mod tests {
 
         assert!(should_continue);
         assert!(matches!(
-            &*app.popup_components.back().unwrap().borrow(),
+            app.popup_components.back().unwrap(),
             PopupComponent::SpentTimeInput(_)
         ));
     }
