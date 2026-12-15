@@ -301,7 +301,7 @@ impl<'a> SpentTimeInputPopupComponent<'a> {
 mod tests {
     use super::*;
     use crate::platform::input::KeyModifiers;
-    use crate::test_support::sync_sample_masters;
+    use crate::test_support::{render_snapshot, sync_sample_masters};
     use ratatui::buffer::Buffer;
     use ratatui::layout::Rect;
     use ratatui::widgets::Widget;
@@ -354,17 +354,6 @@ mod tests {
             .collect()
     }
 
-    fn renders_activity(
-        component: &SpentTimeInputPopupComponent<'_>,
-        store: &Store,
-        name: &str,
-    ) -> bool {
-        render_widget_text(component.create_widget(store), 60, 20)
-            .iter()
-            // 全角文字の後ろのcellは空白として読めるため、空白を除いて比べる
-            .any(|line| line.replace(' ', "").contains(name))
-    }
-
     /// 作業分類の`SelectBox`を開き、そのobserverに`selected`を渡す。
     fn select_activity(
         component: &mut SpentTimeInputPopupComponent<'_>,
@@ -388,7 +377,12 @@ mod tests {
         let component = SpentTimeInputPopupComponent::new(&store);
 
         // sample_time_entity_activitiesでは「設計」が既定
-        assert!(renders_activity(&component, &store, "設計"));
+        render_snapshot(
+            "spent_time_input_popup_default_activity",
+            60,
+            20,
+            component.create_widget(&store),
+        );
         assert_eq!(component.focused_field, FocusField::Activity);
         assert_eq!(component.input_mode, InputMode::Navigating);
     }
@@ -428,8 +422,13 @@ mod tests {
 
         select_activity(&mut component, &store, Some(2));
 
-        assert!(renders_activity(&component, &store, "実装"));
-        assert!(!renders_activity(&component, &store, "設計"));
+        // sample_time_entity_activitiesではid 2が「実装」
+        render_snapshot(
+            "spent_time_input_popup_selected_activity",
+            60,
+            20,
+            component.create_widget(&store),
+        );
     }
 
     #[test]
@@ -440,7 +439,12 @@ mod tests {
 
         select_activity(&mut component, &store, None);
 
-        assert!(renders_activity(&component, &store, "実装"));
+        render_snapshot(
+            "spent_time_input_popup_activity_after_empty_selection",
+            60,
+            20,
+            component.create_widget(&store),
+        );
     }
 
     #[test]
