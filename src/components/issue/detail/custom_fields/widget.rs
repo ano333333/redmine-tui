@@ -250,6 +250,13 @@ mod tests {
     }
 
     #[test]
+    fn snapshot_one_column_for_the_value_shows_only_an_ellipsis() {
+        let widget = CustomFieldsWidget::new(vec![entry("Release", Some("v2.0"))]);
+
+        render_snapshot("custom_fields_one_cell_value", 17, 2, widget);
+    }
+
+    #[test]
     fn no_fields_has_no_height() {
         let widget = CustomFieldsWidget::new(vec![]);
 
