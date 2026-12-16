@@ -824,6 +824,39 @@ mod tests {
     }
 
     #[test]
+    fn editing_existing_journals_after_an_upload_leaves_the_attachment_journal_unchanged() {
+        let client = sample_client();
+        let runtime = Builder::new_current_thread().build().unwrap();
+
+        runtime.block_on(async {
+            let token = client.upload_file("note.png", vec![0; 10]).await.unwrap();
+            client
+                .attach_upload(IssueId::new(2), &token, "note.png")
+                .await
+                .unwrap();
+
+            for id in [1, 2, 3] {
+                client
+                    .update_journal_notes(JournalId::new(id), "edited")
+                    .await
+                    .unwrap();
+            }
+
+            let original = client.get_issue(IssueId::new(3)).await.unwrap();
+            let notes: Vec<_> = original
+                .aggregate
+                .journals
+                .iter()
+                .map(|j| j.notes.as_str())
+                .collect();
+            assert_eq!(notes, ["edited", "edited", "edited"]);
+
+            let uploaded = client.get_issue(IssueId::new(2)).await.unwrap();
+            assert_eq!(uploaded.aggregate.journals[0].notes, "");
+        });
+    }
+
+    #[test]
     fn attached_upload_appears_with_an_added_journal() {
         let client = sample_client();
         let runtime = Builder::new_current_thread().build().unwrap();
