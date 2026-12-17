@@ -17,6 +17,11 @@ const GUTTER_TRAILING_LINES: u16 = 1;
 
 pub struct AttachmentRow<'a> {
     pub filename: &'a str,
+    /// `None`は作成前の下書きの添付で、ファイル名だけを表示する。
+    pub details: Option<AttachmentDetails<'a>>,
+}
+
+pub struct AttachmentDetails<'a> {
     pub filesize: u64,
     pub author: &'a str,
     pub created_on: DateTime<Local>,
@@ -123,6 +128,10 @@ fn create_header_text(attachment_count: usize) -> Text<'static> {
 
 fn render_attachment(attachment: &AttachmentRow, area: Rect, buf: &mut Buffer) {
     let row = Rect::new(area.x, area.y, area.width, area.height.min(1));
+    let Some(details) = &attachment.details else {
+        Paragraph::new(attachment.filename.to_string()).render(row, buf);
+        return;
+    };
     let cols = Layout::default()
         .direction(Direction::Horizontal)
         .constraints([
@@ -136,12 +145,12 @@ fn render_attachment(attachment: &AttachmentRow, area: Rect, buf: &mut Buffer) {
         ])
         .split(row);
     Paragraph::new(attachment.filename.to_string()).render(cols[0], buf);
-    Paragraph::new(format_filesize(attachment.filesize))
+    Paragraph::new(format_filesize(details.filesize))
         .right_aligned()
         .fg(MUTED)
         .render(cols[2], buf);
-    Paragraph::new(attachment.author.to_string()).render(cols[4], buf);
-    Paragraph::new(attachment.created_on.format("%Y/%m/%d").to_string())
+    Paragraph::new(details.author.to_string()).render(cols[4], buf);
+    Paragraph::new(details.created_on.format("%Y/%m/%d").to_string())
         .fg(MUTED)
         .render(cols[6], buf);
 }
@@ -209,9 +218,11 @@ mod tests {
         let widget = AttachmentsListWidget::new(
             vec![AttachmentRow {
                 filename: "sample.png",
-                filesize: 1_471_702,
-                author: "user1 Fixture",
-                created_on: local_datetime("2026-02-05T09:00:00+09:00"),
+                details: Some(AttachmentDetails {
+                    filesize: 1_471_702,
+                    author: "user1 Fixture",
+                    created_on: local_datetime("2026-02-05T09:00:00+09:00"),
+                }),
             }],
             None,
             true,
@@ -249,5 +260,21 @@ mod tests {
             line_count,
             widget,
         );
+    }
+
+    #[test]
+    fn snapshot_draft_attachment_row() {
+        let widget = AttachmentsListWidget::new(
+            vec![AttachmentRow {
+                filename: "draft.png",
+                details: None,
+            }],
+            None,
+            true,
+            Some(0),
+        );
+        let line_count = widget.line_count();
+
+        render_snapshot("attachments_list_draft_row", 64, line_count, widget);
     }
 }
