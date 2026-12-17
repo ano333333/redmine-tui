@@ -38,8 +38,6 @@ pub const DETAIL_ROWS: &[PropertyRow] = &[
 ];
 
 /// Redmineの作成要求で指定できない行（作成者・作成日・更新日・作業時間）を除いた並び。
-// FIXME: 新規作成画面が使うまではテストからだけ参照する。
-#[cfg(test)]
 pub const DRAFT_ROWS: &[PropertyRow] = &[
     PropertyRow::Status,
     PropertyRow::Tracker,

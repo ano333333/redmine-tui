@@ -28,6 +28,10 @@ impl IssueDetailWidgetState {
         }
     }
 
+    pub fn vertical_scroll_state(&self) -> &VerticalScrollWidgetState {
+        &self.vertical_scroll_state
+    }
+
     /// # Arguments
     ///
     /// * `cursor_global_position` - **HeaderWidgetを含む**全てのWidgetの仮想バッファから見たカーソル位置
@@ -166,15 +170,15 @@ impl<'a> Widget for IssueDetailWidget<'a> {
 }
 
 /// `(空行) ▌ 見出し (空行)` の3行でセクションの切れ目を示す小さなWidget。
-struct SectionHeader {
+pub struct SectionHeader {
     title: Option<String>,
 }
 
 impl SectionHeader {
     /// 空行 + 見出し + 空行。
-    const LINE_COUNT: u16 = 3;
+    pub const LINE_COUNT: u16 = 3;
 
-    fn new(title: String) -> Self {
+    pub fn new(title: String) -> Self {
         Self { title: Some(title) }
     }
 }

@@ -70,7 +70,7 @@ impl HeaderComponent {
     }
 }
 
-fn parent_issue(store: &Store, parent_id: IssueId) -> ParentIssue<'_> {
+pub fn parent_issue(store: &Store, parent_id: IssueId) -> ParentIssue<'_> {
     if store.try_get_issue_state(parent_id).is_some() {
         let (parent, _) = store.get_issue(parent_id);
         return ParentIssue::Loaded {

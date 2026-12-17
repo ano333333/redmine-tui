@@ -47,6 +47,7 @@ detail-section-history = History
 header-parent-label = Parent
 header-edited = *Unsaved
 header-uploading = ↑Saving
+header-creating = +Creating
 header-unconfirmed = ?Unconfirmed
 header-parent-fetching = Loading…
 header-parent-fetch-failed = Failed to load
@@ -90,11 +91,8 @@ journal-detail-value-deleted = { $property } { $value } deleted
 
 ## New issue
 
-new-issue-title = New issue
-new-issue-hint = Enter: edit  Ctrl+S: create  y: select issue
+new-issue-hint = e: edit  Ctrl+S: create  y: select issue
 new-issue-submitting-hint = Creating…  y: select issue
-new-issue-attachments = Attachments
-new-issue-description-lines = { $first_line } ({ $count } lines)
 
 ## Issue select popup
 

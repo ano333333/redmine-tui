@@ -24,7 +24,6 @@ impl<'a> MarkdownImages<'a> {
     }
 
     /// 画像を表示しない。画像の段落は代わりの文字で描く。
-    #[cfg(test)]
     pub fn none() -> Self {
         Self { source: None }
     }

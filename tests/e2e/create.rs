@@ -17,10 +17,10 @@ fn creating_an_issue_from_the_issue_select_popup_opens_the_created_issue() {
     let mut session = editor.spawn_app("e2e created issue");
     wait_for_text(&mut session, "issue2");
 
-    // When nで新規作成を開き、題名をeditorで入力してctrl+sで作成する
+    // When nで新規作成を開き、題名の行でeを押してeditorで入力し、ctrl+sで作成する
     session.press_key("n").expect("failed to press n");
     wait_for_text(&mut session, NEW_ISSUE_HINT);
-    session.press_key("Enter").expect("failed to press Enter");
+    session.press_key("e").expect("failed to press e");
     assert_eq!(editor.finish_editing(&mut session), "");
     wait_for_text(&mut session, "e2e created issue");
     session.press_key("ctrl+s").expect("failed to press ctrl+s");
@@ -52,10 +52,10 @@ fn creating_a_child_from_the_children_list_creates_it_under_the_parent() {
         session.press_key("j").expect("failed to press j");
     }
 
-    // When Enterで子の新規作成を開き、題名をeditorで入力してctrl+sで作成する
+    // When Enterで子の新規作成を開き、題名の行でeを押してeditorで入力し、ctrl+sで作成する
     session.press_key("Enter").expect("failed to press Enter");
     wait_for_text(&mut session, "#4 issue4");
-    session.press_key("Enter").expect("failed to press Enter");
+    session.press_key("e").expect("failed to press e");
     editor.finish_editing(&mut session);
     wait_for_text(&mut session, "e2e created child");
     session.press_key("ctrl+s").expect("failed to press ctrl+s");

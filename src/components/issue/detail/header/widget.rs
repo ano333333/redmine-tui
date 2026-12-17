@@ -17,6 +17,7 @@ fn parent_label() -> String {
 pub enum TitleDecorater {
     Edited,
     Uploading,
+    Creating,
     /// PUTは成功したが、確認の取得に失敗した。
     Unconfirmed,
 }
@@ -32,8 +33,6 @@ pub enum ParentIssue<'a> {
 #[derive(Debug, Clone, Copy)]
 pub enum HeaderBadge {
     Issue(IssueId),
-    // FIXME: 新規作成画面が使うまではテストからだけ作る。
-    #[cfg(test)]
     Draft,
 }
 
@@ -138,6 +137,7 @@ impl<'a> HeaderWidget<'a> {
             // FIXME: Nerd font対応
             TitleDecorater::Edited => "header-edited",
             TitleDecorater::Uploading => "header-uploading",
+            TitleDecorater::Creating => "header-creating",
             TitleDecorater::Unconfirmed => "header-unconfirmed",
         }))
     }
@@ -150,7 +150,6 @@ impl<'a> HeaderWidget<'a> {
     fn title_prefix_spans(&self) -> Vec<Span<'static>> {
         let badge = match self.badge {
             HeaderBadge::Issue(id) => format!("#{id}"),
-            #[cfg(test)]
             HeaderBadge::Draft => tr!("header-draft-badge"),
         };
         let mut spans = vec![
