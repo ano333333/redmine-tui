@@ -5,26 +5,23 @@ use super::widget::{BodyWidget, BodyWidgetState};
 use ratatui::layout::Position;
 
 use crate::platform::input::InputEvent;
-use crate::vos::IssueId;
 
 pub enum EventProcessResult {
     CursorLeavedFromBelow,
     CursorLeavedFromAbove,
-    EditRequested { id: IssueId, body: String },
+    EditRequested { body: String },
     Handled,
 }
 
 pub struct BodyComponent {
-    id: IssueId,
     focus_state: FocusState,
     body: String,
     widget_state: BodyWidgetState,
 }
 
 impl BodyComponent {
-    pub fn new(id: impl Into<IssueId>) -> Self {
+    pub fn new() -> Self {
         Self {
-            id: id.into(),
             focus_state: FocusState::new(),
             body: String::new(),
             widget_state: BodyWidgetState::new(),
@@ -42,7 +39,6 @@ impl BodyComponent {
                     EventProcessResult::CursorLeavedFromAbove
                 }
                 focus_state::EventProcessResult::Edit => EventProcessResult::EditRequested {
-                    id: self.id,
                     body: self.body.clone(),
                 },
                 focus_state::EventProcessResult::Handled => EventProcessResult::Handled,
@@ -88,7 +84,6 @@ mod tests {
     /// BodyWidgetが末尾に空ける、縦線を引かない余白行。
     const GUTTER_TRAILING_LINES: u16 = 1;
 
-    const ISSUE_ID: u32 = 1;
     const WIDE_WIDTH: u16 = 32;
     const NARROW_WIDTH: u16 = 16;
     /// 本文は縦線の字下げを除いた幅(WIDE_WIDTH - 2)で折り返す。
@@ -125,7 +120,7 @@ mod tests {
     }
 
     fn updated_component(width: u16, body: &str) -> BodyComponent {
-        let mut component = BodyComponent::new(ISSUE_ID);
+        let mut component = BodyComponent::new();
         component.update(body, width, &MarkdownImages::none());
         component
     }
@@ -238,11 +233,7 @@ mod tests {
         let result = component.process_event(key_event(KeyCode::Char('e')));
 
         match result {
-            Some(EventProcessResult::EditRequested {
-                id,
-                body: edit_body,
-            }) => {
-                assert_eq!(id, ISSUE_ID);
+            Some(EventProcessResult::EditRequested { body: edit_body }) => {
                 assert_eq!(edit_body, body);
             }
             _ => panic!("expected edit request"),
@@ -258,7 +249,7 @@ mod tests {
 
     #[test]
     fn update_to_narrower_width_tracks_line_count_and_current_cursor_clamp() {
-        let mut component = BodyComponent::new(ISSUE_ID);
+        let mut component = BodyComponent::new();
         component.update(wrapping_body(), WIDE_WIDTH, &MarkdownImages::none());
         focus_at(&mut component, 31, WIDE_LAST_LINE);
 
@@ -287,8 +278,7 @@ mod tests {
         let result = component.process_event(key_event(KeyCode::Char('e')));
 
         match result {
-            Some(EventProcessResult::EditRequested { id, body }) => {
-                assert_eq!(id, ISSUE_ID);
+            Some(EventProcessResult::EditRequested { body }) => {
                 assert_eq!(body, edited_body());
             }
             _ => panic!("expected edit request"),

@@ -569,6 +569,28 @@ mod tests {
         assert!(result.is_none(), "{result:?}");
     }
 
+    #[test]
+    fn e_on_the_body_requests_editing_the_body_of_this_issue() {
+        let dispatcher = dispatcher_with_issue_and_journals();
+        let mut component = IssueDetailComponent::new(3);
+        component.update(dispatcher.clone(), dispatcher.borrow().store(), (80, 24));
+        // Headerから1回でPropertyへ、幅80では2カラムの左8行を抜けるのに8回。
+        for _ in 0..9 {
+            component.process_event(key_event(KeyCode::Char('j')), dispatcher.clone());
+            component.update(dispatcher.clone(), dispatcher.borrow().store(), (80, 24));
+        }
+
+        let result = component.process_event(key_event(KeyCode::Char('e')), dispatcher.clone());
+
+        assert!(matches!(
+            editor_intent(result),
+            EditorIntent::Edit {
+                target: EditorTarget::IssueBody { id },
+                ..
+            } if id == IssueId::new(3)
+        ));
+    }
+
     /// Propertyのトラッカーの行。
     const TRACKER_LINE: usize = 4;
     /// Propertyの優先度の行。
@@ -752,7 +774,7 @@ impl IssueDetailComponent {
             header: HeaderComponent::new(issue_id),
             property: PropertyComponent::new(issue_id),
             custom_fields: CustomFieldsComponent::new(issue_id),
-            body: BodyComponent::new(issue_id),
+            body: BodyComponent::new(),
             attachments_list: AttachmentsListComponent::new(issue_id),
             children_list: ChildrenListComponent::new(issue_id),
             journals_list: JournalsListComponent::new(issue_id),
@@ -902,9 +924,9 @@ impl IssueDetailComponent {
                             .focus_event(AttachmentsListFocusEvent::CursorEnteredFromAbove);
                         return Some(ComponentRequest::Handled);
                     }
-                    Some(BodyEventProcessResult::EditRequested { id, body }) => {
+                    Some(BodyEventProcessResult::EditRequested { body }) => {
                         return Some(ComponentRequest::Editor(EditorIntent::Edit {
-                            target: EditorTarget::IssueBody { id },
+                            target: EditorTarget::IssueBody { id: self.id },
                             initial_text: body,
                         }));
                     }
