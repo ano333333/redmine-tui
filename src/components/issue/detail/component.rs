@@ -558,6 +558,17 @@ mod tests {
         }
     }
 
+    #[test]
+    fn e_on_the_title_requests_nothing() {
+        let dispatcher = dispatcher_with_issue_and_journals();
+        let mut component = IssueDetailComponent::new(3);
+        component.update(dispatcher.clone(), dispatcher.borrow().store(), (80, 24));
+
+        let result = component.process_event(key_event(KeyCode::Char('e')), dispatcher.clone());
+
+        assert!(result.is_none(), "{result:?}");
+    }
+
     /// Propertyのトラッカーの行。
     const TRACKER_LINE: usize = 4;
     /// Propertyの優先度の行。
@@ -828,6 +839,8 @@ impl IssueDetailComponent {
                             id,
                         }));
                     }
+                    // 詳細画面では題名を編集しない
+                    Some(HeaderEventProcessResult::EditTitleRequested) => return None,
                     Some(HeaderEventProcessResult::Handled) => {
                         return Some(ComponentRequest::Handled);
                     }

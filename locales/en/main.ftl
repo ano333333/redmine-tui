@@ -50,6 +50,7 @@ header-uploading = ↑Saving
 header-unconfirmed = ?Unconfirmed
 header-parent-fetching = Loading…
 header-parent-fetch-failed = Failed to load
+header-draft-badge = New
 
 ## Markdown images
 

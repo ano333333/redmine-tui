@@ -12,6 +12,7 @@ pub enum FocusEvent {
 pub enum EventProcessResult {
     CursorLeavedFromBelow,
     OpenIssueRequested { id: IssueId },
+    EditTitleRequested,
     Handled,
 }
 
@@ -25,6 +26,7 @@ enum Action {
     MoveDown,
     MoveUp,
     Open,
+    Edit,
 }
 
 pub struct FocusState {
@@ -93,6 +95,7 @@ impl FocusState {
             KeyCode::Char('j') => Some(Action::MoveDown),
             KeyCode::Char('k') => Some(Action::MoveUp),
             KeyCode::Enter => Some(Action::Open),
+            KeyCode::Char('e') => Some(Action::Edit),
             _ => None,
         }
     }
@@ -118,6 +121,8 @@ impl FocusState {
                 Some(EventProcessResult::OpenIssueRequested { id })
             }
             (Action::Open, FocusedRow::Title) => None,
+            (Action::Edit, FocusedRow::Title) => Some(EventProcessResult::EditTitleRequested),
+            (Action::Edit, FocusedRow::Parent) => None,
         }
     }
 }
@@ -264,5 +269,27 @@ mod tests {
         state.focus_event(FocusEvent::Unfocused);
 
         assert_eq!(state.focused_row(), None);
+    }
+
+    #[test]
+    fn process_event_e_on_title_requests_editing_the_title() {
+        let mut state = state_with_parent();
+        state.focus_event(FocusEvent::Focused);
+
+        let result = state.process_event(key_event(KeyCode::Char('e')));
+
+        assert!(matches!(
+            result,
+            Some(EventProcessResult::EditTitleRequested)
+        ));
+        assert_eq!(state.focused_row(), Some(FocusedRow::Title));
+    }
+
+    #[test]
+    fn process_event_e_on_parent_is_not_handled() {
+        let mut state = state_with_parent();
+        state.focus_event(FocusEvent::CursorEnteredFromBelow);
+
+        assert!(state.process_event(key_event(KeyCode::Char('e'))).is_none());
     }
 }

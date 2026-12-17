@@ -50,6 +50,7 @@ header-uploading = ↑送信中
 header-unconfirmed = ？未確認
 header-parent-fetching = 取得中…
 header-parent-fetch-failed = 取得失敗
+header-draft-badge = 新規
 
 ## Markdown images
 

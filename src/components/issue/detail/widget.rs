@@ -205,6 +205,7 @@ mod tests {
     use crate::components::issue::detail::children_list::widget::{
         ChildIssueDetail, ChildIssueRow,
     };
+    use crate::components::issue::detail::header::widget::HeaderBadge;
     use crate::components::issue::detail::journals_list::journals_list_item::widget::{
         RemoteJournalItemView, ResolvedJournalDetail,
     };
@@ -312,7 +313,7 @@ mod tests {
         }
 
         fn header_widget(&self) -> HeaderWidget<'_> {
-            HeaderWidget::new(42, &self.title, None, None, None)
+            HeaderWidget::new(HeaderBadge::Issue(42.into()), &self.title, None, None, None)
         }
 
         fn property_widget(&self) -> PropertyWidget<'_> {

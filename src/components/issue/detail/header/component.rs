@@ -1,5 +1,5 @@
 use super::focus_state::{EventProcessResult, FocusEvent, FocusState};
-use super::widget::{HeaderWidget, ParentIssue, TitleDecorater};
+use super::widget::{HeaderBadge, HeaderWidget, ParentIssue, TitleDecorater};
 use ratatui::layout::Position;
 
 use crate::platform::input::InputEvent;
@@ -43,7 +43,7 @@ impl HeaderComponent {
     pub fn create_widget<'a>(&self, store: &'a Store) -> HeaderWidget<'a> {
         let (issue, issue_status) = store.get_issue(self.id);
         HeaderWidget::new(
-            self.id,
+            HeaderBadge::Issue(self.id),
             issue.subject(),
             issue
                 .parent_id()
