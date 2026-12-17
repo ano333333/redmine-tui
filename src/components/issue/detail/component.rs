@@ -864,8 +864,8 @@ impl IssueDetailComponent {
                     Some(PropertyEventProcessResult::Handled) => {
                         return Some(ComponentRequest::Handled);
                     }
-                    Some(open_popup) => {
-                        return property_popup_request(&open_popup, self.id, &dispatcher)
+                    Some(PropertyEventProcessResult::EditRequested(row)) => {
+                        return property_popup_request(row, self.id, &dispatcher)
                             .map(ComponentRequest::Popup);
                     }
                     None => {}
