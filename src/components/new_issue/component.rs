@@ -6,14 +6,14 @@ use ratatui::Frame;
 use ratatui::layout::{Position, Rect};
 use ratatui::widgets::Widget;
 
-use crate::i18n::tr;
-use crate::platform::input::{InputEvent, KeyCode};
-use crate::stores::Store;
-use crate::usecases::issue_popup_options::{
+use crate::components::property_options::{
     build_assigned_to_options, build_category_options, build_done_ratio_options,
     build_issue_status_options, build_priority_options, build_target_version_options,
     build_tracker_options,
 };
+use crate::i18n::tr;
+use crate::platform::input::{InputEvent, KeyCode};
+use crate::stores::Store;
 use crate::usecases::{IssueCreationId, NewIssueDraft};
 use crate::vos::{
     CategoryId, IssueId, IssueStatusId, PriorityId, ProjectId, TargetVersionId, TrackerId, UserId,

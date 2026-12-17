@@ -4,16 +4,19 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use crate::components::PopupRequest;
+use crate::components::property_options::{
+    build_assigned_to_options, build_category_options, build_done_ratio_options,
+    build_issue_status_options, build_priority_options, build_project_options,
+    build_target_version_options, build_tracker_options,
+};
 use crate::i18n::tr;
 use crate::stores::Dispatcher;
 use crate::usecases::issue_popup_options::{
-    assigned_to_popup_observer, build_assigned_to_options, build_category_options,
-    build_done_ratio_options, build_issue_status_options, build_priority_options,
-    build_project_options, build_target_version_options, build_tracker_options,
-    category_popup_observer, current_due_date, current_estimated_hours, current_start_date,
-    done_ratio_popup_observer, due_date_popup_observer, estimated_hours_popup_observer,
-    issue_status_popup_observer, priority_popup_observer, project_popup_observer,
-    start_date_popup_observer, target_version_popup_observer, tracker_popup_observer,
+    assigned_to_popup_observer, category_popup_observer, current_due_date, current_estimated_hours,
+    current_start_date, done_ratio_popup_observer, due_date_popup_observer,
+    estimated_hours_popup_observer, issue_status_popup_observer, priority_popup_observer,
+    project_popup_observer, start_date_popup_observer, target_version_popup_observer,
+    tracker_popup_observer,
 };
 use crate::vos::IssueId;
 
