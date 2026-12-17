@@ -6,14 +6,15 @@ use ratatui::Frame;
 use ratatui::layout::{Position, Rect};
 use ratatui::widgets::Widget;
 
-use crate::i18n::tr;
-use crate::platform::input::{InputEvent, KeyCode};
-use crate::stores::Store;
-use crate::usecases::issue_popup_options::{
+use crate::components::DraftSelection;
+use crate::components::property_options::{
     build_assigned_to_options, build_category_options, build_done_ratio_options,
     build_issue_status_options, build_priority_options, build_target_version_options,
     build_tracker_options,
 };
+use crate::i18n::tr;
+use crate::platform::input::{InputEvent, KeyCode};
+use crate::stores::Store;
 use crate::usecases::{IssueCreationId, NewIssueDraft};
 use crate::vos::{
     CategoryId, IssueId, IssueStatusId, PriorityId, ProjectId, TargetVersionId, TrackerId, UserId,
@@ -72,12 +73,12 @@ pub type DateObserver = Box<dyn FnMut(DateTime<Local>)>;
 /// 入力した工数を下書きへ書き戻すobserver。
 pub type HoursObserver = Box<dyn FnMut(Option<f64>)>;
 
-/// select boxで値を選ぶ項目の、選択肢・フォーカス位置・確定値を下書きへ書き戻すobserver。
+/// select boxで値を選ぶ項目の、選択肢・フォーカス位置・書き戻し先。
 pub struct DraftSelectBox {
     pub items: Vec<(u32, String)>,
     /// `items`のうち現在値の位置。Noneは、現在値がなく「選択なし」にフォーカスすることを表す。
     pub focused_index: Option<usize>,
-    pub observer: Box<dyn FnMut(Option<u32>)>,
+    pub field: DraftSelection,
 }
 
 /// Issueの新規作成画面。下書きを持ち、作成の要求とその結果を`creation_id`で対応付ける。
@@ -172,53 +173,62 @@ impl NewIssueComponent {
     pub fn select_box(&self, store: &Store, field: DraftField) -> Option<DraftSelectBox> {
         let draft = self.draft.borrow();
         let project_id = draft.project_id;
-        let has_current = match field {
-            DraftField::Tracker => draft.tracker_id.is_some(),
-            DraftField::Status => draft.status_id.is_some(),
-            DraftField::Priority => draft.priority_id.is_some(),
-            DraftField::AssignedTo => draft.assigned_to_id.is_some(),
-            DraftField::TargetVersion => draft.target_version_id.is_some(),
-            DraftField::DoneRatio => draft.done_ratio.is_some(),
-            DraftField::Category => draft.category_id.is_some(),
-            _ => return None,
-        };
-        let ((items, focused_index), apply): (_, fn(&mut NewIssueDraft, Option<u32>)) = match field
-        {
+        let (field, (items, focused_index), has_current) = match field {
             DraftField::Tracker => (
+                DraftSelection::Tracker,
                 build_tracker_options(store, draft.tracker_id),
-                |draft, id| draft.tracker_id = id.map(TrackerId::new),
+                draft.tracker_id.is_some(),
             ),
             DraftField::Status => (
+                DraftSelection::Status,
                 build_issue_status_options(store, draft.status_id),
-                |draft, id| draft.status_id = id.map(IssueStatusId::new),
+                draft.status_id.is_some(),
             ),
             DraftField::Priority => (
+                DraftSelection::Priority,
                 build_priority_options(store, draft.priority_id),
-                |draft, id| draft.priority_id = id.map(PriorityId::new),
+                draft.priority_id.is_some(),
             ),
             DraftField::AssignedTo => (
+                DraftSelection::AssignedTo,
                 build_assigned_to_options(store, draft.assigned_to_id),
-                |draft, id| draft.assigned_to_id = id.map(UserId::new),
+                draft.assigned_to_id.is_some(),
             ),
             DraftField::TargetVersion => (
+                DraftSelection::TargetVersion,
                 build_target_version_options(store, project_id, draft.target_version_id),
-                |draft, id| draft.target_version_id = id.map(TargetVersionId::new),
+                draft.target_version_id.is_some(),
             ),
-            DraftField::DoneRatio => (build_done_ratio_options(draft.done_ratio), |draft, id| {
-                draft.done_ratio = id.map(|ratio| ratio as u16)
-            }),
+            DraftField::DoneRatio => (
+                DraftSelection::DoneRatio,
+                build_done_ratio_options(draft.done_ratio),
+                draft.done_ratio.is_some(),
+            ),
             DraftField::Category => (
+                DraftSelection::Category,
                 build_category_options(store, project_id, draft.category_id),
-                |draft, id| draft.category_id = id.map(CategoryId::new),
+                draft.category_id.is_some(),
             ),
             _ => return None,
         };
-        let shared = self.draft.clone();
         Some(DraftSelectBox {
             items,
             focused_index: has_current.then_some(focused_index),
-            observer: Box::new(move |id| apply(&mut shared.borrow_mut(), id)),
+            field,
         })
+    }
+
+    pub fn apply_selection(&self, field: DraftSelection, id: Option<u32>) {
+        let mut draft = self.draft.borrow_mut();
+        match field {
+            DraftSelection::Tracker => draft.tracker_id = id.map(TrackerId::new),
+            DraftSelection::Status => draft.status_id = id.map(IssueStatusId::new),
+            DraftSelection::Priority => draft.priority_id = id.map(PriorityId::new),
+            DraftSelection::AssignedTo => draft.assigned_to_id = id.map(UserId::new),
+            DraftSelection::TargetVersion => draft.target_version_id = id.map(TargetVersionId::new),
+            DraftSelection::DoneRatio => draft.done_ratio = id.map(|ratio| ratio as u16),
+            DraftSelection::Category => draft.category_id = id.map(CategoryId::new),
+        }
     }
 
     /// 開始日か期日の現在値と、選んだ日付を下書きへ書き戻すobserverを返す。
@@ -428,7 +438,7 @@ mod tests {
     }
 
     #[test]
-    fn select_box_observers_write_the_selection_back_to_the_draft() {
+    fn select_box_selections_write_the_selection_back_to_the_draft() {
         let dispatcher = loaded_dispatcher();
         let component = NewIssueComponent::new(ProjectId::new(1), None);
 
@@ -441,10 +451,10 @@ mod tests {
             DraftField::DoneRatio,
             DraftField::Category,
         ] {
-            let mut select_box = component
+            let select_box = component
                 .select_box(dispatcher.store(), field)
                 .unwrap_or_else(|| panic!("{field:?} should be selected from a select box"));
-            (select_box.observer)(Some(1));
+            component.apply_selection(select_box.field, Some(1));
         }
 
         let draft = component.draft();
@@ -499,11 +509,11 @@ mod tests {
         let component = NewIssueComponent::new(ProjectId::new(1), None);
         component.draft().borrow_mut().tracker_id = Some(TrackerId::new(2));
 
-        let mut select_box = component
+        let select_box = component
             .select_box(dispatcher.store(), DraftField::Tracker)
             .unwrap();
         assert_eq!(select_box.focused_index, Some(1));
-        (select_box.observer)(None);
+        component.apply_selection(select_box.field, None);
 
         assert_eq!(component.draft().borrow().tracker_id, None);
     }

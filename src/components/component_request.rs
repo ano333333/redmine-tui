@@ -76,14 +76,44 @@ pub enum EditorTarget {
     },
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum IssueSelection {
+    IssueStatus,
+    Tracker,
+    Priority,
+    Project,
+    AssignedTo,
+    TargetVersion,
+    DoneRatio,
+    Category,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DraftSelection {
+    Status,
+    Tracker,
+    Priority,
+    AssignedTo,
+    TargetVersion,
+    DoneRatio,
+    Category,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SelectionTarget {
+    Issue { id: IssueId, field: IssueSelection },
+    Draft(DraftSelection),
+    Activity,
+}
+
 /// 開くpopupの種類と、その初期値・確定値の書き戻し先。
 pub enum PopupRequest {
     SelectBox {
         items: Vec<(u32, String)>,
-        focused_index: usize,
+        focused_index: Option<usize>,
         /// 先頭に「選択なし」を加える。
         include_none: bool,
-        observer: Box<dyn FnMut(Option<u32>)>,
+        target: SelectionTarget,
     },
     DatePicker {
         selected_date: Option<DateTime<Local>>,
@@ -108,13 +138,14 @@ impl fmt::Debug for PopupRequest {
                 items,
                 focused_index,
                 include_none,
-                ..
+                target,
             } => f
                 .debug_struct("SelectBox")
                 .field("items", items)
                 .field("focused_index", focused_index)
                 .field("include_none", include_none)
-                .finish_non_exhaustive(),
+                .field("target", target)
+                .finish(),
             Self::DatePicker { selected_date, .. } => f
                 .debug_struct("DatePicker")
                 .field("selected_date", selected_date)

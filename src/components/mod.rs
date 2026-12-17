@@ -18,6 +18,7 @@ pub mod issue_property_conflict_popup;
 pub mod issue_select_popup;
 pub mod new_issue;
 pub mod number_input_popup;
+mod property_options;
 pub mod remote_journal_conflict_popup;
 pub mod request_sink;
 pub mod select_box_popup;
@@ -26,7 +27,7 @@ pub mod toast_list;
 
 pub use app::AppComponent;
 pub use component_request::{
-    ComponentRequest, EditorIntent, EditorTarget, NavigationRequest, PopupRequest, PopupResponse,
-    ToastRequest,
+    ComponentRequest, DraftSelection, EditorIntent, EditorTarget, IssueSelection,
+    NavigationRequest, PopupRequest, PopupResponse, SelectionTarget, ToastRequest,
 };
 pub use request_sink::RequestSink;

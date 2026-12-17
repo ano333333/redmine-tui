@@ -30,6 +30,7 @@ use super::toast_list::ToastListComponent;
 mod editor;
 mod new_issue;
 mod popup;
+mod selection;
 
 enum PendingEditorContext {
     IssueBody {
@@ -57,7 +58,7 @@ enum PendingEditorContext {
 #[expect(clippy::large_enum_variant, reason = "開いているpopupの数しか作らない")]
 enum PopupComponent<'a> {
     AttachmentInput(AttachmentInputPopupComponent<'a>),
-    SelectBox(SelectBoxPopupComponent<'a>),
+    SelectBox(SelectBoxPopupComponent, super::SelectionTarget),
     SpentTimeInput(SpentTimeInputPopupComponent<'a>),
     DatePicker(DatePickerPopupComponent<'a>),
     NumberInput(NumberInputPopupComponent<'a>),
@@ -119,13 +120,10 @@ impl<'a> AppComponent<'a> {
             return false;
         }
         if let Some(popup) = self.popup_components.back_mut() {
-            let Some(response) = popup.process_event(event, &dispatcher) else {
+            let Some(result) = popup.process_event(event, &dispatcher) else {
                 return false;
             };
-            if !response.keep {
-                self.popup_components.pop_back();
-            }
-            self.handle_component_request(response.request, sink);
+            self.handle_popup_result(result, sink);
             return true;
         }
         match &mut self.main_component {
@@ -318,7 +316,7 @@ impl<'a> AppComponent<'a> {
             match popup_component {
                 // ratatui_textarea::TextAreaが表示するカーソルをそのまま使用する
                 PopupComponent::AttachmentInput(_) => None,
-                PopupComponent::SelectBox(_) => None,
+                PopupComponent::SelectBox(..) => None,
                 PopupComponent::SpentTimeInput(popup_component) => {
                     popup_component.cursor_position(area)
                 }
@@ -1139,6 +1137,39 @@ mod tests {
     }
 
     #[test]
+    fn confirming_a_selection_closes_the_popup_and_dispatches_once_for_the_requested_issue() {
+        use crate::components::{IssueSelection, PopupRequest, SelectionTarget};
+        let mut sink = RequestSink::default();
+        let dispatcher = loaded_dispatcher();
+        let mut app = AppComponent::new(
+            dispatcher.clone(),
+            Some(3.into()),
+            CursorRendering::Terminal,
+            &mut sink,
+        );
+        app.push_popup(PopupRequest::SelectBox {
+            items: vec![(1, "Bug".into())],
+            focused_index: Some(0),
+            include_none: false,
+            target: SelectionTarget::Issue {
+                id: 3.into(),
+                field: IssueSelection::Tracker,
+            },
+        });
+
+        app.handle_key_event(key_event(KeyCode::Enter), dispatcher.clone(), &mut sink);
+
+        assert!(app.popup_components.is_empty());
+        let mut dispatcher = dispatcher.borrow_mut();
+        assert_eq!(dispatcher.pending_action_count(), 1);
+        dispatcher.consume_action();
+        assert_eq!(
+            dispatcher.store().get_issue(3).0.tracker_id(),
+            crate::vos::TrackerId::new(1)
+        );
+    }
+
+    #[test]
     fn select_box_popup_sets_the_draft_tracker() {
         let mut sink = RequestSink::default();
         let dispatcher = loaded_dispatcher();
@@ -1671,7 +1702,7 @@ mod tests {
         app.handle_key_event(key_event(KeyCode::Enter), dispatcher.clone(), &mut sink);
         assert!(matches!(
             app.popup_components.back(),
-            Some(PopupComponent::SelectBox(_))
+            Some(PopupComponent::SelectBox(..))
         ));
         app.handle_key_event(key_event(KeyCode::Char('q')), dispatcher, &mut sink);
 
@@ -1722,7 +1753,7 @@ mod tests {
         ));
         assert!(matches!(
             app.popup_components.back().unwrap(),
-            PopupComponent::SelectBox(_)
+            PopupComponent::SelectBox(..)
         ));
     }
 

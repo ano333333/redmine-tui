@@ -13,16 +13,41 @@ use crate::components::issue_property_conflict_popup::IssuePropertyConflictCompo
 use crate::components::issue_select_popup::component::IssueSelectPopupComponent;
 use crate::components::number_input_popup::NumberInputPopupComponent;
 use crate::components::remote_journal_conflict_popup::RemoteJournalConflictComponent;
-use crate::components::select_box_popup::SelectBoxPopupComponent;
+use crate::components::select_box_popup::{EventProcessResult, SelectBoxPopupComponent};
 use crate::components::spent_time_input_popup::SpentTimeInputPopupComponent;
-use crate::components::{PopupRequest, PopupResponse, RequestSink};
+use crate::components::{
+    ComponentRequest, PopupRequest, PopupResponse, RequestSink, SelectionTarget,
+};
 use crate::platform::input::InputEvent;
 use crate::stores::{Dispatcher, Store};
 use crate::vos::IssueId;
 
-use super::{AppComponent, PopupComponent};
+use super::{AppComponent, MainComponent, PopupComponent};
+
+pub(super) enum PopupResult {
+    Request(PopupResponse),
+    Selected {
+        target: SelectionTarget,
+        value: Option<u32>,
+    },
+}
 
 impl AppComponent<'_> {
+    pub(super) fn handle_popup_result(&mut self, result: PopupResult, sink: &mut RequestSink) {
+        match result {
+            PopupResult::Request(response) => {
+                if !response.keep {
+                    self.popup_components.pop_back();
+                }
+                self.handle_component_request(response.request, sink);
+            }
+            PopupResult::Selected { target, value } => {
+                self.popup_components.pop_back();
+                self.apply_selection(target, value);
+            }
+        }
+    }
+
     pub(super) fn open_issue_select_popup(
         &mut self,
         focused_issue_id: Option<IssueId>,
@@ -43,19 +68,40 @@ impl AppComponent<'_> {
             ));
     }
 
+    fn apply_selection(&mut self, target: SelectionTarget, value: Option<u32>) {
+        match target {
+            SelectionTarget::Issue { id, field } => super::selection::apply_issue_selection(
+                &mut self.dispatcher.borrow_mut(),
+                id,
+                field,
+                value,
+            ),
+            SelectionTarget::Draft(field) => {
+                if let Some(MainComponent::NewIssue(component)) = &self.main_component {
+                    component.apply_selection(field, value);
+                }
+            }
+            SelectionTarget::Activity => {
+                if let Some(PopupComponent::SpentTimeInput(component)) =
+                    self.popup_components.back_mut()
+                {
+                    component.select_activity(value);
+                }
+            }
+        }
+    }
+
     pub(super) fn push_popup(&mut self, popup: PopupRequest) {
         let popup_component = match popup {
             PopupRequest::SelectBox {
                 items,
                 focused_index,
                 include_none,
-                observer,
-            } => PopupComponent::SelectBox(SelectBoxPopupComponent::new(
-                &items,
-                focused_index,
-                include_none,
-                observer,
-            )),
+                target,
+            } => PopupComponent::SelectBox(
+                SelectBoxPopupComponent::new(items, focused_index, include_none),
+                target,
+            ),
             PopupRequest::DatePicker {
                 selected_date,
                 observer,
@@ -142,7 +188,7 @@ impl AppComponent<'_> {
                     let widget = component.create_widget();
                     frame.render_widget(widget, area);
                 }
-                PopupComponent::SelectBox(popup_component) => {
+                PopupComponent::SelectBox(popup_component, _) => {
                     let widget = popup_component.create_widget();
                     frame.render_widget(widget, area);
                 }
@@ -181,10 +227,19 @@ impl PopupComponent<'_> {
         &mut self,
         event: InputEvent,
         dispatcher: &RefCell<Dispatcher>,
-    ) -> Option<PopupResponse> {
+    ) -> Option<PopupResult> {
         match self {
             Self::AttachmentInput(component) => component.process_event(event),
-            Self::SelectBox(component) => component.process_event(event),
+            Self::SelectBox(component, target) => Some(match component.process_event(event)? {
+                EventProcessResult::Selected(value) => {
+                    return Some(PopupResult::Selected {
+                        target: *target,
+                        value,
+                    });
+                }
+                EventProcessResult::Cancelled => PopupResponse::close(ComponentRequest::Handled),
+                EventProcessResult::Handled => PopupResponse::keep(ComponentRequest::Handled),
+            }),
             Self::SpentTimeInput(component) => {
                 component.process_event(event, dispatcher.borrow().store())
             }
@@ -196,5 +251,6 @@ impl PopupComponent<'_> {
             Self::IssuePropertyConflict(component) => component.process_event(event),
             Self::RemoteJournalConflict(component) => component.process_event(event),
         }
+        .map(PopupResult::Request)
     }
 }

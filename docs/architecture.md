@@ -148,6 +148,7 @@ flowchart LR
 - editor起動やRedmineとの通信などの外部副作用は、Componentが`RequestSink`に要求を書き、runnerが実行する。runtime handleやexecutorの型をComponent、Store、Clientに渡さない。
 - Usecaseが一度だけ起きたことを伝えるときは`UsecaseEvent`を返し、runnerがそれを`AppComponent`へ渡す。購読者を登録する仕組みは持たない。
 - focus、cursor、scrollなどの同期的なUI stateはStoreに置かず、Componentが持つ。
+- 選択popupの候補と初期位置は`components`で組み立てる。選択popupは確定した値を返し、`AppComponent`が編集対象に応じてIssueのActionをdispatchするか、下書きや作業時間入力のComponentに値を渡す。
 
 ### 失敗に見える分岐の分類
 
