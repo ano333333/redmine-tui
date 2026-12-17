@@ -564,7 +564,7 @@ mod tests {
     const PRIORITY_LINE: usize = 5;
 
     #[test]
-    fn e_on_tracker_requests_a_select_box_on_the_current_tracker_that_updates_the_issue() {
+    fn e_on_tracker_requests_a_select_box_on_the_current_tracker() {
         let dispatcher = dispatcher_with_issue_and_journals();
         let mut component = IssueDetailComponent::new(3);
         focus_property_line(&mut component, &dispatcher, TRACKER_LINE);
@@ -575,7 +575,7 @@ mod tests {
             items,
             focused_index,
             include_none,
-            mut observer,
+            target,
         })) = result
         else {
             panic!("expected a select box popup, got {result:?}");
@@ -589,13 +589,14 @@ mod tests {
             ]
         );
         // sample_parent_issueのトラッカーはSupport。
-        assert_eq!(focused_index, 2);
+        assert_eq!(focused_index, Some(2));
         assert!(!include_none);
-        observer(Some(1));
-        dispatcher.borrow_mut().consume_action();
         assert_eq!(
-            dispatcher.borrow().store().get_issue(3).0.tracker_id(),
-            crate::vos::TrackerId::new(1)
+            target,
+            crate::components::SelectionTarget::Issue {
+                id: 3.into(),
+                field: crate::components::IssueSelection::Tracker
+            }
         );
     }
 

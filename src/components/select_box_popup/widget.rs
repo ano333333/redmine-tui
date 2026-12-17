@@ -8,12 +8,12 @@ use crate::i18n::tr;
 use crate::widgets::theme::{ACCENT, FOCUS_BG, MUTED};
 
 pub struct SelectBoxPopupWidget<'a> {
-    pub items: &'a [(Option<u32>, String)],
+    pub items: &'a [String],
     pub focused_index: usize,
 }
 
 impl<'a> SelectBoxPopupWidget<'a> {
-    pub fn new(items: &'a [(Option<u32>, String)], focused_index: usize) -> Self {
+    pub fn new(items: &'a [String], focused_index: usize) -> Self {
         Self {
             items,
             focused_index,
@@ -52,7 +52,7 @@ impl Widget for SelectBoxPopupWidget<'_> {
 
         let visible_count = inner.height.min(self.items.len() as u16) as usize;
 
-        for (row, (_, name)) in self.items.iter().take(visible_count).enumerate() {
+        for (row, name) in self.items.iter().take(visible_count).enumerate() {
             let y = inner.y + row as u16;
             let focused = row == self.focused_index;
             let style = if focused {
@@ -101,13 +101,10 @@ mod tests {
     #[test]
     fn snapshot_select_box_popup_renders_focus_and_clips_without_wrap() {
         let items = vec![
-            (Some(1), "New".to_string()),
-            (Some(2), "In Progress".to_string()),
-            (
-                Some(3),
-                "Waiting for external review with long label".to_string(),
-            ),
-            (Some(4), "Closed".to_string()),
+            "New".to_string(),
+            "In Progress".to_string(),
+            "Waiting for external review with long label".to_string(),
+            "Closed".to_string(),
         ];
 
         render_snapshot(

@@ -27,7 +27,7 @@ pub mod toast_list;
 
 pub use app::AppComponent;
 pub use component_request::{
-    ComponentRequest, EditorIntent, EditorTarget, NavigationRequest, PopupRequest, PopupResponse,
-    ToastRequest,
+    ComponentRequest, DraftSelection, EditorIntent, EditorTarget, IssueSelection,
+    NavigationRequest, PopupRequest, PopupResponse, SelectionTarget, ToastRequest,
 };
 pub use request_sink::RequestSink;

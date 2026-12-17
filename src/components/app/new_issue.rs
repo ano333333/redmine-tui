@@ -1,13 +1,13 @@
 //! 新規Issue画面の操作結果に応じたeditor・popupの起動と作成要求。
 
-use crate::components::RequestSink;
 use crate::components::attachment_input_popup::AttachmentDestination;
 use crate::components::date_picker_popup::component::DatePickerPopupComponent;
 use crate::components::new_issue::{
     DraftField, EventProcessResult as NewIssueEventProcessResult, NewIssueComponent,
 };
 use crate::components::number_input_popup::NumberInputPopupComponent;
-use crate::components::select_box_popup::SelectBoxPopupComponent;
+use crate::components::{PopupRequest, RequestSink, SelectionTarget};
+
 use crate::i18n::tr;
 use crate::platform::input::InputEvent;
 use crate::usecases::{IssueCreationId, UsecaseRequest};
@@ -66,19 +66,12 @@ impl AppComponent<'_> {
                             new_issue_component.select_box(dispatcher.store(), field)
                         };
                         if let Some(select_box) = select_box {
-                            let popup = SelectBoxPopupComponent::new(
-                                &select_box.items,
-                                select_box.focused_index.unwrap_or(0),
-                                true,
-                                select_box.observer,
-                            );
-                            let popup = if select_box.focused_index.is_none() {
-                                popup.focus_none_choice()
-                            } else {
-                                popup
-                            };
-                            self.popup_components
-                                .push_back(PopupComponent::SelectBox(popup));
+                            self.push_popup(PopupRequest::SelectBox {
+                                items: select_box.items,
+                                focused_index: select_box.focused_index,
+                                include_none: true,
+                                target: SelectionTarget::Draft(select_box.field),
+                            });
                         }
                         return true;
                     }

@@ -1,5 +1,4 @@
-use std::cell::Cell;
-use std::rc::Rc;
+use crate::components::SelectionTarget;
 
 use ratatui::layout::Position;
 use ratatui::style::{Modifier, Style};
@@ -44,8 +43,7 @@ enum Action {
 }
 
 pub struct SpentTimeInputPopupComponent<'a> {
-    /// 作業分類の`SelectBox`のobserverと共有する。
-    activity_id: Rc<Cell<TimeEntityActivityId>>,
+    activity_id: TimeEntityActivityId,
     // AppComponentがこのstructを保持するためTextareaを'statisで持つ。
     // enum PopupComponentの定義を参照。
     hours_textarea: TextArea<'a>,
@@ -75,7 +73,7 @@ impl<'a> SpentTimeInputPopupComponent<'a> {
             .0;
 
         Self {
-            activity_id: Rc::new(Cell::new(*activity_id)),
+            activity_id: *activity_id,
             hours_textarea,
             memo_textarea,
             focused_field: FocusField::Activity,
@@ -90,9 +88,7 @@ impl<'a> SpentTimeInputPopupComponent<'a> {
     }
 
     pub fn create_widget<'b>(&'b self, store: &'b Store) -> SpentTimeInputPopupWidget<'b> {
-        let activity = store
-            .get_time_entity_activities()
-            .get(&self.activity_id.get());
+        let activity = store.get_time_entity_activities().get(&self.activity_id);
         SpentTimeInputPopupWidget::new(
             activity.map(|act| act.name.as_str()).unwrap_or(""),
             &self.hours_textarea,
@@ -202,7 +198,13 @@ impl<'a> SpentTimeInputPopupComponent<'a> {
         }
     }
 
-    /// 選んだ作業分類を`activity_id`に書き戻す。今の選択ではなく既定の作業分類にfocusする。
+    pub fn select_activity(&mut self, selected: Option<u32>) {
+        if let Some(id) = selected {
+            self.activity_id = TimeEntityActivityId::new(id);
+        }
+    }
+
+    /// 今の選択ではなく既定の作業分類にfocusする。
     fn activity_select_box(&self, store: &Store) -> PopupRequest {
         let activities = store.get_time_entity_activities();
         let items = activities
@@ -213,16 +215,11 @@ impl<'a> SpentTimeInputPopupComponent<'a> {
             .values()
             .position(|activity| activity.is_default)
             .unwrap_or(0);
-        let activity_id = Rc::clone(&self.activity_id);
         PopupRequest::SelectBox {
             items,
-            focused_index,
+            focused_index: Some(focused_index),
             include_none: false,
-            observer: Box::new(move |selected| {
-                if let Some(id) = selected {
-                    activity_id.set(TimeEntityActivityId::new(id));
-                }
-            }),
+            target: SelectionTarget::Activity,
         }
     }
 
@@ -354,22 +351,6 @@ mod tests {
             .collect()
     }
 
-    /// 作業分類の`SelectBox`を開き、そのobserverに`selected`を渡す。
-    fn select_activity(
-        component: &mut SpentTimeInputPopupComponent<'_>,
-        store: &Store,
-        selected: Option<u32>,
-    ) {
-        let Some(PopupResponse {
-            request: ComponentRequest::Popup(PopupRequest::SelectBox { mut observer, .. }),
-            ..
-        }) = component.process_event(key_event(KeyCode::Enter), store)
-        else {
-            panic!("Enter on activity should open a select box");
-        };
-        observer(selected);
-    }
-
     #[test]
     fn new_selects_default_activity_and_focuses_activity() {
         let store = store_with_time_entity_activities();
@@ -398,9 +379,9 @@ mod tests {
             request:
                 ComponentRequest::Popup(PopupRequest::SelectBox {
                     items,
-                    focused_index,
+                    focused_index: Some(focused_index),
                     include_none,
-                    ..
+                    target: SelectionTarget::Activity,
                 }),
             keep,
         }) = response
@@ -420,7 +401,7 @@ mod tests {
         let store = store_with_time_entity_activities();
         let mut component = SpentTimeInputPopupComponent::new(&store);
 
-        select_activity(&mut component, &store, Some(2));
+        component.select_activity(Some(2));
 
         // sample_time_entity_activitiesではid 2が「実装」
         render_snapshot(
@@ -435,9 +416,9 @@ mod tests {
     fn empty_selection_keeps_displayed_activity() {
         let store = store_with_time_entity_activities();
         let mut component = SpentTimeInputPopupComponent::new(&store);
-        select_activity(&mut component, &store, Some(2));
+        component.select_activity(Some(2));
 
-        select_activity(&mut component, &store, None);
+        component.select_activity(None);
 
         render_snapshot(
             "spent_time_input_popup_activity_after_empty_selection",

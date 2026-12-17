@@ -254,6 +254,7 @@
 <li>editor起動やRedmineとの通信などの外部副作用は、Componentが<code>RequestSink</code>に要求を書き、runnerが実行する。runtime handleやexecutorの型をComponent、Store、Clientに渡さない。</li>
 <li>Usecaseが一度だけ起きたことを伝えるときは<code>UsecaseEvent</code>を返し、runnerがそれを<code>AppComponent</code>へ渡す。購読者を登録する仕組みは持たない。</li>
 <li>focus、cursor、scrollなどの同期的なUI stateはStoreに置かず、Componentが持つ。</li>
+<li>選択popupの候補と初期位置は<code>components</code>で組み立てる。選択popupは確定した値を返し、<code>AppComponent</code>が編集対象に応じてIssueのActionをdispatchするか、下書きや作業時間入力のComponentに値を渡す。</li>
 </ul>
 <h3 id="failure-classification">失敗に見える分岐の分類</h3>
 <p>StoreとUsecaseは、失敗やActionの不受理に見える分岐を次のように区別する。</p>
