@@ -99,6 +99,7 @@ new-issue-submitting-hint = 作成中…  y: Issue選択
 
 ## Issue select popup
 
+issue-select-title = Issue選択
 issue-select-projects = PROJECTS
 issue-select-issues = ISSUES
 issue-select-preview = PREVIEW
@@ -129,6 +130,7 @@ date-picker-calendar = カレンダー
 
 spent-time-title = 実績工数
 spent-time-activity = ACTIVITY
+spent-time-activity-title = 作業分類
 spent-time-hours = HOURS
 spent-time-memo = MEMO
 spent-time-hint = Enter: edit / h,j,k,l: move
@@ -146,6 +148,7 @@ attachment-input-required = ファイル名とファイルパスを入力して�
 
 ## Issue property conflict popup
 
+property-conflict-title = プロパティの競合
 property-conflict-message = 編集内容とサーバー内容が競合しています。採用する方を選択してください。
 property-conflict-name = プロパティ名
 property-conflict-before = 編集前の値
@@ -154,6 +157,7 @@ property-conflict-server = サーバーの値
 
 ## Remote journal conflict popup
 
+journal-conflict-title = Journalの競合
 journal-conflict-message = Journal本文が競合しています。採用する方を選択してください。
 journal-conflict-local = LOCAL · あなたの変更
 journal-conflict-remote = REMOTE · サーバーの変更

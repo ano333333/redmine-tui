@@ -99,6 +99,7 @@ new-issue-submitting-hint = Creating…  y: select issue
 
 ## Issue select popup
 
+issue-select-title = Select issue
 issue-select-projects = PROJECTS
 issue-select-issues = ISSUES
 issue-select-preview = PREVIEW
@@ -129,6 +130,7 @@ date-picker-calendar = Calendar
 
 spent-time-title = Spent time
 spent-time-activity = ACTIVITY
+spent-time-activity-title = Activity
 spent-time-hours = HOURS
 spent-time-memo = MEMO
 spent-time-hint = Enter: edit / h,j,k,l: move
@@ -146,6 +148,7 @@ attachment-input-required = Enter a file name and a file path
 
 ## Issue property conflict popup
 
+property-conflict-title = Property conflict
 property-conflict-message = Your edits conflict with the server. Choose which to keep.
 property-conflict-name = Property
 property-conflict-before = Before edit
@@ -154,6 +157,7 @@ property-conflict-server = Server
 
 ## Remote journal conflict popup
 
+journal-conflict-title = Journal conflict
 journal-conflict-message = The journal notes conflict with the server. Choose which to keep.
 journal-conflict-local = LOCAL · Your changes
 journal-conflict-remote = REMOTE · Server changes

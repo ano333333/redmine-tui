@@ -2,10 +2,12 @@ use ratatui::buffer::Buffer;
 use ratatui::layout::{Constraint, Direction, Layout, Position, Rect};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::Line;
-use ratatui::widgets::{Block, Borders, Paragraph, Widget, Wrap};
+use ratatui::widgets::{Block, Borders, Clear, Paragraph, Widget, Wrap};
 
 use crate::components::popup_markdown::popup_markdown;
 use crate::i18n::tr;
+use crate::widgets::VerticalScrollWidget;
+use crate::widgets::theme::ACCENT;
 
 const FOCUS_BG: Color = Color::Rgb(0x1A, 0x33, 0x22);
 
@@ -110,6 +112,37 @@ impl IssuePropertyConflictRow {
     pub fn with_focused_choice(mut self, focused_choice: IssuePropertyConflictFocus) -> Self {
         self.focused_choice = focused_choice;
         self
+    }
+}
+
+/// 競合の表を、タイトル付きの枠で囲んで描くWidget。
+pub struct IssuePropertyConflictPopupWidget<'a> {
+    content: VerticalScrollWidget<'a>,
+}
+
+impl<'a> IssuePropertyConflictPopupWidget<'a> {
+    pub fn new(content: VerticalScrollWidget<'a>) -> Self {
+        Self { content }
+    }
+
+    pub fn content_area(area: Rect) -> Rect {
+        Block::default().borders(Borders::ALL).inner(area)
+    }
+}
+
+impl Widget for IssuePropertyConflictPopupWidget<'_> {
+    fn render(self, area: Rect, buf: &mut Buffer) {
+        if area.width < 3 || area.height < 3 {
+            return;
+        }
+        Clear.render(area, buf);
+        let block = Block::default()
+            .borders(Borders::ALL)
+            .title(format!(" {} ", tr!("property-conflict-title")))
+            .title_style(Style::default().fg(ACCENT).add_modifier(Modifier::BOLD));
+        let content_area = block.inner(area);
+        block.render(area, buf);
+        self.content.render(content_area, buf);
     }
 }
 
