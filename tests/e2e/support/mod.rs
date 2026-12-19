@@ -4,6 +4,15 @@ use std::time::{Duration, Instant};
 
 use testty::session::{PtySession, PtySessionBuilder};
 
+mod detail;
+mod expect;
+mod issue_select;
+mod locator;
+
+pub use detail::DetailHeader;
+pub use expect::expect;
+pub use issue_select::{IssueRow, IssueSelectPopup, Preview};
+
 const BASE_URL_ENV: &str = "REDMINE_TUI_TEST_BASE_URL";
 const PROJECT_NAME_ENV: &str = "REDMINE_TUI_TEST_PROJECT_NAME";
 const COMPOSE_FILE_ENV: &str = "REDMINE_TUI_COMPOSE_FILE";
