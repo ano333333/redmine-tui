@@ -8,8 +8,8 @@ use ratatui::widgets::{Paragraph, Widget, Wrap};
 use super::attachment_image::{AttachmentImageView, resolve_attachment_image};
 use crate::entities::Attachment;
 use crate::i18n::tr;
+use crate::libs::redmine_markdown::{self, RedmineBlock};
 use crate::stores::{ImageDisplay, PreparedImage, Store, TerminalImageEncoder};
-use crate::widgets::markdown_blocks::{MarkdownBlock, split_image_blocks};
 
 /// Markdownの画像の参照先を解決するための、Issueの添付ファイルと読み込んだ画像。
 pub struct MarkdownImages<'a> {
@@ -115,23 +115,20 @@ impl MarkdownView {
     }
 
     pub fn update(&mut self, width: u16, markdown: &str, images: &MarkdownImages) {
-        let blocks: Vec<(MarkdownBlock, Option<AttachmentImageView>)> =
-            split_image_blocks(markdown)
-                .into_iter()
-                .map(|block| {
-                    let view = match &block {
-                        MarkdownBlock::Image { dest, .. } => Some(images.resolve(dest)),
-                        MarkdownBlock::Text(_) => None,
-                    };
-                    (block, view)
-                })
-                .collect();
+        let blocks = redmine_markdown::parse(markdown);
+        let views: Vec<Option<AttachmentImageView>> = blocks
+            .iter()
+            .map(|block| match block {
+                RedmineBlock::Image { dest, .. } => Some(images.resolve(dest)),
+                RedmineBlock::Text(_) => None,
+            })
+            .collect();
         let input = RenderedInput {
             width,
             markdown: markdown.to_string(),
-            images: blocks
+            images: views
                 .iter()
-                .filter_map(|(_, view)| view.as_ref().map(ImageInput::from))
+                .filter_map(|view| view.as_ref().map(ImageInput::from))
                 .collect(),
         };
         if self.rendered.as_ref() == Some(&input) {
@@ -142,10 +139,10 @@ impl MarkdownView {
         let encoder = images.encoder();
         let mut fitted = Vec::new();
         let mut parts: Vec<Part> = Vec::new();
-        for (block, view) in blocks {
+        for (block, view) in blocks.iter().zip(views) {
             let part = match (block, view) {
-                (MarkdownBlock::Text(text), _) => Part::Text(tui_markdown::from_str(text)),
-                (MarkdownBlock::Image { source, .. }, view) => {
+                (RedmineBlock::Text(text), _) => Part::Text(tui_markdown::from_str(text)),
+                (RedmineBlock::Image { source, .. }, view) => {
                     match view.unwrap_or(AttachmentImageView::Unavailable) {
                         AttachmentImageView::Ready(image) => {
                             match encoder

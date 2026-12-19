@@ -1,4 +1,4 @@
-//! Markdownを、単独の画像の段落と、それ以外の文章に分ける。
+//! Redmine式のMarkdownを、単独の画像の段落と、それ以外の文章に分ける。
 
 use std::ops::Range;
 
@@ -6,29 +6,29 @@ use pulldown_cmark::{Event, Options, Parser, Tag, TagEnd};
 
 /// 本文の一部。
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub enum MarkdownBlock<'a> {
+pub enum RedmineBlock {
     /// tui-markdownで描く文章。
-    Text(&'a str),
+    Text(String),
     /// 画像1つだけからなる段落。`alt`は説明、`dest`は参照先、`source`は段落の末尾の改行を含む元のMarkdown。
     Image {
         alt: String,
         dest: String,
-        source: &'a str,
+        source: String,
     },
 }
 
 /// tui-markdownと同じ拡張で`markdown`を解析し、最上位の段落のうち画像1つだけからなるものを画像のブロックにする。
 ///
 /// 文中の画像、リストや引用の中の画像、コードブロックの中の記法は文章に残す。空白だけの文章は返さない。
-pub fn split_image_blocks(markdown: &str) -> Vec<MarkdownBlock<'_>> {
+pub fn parse(markdown: &str) -> Vec<RedmineBlock> {
     let mut blocks = Vec::new();
     let mut text_start = 0;
     for (range, alt, dest) in standalone_images(markdown) {
         push_text(&mut blocks, &markdown[text_start..range.start]);
-        blocks.push(MarkdownBlock::Image {
+        blocks.push(RedmineBlock::Image {
             alt,
             dest,
-            source: &markdown[range.clone()],
+            source: markdown[range.clone()].to_string(),
         });
         text_start = range.end;
     }
@@ -36,9 +36,9 @@ pub fn split_image_blocks(markdown: &str) -> Vec<MarkdownBlock<'_>> {
     blocks
 }
 
-fn push_text<'a>(blocks: &mut Vec<MarkdownBlock<'a>>, text: &'a str) {
+fn push_text(blocks: &mut Vec<RedmineBlock>, text: &str) {
     if !text.trim().is_empty() {
-        blocks.push(MarkdownBlock::Text(text));
+        blocks.push(RedmineBlock::Text(text.to_string()));
     }
 }
 
@@ -150,18 +150,22 @@ fn parse_options() -> Options {
 mod tests {
     use super::*;
 
-    fn image<'a>(alt: &str, dest: &str, source: &'a str) -> MarkdownBlock<'a> {
-        MarkdownBlock::Image {
+    fn image(alt: &str, dest: &str, source: &str) -> RedmineBlock {
+        RedmineBlock::Image {
             alt: alt.to_string(),
             dest: dest.to_string(),
-            source,
+            source: source.to_string(),
         }
+    }
+
+    fn text(text: &str) -> RedmineBlock {
+        RedmineBlock::Text(text.to_string())
     }
 
     #[test]
     fn standalone_image_becomes_an_image_block() {
         assert_eq!(
-            split_image_blocks("![](sample.png)"),
+            parse("![](sample.png)"),
             vec![image("", "sample.png", "![](sample.png)")]
         );
     }
@@ -171,11 +175,11 @@ mod tests {
         let markdown = "before\n\n![screen *shot*](a.png)\n\nafter";
 
         assert_eq!(
-            split_image_blocks(markdown),
+            parse(markdown),
             vec![
-                MarkdownBlock::Text("before\n\n"),
+                text("before\n\n"),
                 image("screen shot", "a.png", "![screen *shot*](a.png)\n"),
-                MarkdownBlock::Text("\nafter"),
+                text("\nafter"),
             ]
         );
     }
@@ -183,7 +187,7 @@ mod tests {
     #[test]
     fn consecutive_standalone_images_become_separate_blocks() {
         assert_eq!(
-            split_image_blocks("![](a.png)\n\n![](b.png)\n"),
+            parse("![](a.png)\n\n![](b.png)\n"),
             vec![
                 image("", "a.png", "![](a.png)\n"),
                 image("", "b.png", "![](b.png)\n"),
@@ -195,49 +199,34 @@ mod tests {
     fn image_inside_a_sentence_stays_text() {
         let markdown = "see ![](a.png) here";
 
-        assert_eq!(
-            split_image_blocks(markdown),
-            vec![MarkdownBlock::Text(markdown)]
-        );
+        assert_eq!(parse(markdown), vec![text(markdown)]);
     }
 
     #[test]
     fn two_images_in_one_paragraph_stay_text() {
         let markdown = "![](a.png) ![](b.png)";
 
-        assert_eq!(
-            split_image_blocks(markdown),
-            vec![MarkdownBlock::Text(markdown)]
-        );
+        assert_eq!(parse(markdown), vec![text(markdown)]);
     }
 
     #[test]
     fn image_inside_a_list_stays_text() {
         let markdown = "- ![](a.png)";
 
-        assert_eq!(
-            split_image_blocks(markdown),
-            vec![MarkdownBlock::Text(markdown)]
-        );
+        assert_eq!(parse(markdown), vec![text(markdown)]);
     }
 
     #[test]
     fn image_syntax_inside_a_code_block_stays_text() {
         let markdown = "```\n![](a.png)\n```";
 
-        assert_eq!(
-            split_image_blocks(markdown),
-            vec![MarkdownBlock::Text(markdown)]
-        );
+        assert_eq!(parse(markdown), vec![text(markdown)]);
     }
 
     #[test]
     fn link_wrapping_an_image_stays_text() {
         let markdown = "[![](a.png)](https://example.com)";
 
-        assert_eq!(
-            split_image_blocks(markdown),
-            vec![MarkdownBlock::Text(markdown)]
-        );
+        assert_eq!(parse(markdown), vec![text(markdown)]);
     }
 }
