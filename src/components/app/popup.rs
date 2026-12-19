@@ -120,6 +120,10 @@ impl AppComponent<'_> {
                 self.push_attachment_input_popup(AttachmentDestination::Issue(issue_id));
                 return;
             }
+            PopupRequest::DraftAttachmentInput { observer } => {
+                self.push_attachment_input_popup(AttachmentDestination::Draft(observer));
+                return;
+            }
         };
         self.popup_components.push_back(popup_component);
     }

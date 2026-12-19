@@ -8,7 +8,7 @@ use std::fmt;
 
 use chrono::{DateTime, Local};
 
-use crate::usecases::{IssueCreationId, UsecaseRequest};
+use crate::usecases::{DraftAttachment, IssueCreationId, UsecaseRequest};
 use crate::vos::{IssueId, JournalId, ProjectId};
 
 #[derive(Debug)]
@@ -135,6 +135,10 @@ pub enum PopupRequest {
     AttachmentInput {
         issue_id: IssueId,
     },
+    /// 入力したファイルを`observer`で下書きへ積む。
+    DraftAttachmentInput {
+        observer: Box<dyn FnMut(DraftAttachment)>,
+    },
 }
 
 impl fmt::Debug for PopupRequest {
@@ -166,6 +170,7 @@ impl fmt::Debug for PopupRequest {
                 .debug_struct("AttachmentInput")
                 .field("issue_id", issue_id)
                 .finish(),
+            Self::DraftAttachmentInput { .. } => f.debug_struct("DraftAttachmentInput").finish(),
         }
     }
 }
@@ -189,4 +194,5 @@ pub enum NavigationRequest {
 #[derive(Debug, PartialEq, Eq)]
 pub enum ToastRequest {
     ComputedPropertyNotEditable { issue_id: IssueId, property: String },
+    NewIssueSubjectRequired,
 }

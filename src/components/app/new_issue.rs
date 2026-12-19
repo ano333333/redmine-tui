@@ -1,103 +1,11 @@
-//! 新規Issue画面の操作結果に応じたeditor・popupの起動と作成要求。
+//! 表示中の新規作成画面を、作成の要求と対応付けて探す。
 
-use crate::components::attachment_input_popup::AttachmentDestination;
-use crate::components::date_picker_popup::component::DatePickerPopupComponent;
-use crate::components::new_issue::{
-    DraftField, EventProcessResult as NewIssueEventProcessResult, NewIssueComponent,
-};
-use crate::components::number_input_popup::NumberInputPopupComponent;
-use crate::components::{EditorTarget, PopupRequest, RequestSink, SelectionTarget};
+use crate::components::new_issue::NewIssueComponent;
+use crate::usecases::IssueCreationId;
 
-use crate::i18n::tr;
-use crate::platform::input::InputEvent;
-use crate::usecases::{IssueCreationId, UsecaseRequest};
-
-use super::{AppComponent, MainComponent, PopupComponent};
+use super::{AppComponent, MainComponent};
 
 impl AppComponent<'_> {
-    /// NewIssueComponentへイベントを渡し、結果に応じてpopupを開く。
-    /// NewIssueComponentがイベントを使った場合にtrueを返す。
-    pub(super) fn process_new_issue_event(
-        &mut self,
-        event: InputEvent,
-        sink: &mut RequestSink,
-    ) -> bool {
-        let Some(MainComponent::NewIssue(new_issue_component)) = &mut self.main_component else {
-            unreachable!("caller checked that NewIssueComponent exists");
-        };
-        let Some(result) = new_issue_component.process_event(&event) else {
-            return false;
-        };
-        let creation_id = new_issue_component.creation_id();
-        let draft = new_issue_component.draft();
-        match result {
-            NewIssueEventProcessResult::EditFieldRequested { field } => {
-                let (context, initial_text) = match field {
-                    DraftField::Subject => (
-                        EditorTarget::NewIssueSubject { creation_id },
-                        draft.borrow().subject.clone(),
-                    ),
-                    DraftField::Description => (
-                        EditorTarget::NewIssueDescription { creation_id },
-                        draft.borrow().description.clone(),
-                    ),
-                    DraftField::StartDate | DraftField::DueDate => {
-                        let (selected_date, observer) = new_issue_component.date_popup(field);
-                        self.popup_components.push_back(PopupComponent::DatePicker(
-                            DatePickerPopupComponent::new(selected_date, observer),
-                        ));
-                        return true;
-                    }
-                    DraftField::EstimatedHours => {
-                        let (estimated_hours, observer) =
-                            new_issue_component.estimated_hours_popup();
-                        self.popup_components.push_back(PopupComponent::NumberInput(
-                            NumberInputPopupComponent::new(
-                                tr!("property-estimated-hours"),
-                                estimated_hours,
-                                observer,
-                            ),
-                        ));
-                        return true;
-                    }
-                    field => {
-                        let select_box = {
-                            let dispatcher = self.dispatcher.borrow();
-                            new_issue_component.select_box(dispatcher.store(), field)
-                        };
-                        if let Some(select_box) = select_box {
-                            self.push_popup(PopupRequest::SelectBox {
-                                items: select_box.items,
-                                focused_index: select_box.focused_index,
-                                include_none: true,
-                                target: SelectionTarget::Draft(select_box.field),
-                            });
-                        }
-                        return true;
-                    }
-                };
-                self.start_editing(context, initial_text, sink);
-            }
-            NewIssueEventProcessResult::SubmitRequested => {
-                let draft = draft.borrow().clone();
-                sink.request_usecase(UsecaseRequest::CreateIssue { creation_id, draft });
-            }
-            NewIssueEventProcessResult::SubjectRequired => {
-                self.toast_list.push_new_issue_subject_required();
-            }
-            NewIssueEventProcessResult::AddAttachmentRequested => {
-                self.push_attachment_input_popup(AttachmentDestination::Draft(Box::new(
-                    move |attachment| draft.borrow_mut().attachments.push(attachment),
-                )));
-            }
-            NewIssueEventProcessResult::OpenIssueSelectPopup => {
-                self.open_issue_select_popup(None, sink);
-            }
-            NewIssueEventProcessResult::Handled => {}
-        }
-        true
-    }
-
     /// 表示中の新規作成画面が`creation_id`の下書きなら返す。
     pub(super) fn new_issue_component_mut(
         &mut self,

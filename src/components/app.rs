@@ -103,18 +103,20 @@ impl<'a> AppComponent<'a> {
             self.handle_popup_result(result, sink);
             return true;
         }
-        match &mut self.main_component {
+        let request = match &mut self.main_component {
             Some(MainComponent::Issue(issue_component)) => {
-                let Some(request) = issue_component.process_event(event, self.dispatcher.clone())
-                else {
-                    return false;
-                };
-                self.handle_component_request(request, sink);
-                true
+                issue_component.process_event(event, self.dispatcher.clone())
             }
-            Some(MainComponent::NewIssue(_)) => self.process_new_issue_event(event, sink),
-            None => false,
-        }
+            Some(MainComponent::NewIssue(new_issue_component)) => {
+                new_issue_component.process_event(&event, self.dispatcher.borrow().store())
+            }
+            None => None,
+        };
+        let Some(request) = request else {
+            return false;
+        };
+        self.handle_component_request(request, sink);
+        true
     }
 
     fn handle_component_request(&mut self, request: ComponentRequest, sink: &mut RequestSink) {
@@ -150,6 +152,9 @@ impl<'a> AppComponent<'a> {
             }) => {
                 self.toast_list
                     .push_computed_property_not_editable(issue_id, &property);
+            }
+            ComponentRequest::Toast(ToastRequest::NewIssueSubjectRequired) => {
+                self.toast_list.push_new_issue_subject_required();
             }
         }
     }
