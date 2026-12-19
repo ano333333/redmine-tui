@@ -8,10 +8,13 @@ mod detail;
 mod expect;
 mod issue_select;
 mod locator;
+mod operations;
+mod ui;
 
 pub use detail::DetailHeader;
-pub use expect::expect;
 pub use issue_select::{IssueRow, IssueSelectPopup, Preview};
+pub use operations::{Activate, Close, Move, OpenIssueSelect, UiOperations};
+pub use ui::Ui;
 
 const BASE_URL_ENV: &str = "REDMINE_TUI_TEST_BASE_URL";
 const PROJECT_NAME_ENV: &str = "REDMINE_TUI_TEST_PROJECT_NAME";

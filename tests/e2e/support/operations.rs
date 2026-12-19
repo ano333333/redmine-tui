@@ -1,0 +1,117 @@
+//! テストから呼べる操作。キーの文字列はこのモジュールにだけ書く。
+
+use std::time::Instant;
+
+use super::locator::{Locator, Screen};
+use super::ui::Ui;
+use super::{DetailHeader, IssueRow, IssueSelectPopup, WAIT_TIMEOUT};
+
+/// `focus` が目的の要素を探して押すキーの上限。
+const MAX_FOCUS_STEPS: usize = 200;
+
+pub enum Move {
+    #[expect(dead_code, reason = "上へ進むシナリオはまだ移していない")]
+    Up,
+    Down,
+    #[expect(dead_code, reason = "左へ進むシナリオはまだ移していない")]
+    Left,
+    Right,
+}
+
+impl Move {
+    fn key(&self) -> &'static str {
+        match self {
+            Move::Up => "k",
+            Move::Down => "j",
+            Move::Left => "h",
+            Move::Right => "l",
+        }
+    }
+}
+
+/// 1つのキーで行う操作。キーの文字列はこの trait の impl にだけ書く。
+pub trait Operation {
+    const KEY: &'static str;
+}
+
+pub struct Activate;
+pub struct Close;
+pub struct OpenIssueSelect;
+
+impl Operation for Activate {
+    const KEY: &'static str = "Enter";
+}
+
+impl Operation for Close {
+    const KEY: &'static str = "q";
+}
+
+impl Operation for OpenIssueSelect {
+    const KEY: &'static str = "y";
+}
+
+pub trait UiOperations {
+    /// 1歩だけ動く。移動そのものを確かめる When で使う。
+    fn step(&mut self, direction: Move);
+    /// `direction` のキーだけを、`target` がフォーカスされるまで1歩ずつ押す。
+    fn focus<L: Locator>(&mut self, target: L, direction: Move);
+    fn perform<O: Operation>(&mut self, operation: O);
+    /// フォーカス中の Issue 列で `row` まで `direction` に進んで開き、popup が閉じて詳細の題名に `row` の番号が出るまで待つ。
+    fn open_issue(&mut self, row: IssueRow, direction: Move);
+}
+
+impl UiOperations for Ui {
+    fn step(&mut self, direction: Move) {
+        let before = self.capture();
+        press_and_wait_for_focus_change(self, &before, direction.key(), "taking a single step");
+    }
+
+    fn focus<L: Locator>(&mut self, target: L, direction: Move) {
+        for _ in 0..MAX_FOCUS_STEPS {
+            let screen = self.capture();
+            if matches!(target.resolve(&screen).as_slice(), [element] if element.focused) {
+                return;
+            }
+            let context = format!("looking for {}", target.describe());
+            press_and_wait_for_focus_change(self, &screen, direction.key(), &context);
+        }
+        panic!(
+            "{} was not focused after pressing {} {MAX_FOCUS_STEPS} times\nterminal frame:\n{}",
+            target.describe(),
+            direction.key(),
+            self.capture().all_text()
+        );
+    }
+
+    fn perform<O: Operation>(&mut self, _operation: O) {
+        self.press_key(O::KEY);
+    }
+
+    fn open_issue(&mut self, row: IssueRow, direction: Move) {
+        let id = row.number();
+        self.focus(row, direction);
+        self.perform(Activate);
+        self.expect(IssueSelectPopup).to_be_hidden();
+        self.expect(DetailHeader::issue(id)).to_be_visible();
+    }
+}
+
+/// `key` を1回押し、フォーカスの表示が `before` から変わるまで待つ。期限までに変わらなければ押し直さずに失敗する。
+fn press_and_wait_for_focus_change(ui: &mut Ui, before: &Screen, key: &str, context: &str) {
+    let signature = before.focus_signature();
+    ui.press_key(key);
+    let deadline = Instant::now() + WAIT_TIMEOUT;
+    loop {
+        let screen = ui.capture();
+        if screen.focus_signature() != signature {
+            return;
+        }
+        if Instant::now() >= deadline {
+            panic!(
+                "the focus did not move after pressing {key} while {context}\nfocused rows before the key:\n{}\nterminal frame:\n{}",
+                signature.describe(),
+                screen.all_text()
+            );
+        }
+    }
+}

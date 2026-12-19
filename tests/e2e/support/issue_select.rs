@@ -38,6 +38,10 @@ impl IssueRow {
     pub fn id(id: u32) -> Self {
         Self { id }
     }
+
+    pub(super) fn number(&self) -> u32 {
+        self.id
+    }
 }
 
 impl Locator for IssueRow {

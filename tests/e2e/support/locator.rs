@@ -57,11 +57,55 @@ impl Screen {
             .collect()
     }
 
+    /// 背景が `FOCUS_BG` のセルの位置と、それを含む行の文字列。popup の背後の行も含むので、フォーカスの表示が変わったかを比べるためだけに使う。
+    pub fn focus_signature(&self) -> FocusSignature {
+        let rows = (0..self.rows())
+            .filter_map(|row| {
+                let cols: Vec<u16> = (0..self.cols())
+                    .filter(|&col| self.bg_color(row, col) == Some(FOCUS_BG))
+                    .collect();
+                (!cols.is_empty()).then(|| FocusedRow {
+                    row,
+                    cols,
+                    text: self.row_text(row),
+                })
+            })
+            .collect();
+        FocusSignature { rows }
+    }
+
     pub fn has_bg_in(&self, region: &Region, color: CellColor) -> bool {
         (region.row..region.bottom().min(self.rows())).any(|row| {
             (region.col..region.right().min(self.cols()))
                 .any(|col| self.bg_color(row, col) == Some(color))
         })
+    }
+}
+
+/// `Screen::focus_signature` の結果。
+#[derive(PartialEq, Eq)]
+pub struct FocusSignature {
+    rows: Vec<FocusedRow>,
+}
+
+#[derive(PartialEq, Eq)]
+struct FocusedRow {
+    row: u16,
+    cols: Vec<u16>,
+    text: String,
+}
+
+impl FocusSignature {
+    /// 失敗メッセージ用に、フォーカスの表示がある行を並べる。
+    pub fn describe(&self) -> String {
+        if self.rows.is_empty() {
+            return "(none)".to_string();
+        }
+        self.rows
+            .iter()
+            .map(|focused| format!("- row {}: {:?}", focused.row, focused.text))
+            .collect::<Vec<_>>()
+            .join("\n")
     }
 }
 

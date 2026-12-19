@@ -2,18 +2,20 @@
 
 use std::time::Instant;
 
-use testty::session::PtySession;
+use super::WAIT_TIMEOUT;
+use super::locator::{Element, Locator};
+use super::ui::Ui;
 
-use super::locator::{Element, Locator, Screen};
-use super::{POLL_INTERVAL, WAIT_TIMEOUT};
-
-pub fn expect<L: Locator>(session: &mut PtySession, locator: L) -> Expectation<'_, L> {
-    Expectation { session, locator }
+/// `Ui::expect` が返す。
+pub struct Expectation<'a, L: Locator> {
+    ui: &'a mut Ui,
+    locator: L,
 }
 
-pub struct Expectation<'a, L: Locator> {
-    session: &'a mut PtySession,
-    locator: L,
+impl<'a, L: Locator> Expectation<'a, L> {
+    pub(super) fn new(ui: &'a mut Ui, locator: L) -> Self {
+        Self { ui, locator }
+    }
 }
 
 #[expect(
@@ -55,8 +57,7 @@ impl<L: Locator> Expectation<'_, L> {
     fn wait(self, condition: &str, satisfied: impl Fn(&[Element]) -> bool) {
         let deadline = Instant::now() + WAIT_TIMEOUT;
         loop {
-            self.session.drain_output(POLL_INTERVAL);
-            let screen = Screen::new(self.session.capture_frame());
+            let screen = self.ui.capture();
             let elements = self.locator.resolve(&screen);
             if satisfied(&elements) {
                 return;
