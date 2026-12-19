@@ -103,6 +103,7 @@ flowchart TD
         components["components/"] --> widgets["widgets/<br/>共有のWidget"]
         components --> platform["platform/<br/>native・Webのport"]
         components --> i18n["i18n.rs<br/>表示する文言"]
+        components --> libs
         widgets --> i18n
         platform --> i18n
     end

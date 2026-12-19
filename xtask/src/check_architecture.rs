@@ -80,12 +80,12 @@ impl Layer {
         Some(match self {
             Boot => return None,
             Components => &[
-                Widgets, Platform, I18n, Usecases, Stores, Clients, Entities, Vos,
+                Widgets, Platform, I18n, Usecases, Stores, Clients, Libs, Entities, Vos,
             ],
             Widgets | Platform | I18n => &[I18n, Usecases, Stores, Clients, Entities, Vos],
             Usecases => &[Stores, Clients, Entities, Vos],
             Stores => &[Entities, Vos],
-            // libsはclientsの実装から使うため、clientsと同じくstoresとusecasesを禁じる。
+            // libsはclientsの実装からも使うため、clientsと同じくstoresとusecasesを禁じる。
             Clients => &[Libs, Entities, Vos],
             Libs => &[Entities, Vos],
             Entities => &[Vos],
@@ -1572,6 +1572,7 @@ mod inner { use super::super::super::super::components::Y; }
                 "src/clients/redmine/a.rs",
                 "use crate::libs::yaml; use crate::entities::Issue;",
             ),
+            ("src/components/a.rs", "use crate::libs::redmine_markdown;"),
             (
                 "src/entry/native.rs",
                 "use crate::components::App; use tokio::runtime::Runtime;",
