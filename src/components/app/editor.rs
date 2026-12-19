@@ -8,7 +8,7 @@ use crate::stores::{
 };
 use crate::vos::IssueId;
 
-use super::{AppComponent, MainComponent};
+use super::AppComponent;
 
 /// Storeの状態遷移違反とeditor sessionの二重起動を防ぐため、editorの起動を要求できる状態かを最終確認する。
 ///
@@ -142,13 +142,9 @@ impl AppComponent<'_> {
                 | EditorTarget::NewIssueDescription { creation_id }),
             ) => {
                 // editor中は入力を受け付けないため、下書きは編集を始めたときのまま表示中である。
-                let Some(MainComponent::NewIssue(new_issue_component)) = &self.main_component
-                else {
+                let Some(new_issue_component) = self.new_issue_component_mut(creation_id) else {
                     return;
                 };
-                if new_issue_component.creation_id() != creation_id {
-                    return;
-                }
                 let draft = new_issue_component.draft();
                 let mut draft = draft.borrow_mut();
                 match context {

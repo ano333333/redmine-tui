@@ -17,7 +17,7 @@ use crate::components::{
 use crate::platform::host::CursorRendering;
 use crate::platform::input::{InputEvent, KeyCode};
 use crate::stores::{Dispatcher, Store};
-use crate::usecases::{UsecaseEvent, UsecaseFailure, UsecaseRequest};
+use crate::usecases::{IssueCreationId, UsecaseEvent, UsecaseFailure, UsecaseRequest};
 use crate::vos::IssueId;
 
 use super::attachment_input_popup::AttachmentInputPopupComponent;
@@ -28,7 +28,6 @@ use super::spent_time_input_popup::SpentTimeInputPopupComponent;
 use super::toast_list::ToastListComponent;
 
 mod editor;
-mod new_issue;
 mod popup;
 mod selection;
 
@@ -44,15 +43,9 @@ enum PopupComponent<'a> {
     RemoteJournalConflict(RemoteJournalConflictComponent),
 }
 
-/// popupの下に表示する画面。
-#[expect(clippy::large_enum_variant, reason = "AppComponentが1つだけ持つ")]
-enum MainComponent {
-    Issue(IssueComponent),
-    NewIssue(NewIssueComponent),
-}
-
 pub struct AppComponent<'a> {
-    main_component: Option<MainComponent>,
+    /// popupの下に表示する画面。
+    main_component: Option<IssueComponent>,
     // popup追加の際は末尾に追加する、先頭要素が最奥に表示される
     popup_components: VecDeque<PopupComponent<'a>>,
     dispatcher: Rc<RefCell<Dispatcher>>,
@@ -103,16 +96,9 @@ impl<'a> AppComponent<'a> {
             self.handle_popup_result(result, sink);
             return true;
         }
-        let request = match &mut self.main_component {
-            Some(MainComponent::Issue(issue_component)) => {
-                issue_component.process_event(event, self.dispatcher.clone())
-            }
-            Some(MainComponent::NewIssue(new_issue_component)) => {
-                new_issue_component.process_event(&event, self.dispatcher.borrow().store())
-            }
-            None => None,
-        };
-        let Some(request) = request else {
+        let Some(request) = self.main_component.as_mut().and_then(|issue_component| {
+            issue_component.process_event(event, self.dispatcher.clone())
+        }) else {
             return false;
         };
         self.handle_component_request(request, sink);
@@ -141,10 +127,7 @@ impl<'a> AppComponent<'a> {
                 project_id,
                 parent_issue_id,
             }) => {
-                self.main_component = Some(MainComponent::NewIssue(NewIssueComponent::new(
-                    project_id,
-                    parent_issue_id,
-                )));
+                self.main_component = Some(IssueComponent::new_draft(project_id, parent_issue_id));
             }
             ComponentRequest::Toast(ToastRequest::ComputedPropertyNotEditable {
                 issue_id,
@@ -159,11 +142,22 @@ impl<'a> AppComponent<'a> {
         }
     }
 
-    fn issue_component(&self) -> Option<&IssueComponent> {
-        match &self.main_component {
-            Some(MainComponent::Issue(issue_component)) => Some(issue_component),
-            Some(MainComponent::NewIssue(_)) | None => None,
-        }
+    /// 表示中のIssueのID。下書きの表示中は`None`を返す。
+    fn shown_issue_id(&self) -> Option<IssueId> {
+        self.main_component
+            .as_ref()
+            .and_then(IssueComponent::issue_id)
+    }
+
+    /// 表示中の下書きが`creation_id`のものなら返す。
+    fn new_issue_component_mut(
+        &mut self,
+        creation_id: IssueCreationId,
+    ) -> Option<&mut NewIssueComponent> {
+        self.main_component
+            .as_mut()
+            .and_then(IssueComponent::draft_mut)
+            .filter(|new_issue_component| new_issue_component.creation_id() == creation_id)
     }
 
     /// Issueを開き、Issue自身と、分かっていれば親の取得を要求する。起動するかは`fetch_issue`が判定する。
@@ -177,7 +171,7 @@ impl<'a> AppComponent<'a> {
         let parent_id = {
             let dispatcher = self.dispatcher.borrow();
             let store = dispatcher.store();
-            self.main_component = Some(MainComponent::Issue(IssueComponent::new(store, issue_id)));
+            self.main_component = Some(IssueComponent::new(store, issue_id));
             store
                 .try_get_issue_state(issue_id)
                 .and_then(|_| store.get_issue(issue_id).0.parent_id())
@@ -214,14 +208,8 @@ impl<'a> AppComponent<'a> {
         self.open_issue_property_conflict_popup_if_needed(store);
         self.open_remote_journal_conflict_popups_if_needed(store);
 
-        match &mut self.main_component {
-            Some(MainComponent::Issue(issue_component)) => {
-                issue_component.update(dispatcher, store, (area.width, area.height));
-            }
-            Some(MainComponent::NewIssue(new_issue_component)) => {
-                new_issue_component.update(store, area);
-            }
-            None => {}
+        if let Some(issue_component) = &mut self.main_component {
+            issue_component.update(dispatcher, store, area);
         }
 
         for popup_component in &mut self.popup_components {
@@ -236,14 +224,8 @@ impl<'a> AppComponent<'a> {
 
     /// Componentをframeのarea範囲内に描画する。
     pub fn render(&self, store: &Store, frame: &mut Frame, area: Rect) {
-        match &self.main_component {
-            Some(MainComponent::Issue(issue_component)) => {
-                issue_component.render(store, frame, area)
-            }
-            Some(MainComponent::NewIssue(new_issue_component)) => {
-                new_issue_component.render(store, frame, area)
-            }
-            None => {}
+        if let Some(issue_component) = &self.main_component {
+            issue_component.render(store, frame, area);
         }
         self.render_popup_component(frame, area, store);
         // popupより後に描画して最前面へ重ねる。toastはfocusを持たずcursor位置も変えない。
@@ -272,8 +254,7 @@ impl<'a> AppComponent<'a> {
                 // 作成中に別のIssueへ移っていれば、作成した下書きはもう表示していない。
                 UsecaseEvent::IssueCreated { creation_id, id } => {
                     if self.new_issue_component_mut(creation_id).is_some() {
-                        self.main_component =
-                            Some(MainComponent::Issue(IssueComponent::new(store, id)));
+                        self.main_component = Some(IssueComponent::new(store, id));
                     }
                 }
                 UsecaseEvent::Failure(failure) => {
@@ -310,15 +291,9 @@ impl<'a> AppComponent<'a> {
                 PopupComponent::RemoteJournalConflict(component) => component.cursor_position(area),
             }
         } else {
-            match &self.main_component {
-                Some(MainComponent::Issue(issue_component)) => {
-                    issue_component.calc_cursor_position(store, area)
-                }
-                Some(MainComponent::NewIssue(new_issue_component)) => {
-                    Some(new_issue_component.calc_cursor_position(store, area))
-                }
-                None => None,
-            }
+            self.main_component
+                .as_ref()
+                .and_then(|issue_component| issue_component.calc_cursor_position(store, area))
         }
     }
 }
@@ -327,7 +302,6 @@ impl<'a> AppComponent<'a> {
 mod tests {
     use super::editor::can_start_editing;
     use super::*;
-    use crate::usecases::IssueCreationId;
     use crate::vos::JournalId;
     use std::num::NonZeroUsize;
 
@@ -636,7 +610,7 @@ mod tests {
             &mut sink,
         );
 
-        assert_eq!(app.issue_component().unwrap().issue_id(), IssueId::new(3));
+        assert_eq!(app.shown_issue_id(), Some(IssueId::new(3)));
         assert_eq!(
             sink.take_usecases(),
             [UsecaseRequest::FetchIssue {
@@ -786,7 +760,7 @@ mod tests {
             &mut sink,
         );
 
-        assert_eq!(app.issue_component().unwrap().issue_id(), IssueId::new(42));
+        assert_eq!(app.shown_issue_id(), Some(IssueId::new(42)));
         assert_eq!(
             sink.take_usecases(),
             [UsecaseRequest::FetchIssue {
@@ -854,7 +828,7 @@ mod tests {
             app.process_event(key_event(code), dispatcher.clone(), &mut sink);
         }
 
-        assert!(app.issue_component().is_none());
+        assert!(app.main_component.is_none());
         assert!(app.popup_components.is_empty());
         assert_no_requests(&mut sink);
     }
@@ -1046,10 +1020,7 @@ mod tests {
     }
 
     fn new_issue_component<'b>(app: &'b AppComponent<'_>) -> Option<&'b NewIssueComponent> {
-        match &app.main_component {
-            Some(MainComponent::NewIssue(new_issue_component)) => Some(new_issue_component),
-            _ => None,
-        }
+        app.main_component.as_ref().and_then(IssueComponent::draft)
     }
 
     #[test]
@@ -1331,7 +1302,7 @@ mod tests {
             dispatcher.borrow().store(),
         );
 
-        assert_eq!(app.issue_component().unwrap().issue_id(), IssueId::new(99));
+        assert_eq!(app.shown_issue_id(), Some(IssueId::new(99)));
     }
 
     #[test]
@@ -1441,7 +1412,7 @@ mod tests {
         }
 
         assert!(new_issue_component(&app).is_none());
-        assert_eq!(app.issue_component().unwrap().issue_id(), IssueId::new(1));
+        assert_eq!(app.shown_issue_id(), Some(IssueId::new(1)));
     }
 
     #[test]

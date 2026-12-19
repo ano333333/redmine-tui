@@ -39,8 +39,8 @@ use crate::components::property_options::{
     build_tracker_options,
 };
 use crate::components::{
-    ComponentRequest, DraftSelection, EditorIntent, EditorTarget, NavigationRequest, PopupRequest,
-    SelectionTarget, ToastRequest,
+    ComponentRequest, DraftSelection, EditorIntent, EditorTarget, PopupRequest, SelectionTarget,
+    ToastRequest,
 };
 use crate::i18n::tr;
 use crate::platform::input::{InputEvent, KeyCode};
@@ -170,13 +170,6 @@ impl NewIssueComponent {
     pub fn process_event(&mut self, event: &InputEvent, store: &Store) -> Option<ComponentRequest> {
         let InputEvent::Key(key) = *event;
         match key.code {
-            KeyCode::Char('y') => {
-                return Some(ComponentRequest::Navigation(
-                    NavigationRequest::OpenIssueSelect {
-                        focused_issue_id: None,
-                    },
-                ));
-            }
             KeyCode::Char('s') if key.modifiers.is_control() => {
                 if self.submitting {
                     return Some(ComponentRequest::Handled);
@@ -652,7 +645,6 @@ mod tests {
         DraftAttachmentInput,
         CreateIssue,
         SubjectRequired,
-        OpenIssueSelect,
     }
 
     fn requested(request: ComponentRequest) -> Requested {
@@ -673,9 +665,6 @@ mod tests {
             ComponentRequest::Toast(ToastRequest::NewIssueSubjectRequired) => {
                 Requested::SubjectRequired
             }
-            ComponentRequest::Navigation(NavigationRequest::OpenIssueSelect {
-                focused_issue_id: None,
-            }) => Requested::OpenIssueSelect,
             request => panic!("unexpected request: {request:?}"),
         }
     }
@@ -864,17 +853,6 @@ mod tests {
     }
 
     #[test]
-    fn y_requests_the_issue_select_popup() {
-        let dispatcher = loaded_dispatcher();
-        let mut component = NewIssueComponent::new(ProjectId::new(1), None);
-
-        assert_eq!(
-            process(&mut component, dispatcher.store(), key(KeyCode::Char('y'))),
-            Some(Requested::OpenIssueSelect)
-        );
-    }
-
-    #[test]
     fn ctrl_s_requires_a_subject_before_submitting() {
         let dispatcher = loaded_dispatcher();
         let store = dispatcher.store();
@@ -908,10 +886,6 @@ mod tests {
             Some(Requested::Handled)
         );
         assert_eq!(press(&mut component, store, &[e]), Some(Requested::Handled));
-        assert_eq!(
-            process(&mut component, store, key(KeyCode::Char('y'))),
-            Some(Requested::OpenIssueSelect)
-        );
 
         component.finish_submitting();
 
