@@ -6,13 +6,13 @@ use crate::components::new_issue::{
     DraftField, EventProcessResult as NewIssueEventProcessResult, NewIssueComponent,
 };
 use crate::components::number_input_popup::NumberInputPopupComponent;
-use crate::components::{PopupRequest, RequestSink, SelectionTarget};
+use crate::components::{EditorTarget, PopupRequest, RequestSink, SelectionTarget};
 
 use crate::i18n::tr;
 use crate::platform::input::InputEvent;
 use crate::usecases::{IssueCreationId, UsecaseRequest};
 
-use super::{AppComponent, MainComponent, PendingEditorContext, PopupComponent};
+use super::{AppComponent, MainComponent, PopupComponent};
 
 impl AppComponent<'_> {
     /// NewIssueComponentへイベントを渡し、結果に応じてpopupを開く。
@@ -34,11 +34,11 @@ impl AppComponent<'_> {
             NewIssueEventProcessResult::EditFieldRequested { field } => {
                 let (context, initial_text) = match field {
                     DraftField::Subject => (
-                        PendingEditorContext::NewIssueSubject { creation_id },
+                        EditorTarget::NewIssueSubject { creation_id },
                         draft.borrow().subject.clone(),
                     ),
                     DraftField::Description => (
-                        PendingEditorContext::NewIssueDescription { creation_id },
+                        EditorTarget::NewIssueDescription { creation_id },
                         draft.borrow().description.clone(),
                     ),
                     DraftField::StartDate | DraftField::DueDate => {

@@ -12,13 +12,13 @@ use crate::components::issue_select_popup::component::IssueSelectPopupComponent;
 use crate::components::new_issue::NewIssueComponent;
 use crate::components::remote_journal_conflict_popup::RemoteJournalConflictComponent;
 use crate::components::{
-    ComponentRequest, EditorIntent, NavigationRequest, RequestSink, ToastRequest,
+    ComponentRequest, EditorIntent, EditorTarget, NavigationRequest, RequestSink, ToastRequest,
 };
 use crate::platform::host::CursorRendering;
 use crate::platform::input::{InputEvent, KeyCode};
 use crate::stores::{Dispatcher, Store};
-use crate::usecases::{IssueCreationId, UsecaseEvent, UsecaseFailure, UsecaseRequest};
-use crate::vos::{IssueId, JournalId};
+use crate::usecases::{UsecaseEvent, UsecaseFailure, UsecaseRequest};
+use crate::vos::IssueId;
 
 use super::attachment_input_popup::AttachmentInputPopupComponent;
 use super::date_picker_popup::component::DatePickerPopupComponent;
@@ -31,29 +31,6 @@ mod editor;
 mod new_issue;
 mod popup;
 mod selection;
-
-enum PendingEditorContext {
-    IssueBody {
-        id: IssueId,
-    },
-    RemoteJournal {
-        issue_id: IssueId,
-        journal_id: JournalId,
-    },
-    LocalJournal {
-        issue_id: IssueId,
-    },
-    DeletedJournal {
-        issue_id: IssueId,
-        original_id: JournalId,
-    },
-    NewIssueSubject {
-        creation_id: IssueCreationId,
-    },
-    NewIssueDescription {
-        creation_id: IssueCreationId,
-    },
-}
 
 #[expect(clippy::large_enum_variant, reason = "開いているpopupの数しか作らない")]
 enum PopupComponent<'a> {
@@ -80,7 +57,7 @@ pub struct AppComponent<'a> {
     popup_components: VecDeque<PopupComponent<'a>>,
     dispatcher: Rc<RefCell<Dispatcher>>,
     /// editorを開いている間だけ`Some`になる。
-    pending_editor_context: Option<PendingEditorContext>,
+    pending_editor_context: Option<EditorTarget>,
     cursor_rendering: CursorRendering,
     toast_list: ToastListComponent,
 }
@@ -147,7 +124,7 @@ impl<'a> AppComponent<'a> {
             ComponentRequest::Editor(EditorIntent::Edit {
                 target,
                 initial_text,
-            }) => self.start_editing(target.into(), initial_text, sink),
+            }) => self.start_editing(target, initial_text, sink),
             ComponentRequest::Editor(EditorIntent::CreateLocalJournal { issue_id }) => {
                 self.create_local_journal_and_start_editing(issue_id, sink);
             }
@@ -345,6 +322,8 @@ impl<'a> AppComponent<'a> {
 mod tests {
     use super::editor::can_start_editing;
     use super::*;
+    use crate::usecases::IssueCreationId;
+    use crate::vos::JournalId;
     use std::num::NonZeroUsize;
 
     use crate::components::attachment_input_popup::AttachmentDestination;
@@ -379,7 +358,7 @@ mod tests {
     #[test]
     fn can_start_editing_issue_body_unless_issue_is_uploading() {
         let id = IssueId::new(3);
-        let context = PendingEditorContext::IssueBody { id };
+        let context = EditorTarget::IssueBody { id };
         let mut store = Store::new();
         crate::test_support::load_issue(&mut store, crate::test_support::sample_parent_issue());
 
@@ -407,7 +386,7 @@ mod tests {
             CursorRendering::Terminal,
             &mut sink,
         );
-        app.pending_editor_context = Some(PendingEditorContext::IssueBody { id: 3.into() });
+        app.pending_editor_context = Some(EditorTarget::IssueBody { id: 3.into() });
 
         app.handle_editor_completion(Ok(String::new()));
 
@@ -427,12 +406,12 @@ mod tests {
             &mut sink,
         );
         for context in [
-            PendingEditorContext::IssueBody { id: 3.into() },
-            PendingEditorContext::RemoteJournal {
+            EditorTarget::IssueBody { id: 3.into() },
+            EditorTarget::RemoteJournal {
                 issue_id: 3.into(),
                 journal_id: 1.into(),
             },
-            PendingEditorContext::LocalJournal { issue_id: 3.into() },
+            EditorTarget::LocalJournal { issue_id: 3.into() },
         ] {
             app.pending_editor_context = Some(context);
             app.handle_editor_completion(Err(&"boom"));
@@ -445,7 +424,7 @@ mod tests {
     fn can_start_editing_remote_journal_unless_it_is_uploading() {
         let issue_id = IssueId::new(3);
         let journal_id = JournalId::new(1);
-        let context = PendingEditorContext::RemoteJournal {
+        let context = EditorTarget::RemoteJournal {
             issue_id,
             journal_id,
         };
@@ -481,7 +460,7 @@ mod tests {
     #[test]
     fn can_start_editing_local_journal_only_when_it_is_local_only() {
         let issue_id = IssueId::new(3);
-        let context = PendingEditorContext::LocalJournal { issue_id };
+        let context = EditorTarget::LocalJournal { issue_id };
         let mut store = Store::new();
         crate::test_support::load_issue(&mut store, crate::test_support::sample_parent_issue());
 

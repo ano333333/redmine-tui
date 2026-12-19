@@ -8,7 +8,7 @@ use std::fmt;
 
 use chrono::{DateTime, Local};
 
-use crate::usecases::UsecaseRequest;
+use crate::usecases::{IssueCreationId, UsecaseRequest};
 use crate::vos::{IssueId, JournalId, ProjectId};
 
 #[derive(Debug)]
@@ -73,6 +73,12 @@ pub enum EditorTarget {
     DeletedJournal {
         issue_id: IssueId,
         original_id: JournalId,
+    },
+    NewIssueSubject {
+        creation_id: IssueCreationId,
+    },
+    NewIssueDescription {
+        creation_id: IssueCreationId,
     },
 }
 

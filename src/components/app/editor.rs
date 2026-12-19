@@ -8,66 +8,38 @@ use crate::stores::{
 };
 use crate::vos::IssueId;
 
-use super::{AppComponent, MainComponent, PendingEditorContext};
-
-impl From<EditorTarget> for PendingEditorContext {
-    fn from(target: EditorTarget) -> Self {
-        match target {
-            EditorTarget::IssueBody { id } => Self::IssueBody { id },
-            EditorTarget::RemoteJournal {
-                issue_id,
-                journal_id,
-            } => Self::RemoteJournal {
-                issue_id,
-                journal_id,
-            },
-            EditorTarget::LocalJournal { issue_id } => Self::LocalJournal { issue_id },
-            EditorTarget::DeletedJournal {
-                issue_id,
-                original_id,
-            } => Self::DeletedJournal {
-                issue_id,
-                original_id,
-            },
-        }
-    }
-}
+use super::{AppComponent, MainComponent};
 
 /// Storeの状態遷移違反とeditor sessionの二重起動を防ぐため、editorの起動を要求できる状態かを最終確認する。
 ///
 /// 各Componentの操作可否判定はUIイベントを抑制する責務として残し、この境界でも検査する。
-pub(super) fn can_start_editing(
-    context: &PendingEditorContext,
-    editor_open: bool,
-    store: &Store,
-) -> bool {
+pub(super) fn can_start_editing(context: &EditorTarget, editor_open: bool, store: &Store) -> bool {
     if editor_open {
         return false;
     }
     match context {
-        PendingEditorContext::IssueBody { id } => {
+        EditorTarget::IssueBody { id } => {
             !matches!(store.try_get_issue_state(*id), Some(IssueState::Uploading))
         }
-        PendingEditorContext::RemoteJournal {
+        EditorTarget::RemoteJournal {
             issue_id,
             journal_id,
         } => !matches!(
             store.get_remote_journal(*issue_id, *journal_id).state,
             RemoteJournalState::Uploading { .. } | RemoteJournalState::Conflicted { .. }
         ),
-        PendingEditorContext::LocalJournal { issue_id } => matches!(
+        EditorTarget::LocalJournal { issue_id } => matches!(
             store.try_get_local_journal(*issue_id),
             Some(entry) if matches!(entry.state, LocalJournalState::LocalOnly { .. })
         ),
-        PendingEditorContext::DeletedJournal {
+        EditorTarget::DeletedJournal {
             issue_id,
             original_id,
         } => matches!(
             store.get_deleted_journal(*issue_id, *original_id).state,
             DeletedJournalState::Pending { .. }
         ),
-        PendingEditorContext::NewIssueSubject { .. }
-        | PendingEditorContext::NewIssueDescription { .. } => true,
+        EditorTarget::NewIssueSubject { .. } | EditorTarget::NewIssueDescription { .. } => true,
     }
 }
 
@@ -80,7 +52,7 @@ impl AppComponent<'_> {
     /// editorの起動を要求できる状態なら、文脈を保持してeditorを起動する。
     pub(super) fn start_editing(
         &mut self,
-        context: PendingEditorContext,
+        context: EditorTarget,
         initial_text: String,
         sink: &mut RequestSink,
     ) {
@@ -107,7 +79,7 @@ impl AppComponent<'_> {
             self.dispatcher
                 .borrow_mut()
                 .dispatch(Action::Journal(JournalAction::CreateLocal { issue_id }));
-            self.pending_editor_context = Some(PendingEditorContext::LocalJournal { issue_id });
+            self.pending_editor_context = Some(EditorTarget::LocalJournal { issue_id });
             sink.request_editor(EditorRequest {
                 initial_text: String::new(),
             });
@@ -125,7 +97,7 @@ impl AppComponent<'_> {
             }
         };
         match context {
-            Some(PendingEditorContext::IssueBody { id }) => {
+            Some(EditorTarget::IssueBody { id }) => {
                 self.dispatcher
                     .borrow_mut()
                     .dispatch(IssueAction::UpdateDescription {
@@ -133,7 +105,7 @@ impl AppComponent<'_> {
                         body: edited_text,
                     });
             }
-            Some(PendingEditorContext::RemoteJournal {
+            Some(EditorTarget::RemoteJournal {
                 issue_id,
                 journal_id,
             }) => {
@@ -145,7 +117,7 @@ impl AppComponent<'_> {
                     },
                 ));
             }
-            Some(PendingEditorContext::LocalJournal { issue_id }) => {
+            Some(EditorTarget::LocalJournal { issue_id }) => {
                 self.dispatcher.borrow_mut().dispatch(Action::Journal(
                     JournalAction::EditLocalNotes {
                         issue_id,
@@ -153,7 +125,7 @@ impl AppComponent<'_> {
                     },
                 ));
             }
-            Some(PendingEditorContext::DeletedJournal {
+            Some(EditorTarget::DeletedJournal {
                 issue_id,
                 original_id,
             }) => {
@@ -166,8 +138,8 @@ impl AppComponent<'_> {
                 ));
             }
             Some(
-                context @ (PendingEditorContext::NewIssueSubject { creation_id }
-                | PendingEditorContext::NewIssueDescription { creation_id }),
+                context @ (EditorTarget::NewIssueSubject { creation_id }
+                | EditorTarget::NewIssueDescription { creation_id }),
             ) => {
                 // editor中は入力を受け付けないため、下書きは編集を始めたときのまま表示中である。
                 let Some(MainComponent::NewIssue(new_issue_component)) = &self.main_component
@@ -180,7 +152,7 @@ impl AppComponent<'_> {
                 let draft = new_issue_component.draft();
                 let mut draft = draft.borrow_mut();
                 match context {
-                    PendingEditorContext::NewIssueSubject { .. } => {
+                    EditorTarget::NewIssueSubject { .. } => {
                         draft.subject = single_line(&edited_text);
                     }
                     _ => draft.description = edited_text,
