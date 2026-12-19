@@ -11,13 +11,25 @@ use crate::{
     platform::input::{InputEvent, KeyCode},
     stores::{Dispatcher, IssueFetchState, Store},
     usecases::UsecaseRequest,
-    vos::IssueId,
+    vos::{IssueId, ProjectId},
 };
 
-use super::{IssueWidget, detail::IssueDetailComponent};
+use super::{IssueWidget, NewIssueComponent, detail::IssueDetailComponent};
 
+/// Issueの画面。取得するIssueか、作成前の下書きを表示する。
 pub struct IssueComponent {
-    issue_id: IssueId,
+    content: IssueContent,
+}
+
+#[expect(clippy::large_enum_variant, reason = "AppComponentが1つだけ持つ")]
+enum IssueContent {
+    Existing(ExistingIssue),
+    Draft(NewIssueComponent),
+}
+
+/// 取得するIssue。取得が済むまで詳細は作らない。
+struct ExistingIssue {
+    id: IssueId,
     detail: Option<IssueDetailComponent>,
 }
 
@@ -27,19 +39,41 @@ fn detail_first<T>(detail_result: Option<T>, fallback: impl FnOnce() -> Option<T
 
 impl IssueComponent {
     pub fn new(store: &Store, issue_id: impl Into<IssueId>) -> Self {
-        let issue_id = issue_id.into();
-        let detail = Self::build_detail(store, issue_id);
-        Self { issue_id, detail }
-    }
-
-    pub fn issue_id(&self) -> IssueId {
-        self.issue_id
-    }
-
-    fn build_detail(store: &Store, id: IssueId) -> Option<IssueDetailComponent> {
-        store
+        let id = issue_id.into();
+        let detail = store
             .try_get_issue_state(id)
-            .map(|_| IssueDetailComponent::new(id))
+            .map(|_| IssueDetailComponent::new(id));
+        Self {
+            content: IssueContent::Existing(ExistingIssue { id, detail }),
+        }
+    }
+
+    pub fn new_draft(project_id: ProjectId, parent_issue_id: Option<IssueId>) -> Self {
+        Self {
+            content: IssueContent::Draft(NewIssueComponent::new(project_id, parent_issue_id)),
+        }
+    }
+
+    /// 下書きにはまだIDがないため`None`を返す。
+    pub fn issue_id(&self) -> Option<IssueId> {
+        match &self.content {
+            IssueContent::Existing(existing) => Some(existing.id),
+            IssueContent::Draft(_) => None,
+        }
+    }
+
+    pub fn draft(&self) -> Option<&NewIssueComponent> {
+        match &self.content {
+            IssueContent::Existing(_) => None,
+            IssueContent::Draft(new_issue) => Some(new_issue),
+        }
+    }
+
+    pub fn draft_mut(&mut self) -> Option<&mut NewIssueComponent> {
+        match &mut self.content {
+            IssueContent::Existing(_) => None,
+            IssueContent::Draft(new_issue) => Some(new_issue),
+        }
     }
 
     pub fn process_event(
@@ -49,12 +83,17 @@ impl IssueComponent {
     ) -> Option<ComponentRequest> {
         // Detail gets the first opportunity so future overlapping shortcuts keep
         // the behavior of the currently focused, more specific component.
-        let detail_result = self
-            .detail
-            .as_mut()
-            .and_then(|detail| detail.process_event(event, dispatcher.clone()));
+        let content_result = match &mut self.content {
+            IssueContent::Existing(existing) => existing
+                .detail
+                .as_mut()
+                .and_then(|detail| detail.process_event(event, dispatcher.clone())),
+            IssueContent::Draft(new_issue) => {
+                new_issue.process_event(&event, dispatcher.borrow().store())
+            }
+        };
 
-        detail_first(detail_result, || {
+        detail_first(content_result, || {
             self.process_own_event(&event, &dispatcher)
         })
     }
@@ -65,91 +104,103 @@ impl IssueComponent {
         dispatcher: &Rc<RefCell<Dispatcher>>,
     ) -> Option<ComponentRequest> {
         let InputEvent::Key(key) = event;
-        if key.code == KeyCode::Char('y') {
-            return Some(ComponentRequest::Navigation(
+        match (key.code, &self.content) {
+            (KeyCode::Char('y'), _) => Some(ComponentRequest::Navigation(
                 NavigationRequest::OpenIssueSelect {
-                    focused_issue_id: Some(self.issue_id),
+                    focused_issue_id: self.issue_id(),
                 },
-            ));
-        }
-        if key.code == KeyCode::Char('r') {
-            let dispatcher = dispatcher.borrow();
-            let store = dispatcher.store();
-            if matches!(
-                store.try_get_issue_fetch_state(self.issue_id),
-                Some(IssueFetchState::FetchFailed { .. })
-            ) {
-                return Some(ComponentRequest::Usecase(UsecaseRequest::FetchIssue {
-                    id: self.issue_id,
-                    with_parent: true,
-                }));
+            )),
+            (KeyCode::Char('r'), IssueContent::Existing(existing)) => {
+                existing.retry(dispatcher.borrow().store())
             }
-            // 同じIssueの保存はIssue属性、Journal、添付ファイルの追加を合わせて1件に限るため、
-            // Journalの保存中や添付ファイルの追加中は再試行しない。
-            if store.has_uploading_journal(self.issue_id)
-                || store.try_get_attachment_upload(self.issue_id).is_some()
-            {
-                return None;
-            }
-            return store
-                .try_get_issue_confirmation_failure(self.issue_id)
-                .map(|_| {
-                    ComponentRequest::Usecase(UsecaseRequest::RetryIssueUploadConfirmation {
-                        id: self.issue_id,
-                    })
-                });
+            _ => None,
         }
-
-        None
     }
 
-    pub fn update(
-        &mut self,
-        dispatcher: Rc<RefCell<Dispatcher>>,
-        store: &Store,
-        frame_size: (u16, u16),
-    ) {
-        if store.try_get_issue_state(self.issue_id).is_none() {
+    pub fn update(&mut self, dispatcher: Rc<RefCell<Dispatcher>>, store: &Store, area: Rect) {
+        match &mut self.content {
+            IssueContent::Existing(existing) => existing.update(dispatcher, store, area),
+            IssueContent::Draft(new_issue) => new_issue.update(store, area),
+        }
+    }
+
+    pub fn render(&self, store: &Store, frame: &mut Frame, area: Rect) {
+        match &self.content {
+            IssueContent::Existing(existing) => existing
+                .create_widget(store)
+                .render(area, frame.buffer_mut()),
+            IssueContent::Draft(new_issue) => new_issue.render(store, frame, area),
+        }
+    }
+
+    pub fn calc_cursor_position(&self, store: &Store, area: Rect) -> Option<Position> {
+        match &self.content {
+            IssueContent::Existing(existing) => existing
+                .detail
+                .as_ref()
+                .map(|detail| detail.calc_cursor_position(store, area)),
+            IssueContent::Draft(new_issue) => Some(new_issue.calc_cursor_position(store, area)),
+        }
+    }
+}
+
+impl ExistingIssue {
+    /// 失敗した取得か、確認できなかった保存の確認を再試行する。
+    fn retry(&self, store: &Store) -> Option<ComponentRequest> {
+        if matches!(
+            store.try_get_issue_fetch_state(self.id),
+            Some(IssueFetchState::FetchFailed { .. })
+        ) {
+            return Some(ComponentRequest::Usecase(UsecaseRequest::FetchIssue {
+                id: self.id,
+                with_parent: true,
+            }));
+        }
+        // 同じIssueの保存はIssue属性、Journal、添付ファイルの追加を合わせて1件に限るため、
+        // Journalの保存中や添付ファイルの追加中は再試行しない。
+        if store.has_uploading_journal(self.id)
+            || store.try_get_attachment_upload(self.id).is_some()
+        {
+            return None;
+        }
+        store.try_get_issue_confirmation_failure(self.id).map(|_| {
+            ComponentRequest::Usecase(UsecaseRequest::RetryIssueUploadConfirmation { id: self.id })
+        })
+    }
+
+    fn update(&mut self, dispatcher: Rc<RefCell<Dispatcher>>, store: &Store, area: Rect) {
+        if store.try_get_issue_state(self.id).is_none() {
             self.detail = None;
             return;
         }
         self.detail
-            .get_or_insert_with(|| IssueDetailComponent::new(self.issue_id))
-            .update(dispatcher, store, frame_size);
+            .get_or_insert_with(|| IssueDetailComponent::new(self.id))
+            .update(dispatcher, store, (area.width, area.height));
     }
 
-    pub(crate) fn create_widget<'a>(&'a self, store: &'a Store) -> IssueWidget<'a> {
-        if store.try_get_issue_state(self.issue_id).is_some() {
+    fn create_widget<'a>(&'a self, store: &'a Store) -> IssueWidget<'a> {
+        if store.try_get_issue_state(self.id).is_some() {
             let detail = self
                 .detail
                 .as_ref()
                 .expect("loaded issue must have a detail component after update");
             return IssueWidget::detail(detail.create_widget(store));
         }
-        match store.try_get_issue_fetch_state(self.issue_id) {
+        match store.try_get_issue_fetch_state(self.id) {
             None | Some(IssueFetchState::Fetching) => IssueWidget::fetching(),
             Some(IssueFetchState::FetchFailed { message }) => IssueWidget::fetch_failed(message),
         }
-    }
-
-    pub fn render(&self, store: &Store, frame: &mut Frame, area: Rect) {
-        self.create_widget(store).render(area, frame.buffer_mut());
-    }
-
-    pub fn calc_cursor_position(&self, store: &Store, area: Rect) -> Option<Position> {
-        self.detail
-            .as_ref()
-            .map(|detail| detail.calc_cursor_position(store, area))
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{IssueComponent, IssueWidget};
+    use super::{IssueComponent, IssueContent, IssueWidget};
     use crate::components::{ComponentRequest, NavigationRequest};
     use crate::platform::input::{InputEvent, KeyCode, KeyEvent, KeyModifiers};
+    use crate::stores::Store;
     use crate::usecases::UsecaseRequest;
-    use crate::vos::IssueId;
+    use crate::vos::{IssueId, ProjectId};
     use crate::{
         stores::{Action, AttachmentAction, Dispatcher, IssueAction, JournalAction},
         test_support::render_snapshot,
@@ -171,6 +222,13 @@ mod tests {
     fn component(d: &Rc<RefCell<Dispatcher>>, id: u32) -> IssueComponent {
         let borrow = d.borrow();
         IssueComponent::new(borrow.store(), id)
+    }
+
+    fn widget<'a>(component: &'a IssueComponent, store: &'a Store) -> IssueWidget<'a> {
+        match &component.content {
+            IssueContent::Existing(existing) => existing.create_widget(store),
+            IssueContent::Draft(_) => panic!("a draft has no IssueWidget"),
+        }
     }
 
     fn key(code: KeyCode) -> InputEvent {
@@ -230,7 +288,7 @@ mod tests {
     fn unknown_issue_has_no_detail() {
         let d = dispatcher();
         let component = component(&d, 42);
-        assert_eq!(component.issue_id(), 42);
+        assert_eq!(component.issue_id(), Some(IssueId::new(42)));
         assert_eq!(
             component
                 .calc_cursor_position(d.borrow().store(), ratatui::layout::Rect::new(0, 0, 80, 24)),
@@ -238,7 +296,7 @@ mod tests {
         );
         let borrow = d.borrow();
         assert!(matches!(
-            component.create_widget(borrow.store()),
+            widget(&component, borrow.store()),
             IssueWidget::Fetching
         ));
     }
@@ -252,7 +310,7 @@ mod tests {
         );
         let component = component(&d, 3);
         assert!(matches!(
-            component.create_widget(d.borrow().store()),
+            widget(&component, d.borrow().store()),
             IssueWidget::Detail(_)
         ));
     }
@@ -420,10 +478,14 @@ mod tests {
         );
         {
             let borrow = d.borrow();
-            component.update(d.clone(), borrow.store(), (80, 24));
+            component.update(
+                d.clone(),
+                borrow.store(),
+                ratatui::layout::Rect::new(0, 0, 80, 24),
+            );
         }
         assert!(matches!(
-            component.create_widget(d.borrow().store()),
+            widget(&component, d.borrow().store()),
             IssueWidget::Detail(_)
         ));
     }
@@ -443,7 +505,7 @@ mod tests {
         let borrow = d.borrow();
 
         assert!(matches!(
-            component.create_widget(borrow.store()),
+            widget(&component, borrow.store()),
             IssueWidget::FetchFailed { message } if message == "timeout"
         ));
     }
@@ -464,9 +526,13 @@ mod tests {
         );
         {
             let borrow = d.borrow();
-            component.update(d.clone(), borrow.store(), (80, 24));
+            component.update(
+                d.clone(),
+                borrow.store(),
+                ratatui::layout::Rect::new(0, 0, 80, 24),
+            );
         }
-        assert_eq!(component.issue_id(), 42);
+        assert_eq!(component.issue_id(), Some(IssueId::new(42)));
         assert_eq!(
             component
                 .calc_cursor_position(d.borrow().store(), ratatui::layout::Rect::new(0, 0, 80, 24)),
@@ -481,6 +547,46 @@ mod tests {
         assert_opens_issue_select_focused_on(
             component.process_event(key(KeyCode::Char('y')), d),
             42,
+        );
+    }
+
+    #[test]
+    fn y_on_a_draft_opens_selector_without_focus_even_while_creating() {
+        let d = dispatcher();
+        let mut component = IssueComponent::new_draft(ProjectId::new(1), None);
+        component.draft().unwrap().draft().borrow_mut().subject = "新しいIssue".to_string();
+        let ctrl_s = modified_key(KeyCode::Char('s'), KeyModifiers::control());
+        assert!(matches!(
+            component.process_event(ctrl_s, d.clone()),
+            Some(ComponentRequest::Usecase(
+                UsecaseRequest::CreateIssue { .. }
+            ))
+        ));
+
+        let request = component.process_event(key(KeyCode::Char('y')), d);
+
+        assert!(
+            matches!(
+                request,
+                Some(ComponentRequest::Navigation(
+                    NavigationRequest::OpenIssueSelect {
+                        focused_issue_id: None,
+                    }
+                ))
+            ),
+            "{request:?}"
+        );
+    }
+
+    #[test]
+    fn r_on_a_draft_requests_nothing() {
+        let d = dispatcher();
+        let mut component = IssueComponent::new_draft(ProjectId::new(1), None);
+
+        assert!(
+            component
+                .process_event(key(KeyCode::Char('r')), d)
+                .is_none()
         );
     }
 
@@ -548,7 +654,7 @@ mod tests {
         let borrow = d.borrow();
 
         assert!(matches!(
-            component.create_widget(borrow.store()),
+            widget(&component, borrow.store()),
             IssueWidget::Detail(_)
         ));
     }

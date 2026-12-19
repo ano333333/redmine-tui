@@ -7,7 +7,6 @@ use ratatui::Frame;
 use ratatui::layout::{Offset, Position, Rect};
 use ratatui::widgets::Widget;
 
-use crate::components::DraftSelection;
 use crate::components::issue::detail::IssueDetailWidgetState;
 use crate::components::issue::detail::attachments_list::focus_state::{
     EventProcessResult as AttachmentsListEventProcessResult,
@@ -39,10 +38,14 @@ use crate::components::property_options::{
     build_issue_status_options, build_priority_options, build_target_version_options,
     build_tracker_options,
 };
+use crate::components::{
+    ComponentRequest, DraftSelection, EditorIntent, EditorTarget, PopupRequest, SelectionTarget,
+    ToastRequest,
+};
 use crate::i18n::tr;
 use crate::platform::input::{InputEvent, KeyCode};
 use crate::stores::Store;
-use crate::usecases::{IssueCreationId, NewIssueDraft};
+use crate::usecases::{IssueCreationId, NewIssueDraft, UsecaseRequest};
 use crate::vos::{
     CategoryId, IssueId, IssueStatusId, PriorityId, ProjectId, TargetVersionId, TrackerId, UserId,
 };
@@ -51,7 +54,7 @@ use super::NewIssueWidget;
 
 /// 下書きで編集できる項目。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum DraftField {
+enum DraftField {
     Subject,
     Description,
     Tracker,
@@ -66,30 +69,17 @@ pub enum DraftField {
     Category,
 }
 
-#[derive(Debug, PartialEq, Eq)]
-pub enum EventProcessResult {
-    EditFieldRequested {
-        field: DraftField,
-    },
-    AddAttachmentRequested,
-    /// 題名のある下書きの作成を要求する。要求したComponentは作成中になる。
-    SubmitRequested,
-    SubjectRequired,
-    OpenIssueSelectPopup,
-    Handled,
-}
-
 /// 選んだ日付を下書きへ書き戻すobserver。
-pub type DateObserver = Box<dyn FnMut(DateTime<Local>)>;
+type DateObserver = Box<dyn FnMut(DateTime<Local>)>;
 /// 入力した工数を下書きへ書き戻すobserver。
-pub type HoursObserver = Box<dyn FnMut(Option<f64>)>;
+type HoursObserver = Box<dyn FnMut(Option<f64>)>;
 
 /// select boxで値を選ぶ項目の、選択肢・フォーカス位置・書き戻し先。
-pub struct DraftSelectBox {
-    pub items: Vec<(u32, String)>,
+struct DraftSelectBox {
+    items: Vec<(u32, String)>,
     /// `items`のうち現在値の位置。Noneは、現在値がなく「選択なし」にフォーカスすることを表す。
-    pub focused_index: Option<usize>,
-    pub field: DraftSelection,
+    focused_index: Option<usize>,
+    field: DraftSelection,
 }
 
 #[derive(PartialEq)]
@@ -176,19 +166,24 @@ impl NewIssueComponent {
         self.draft.clone()
     }
 
-    pub fn process_event(&mut self, event: &InputEvent) -> Option<EventProcessResult> {
+    /// 題名のある下書きの作成を要求すると、作成の完了を待つ間は作成中になる。
+    pub fn process_event(&mut self, event: &InputEvent, store: &Store) -> Option<ComponentRequest> {
         let InputEvent::Key(key) = *event;
         match key.code {
-            KeyCode::Char('y') => return Some(EventProcessResult::OpenIssueSelectPopup),
             KeyCode::Char('s') if key.modifiers.is_control() => {
                 if self.submitting {
-                    return Some(EventProcessResult::Handled);
+                    return Some(ComponentRequest::Handled);
                 }
                 if self.draft.borrow().subject.trim().is_empty() {
-                    return Some(EventProcessResult::SubjectRequired);
+                    return Some(ComponentRequest::Toast(
+                        ToastRequest::NewIssueSubjectRequired,
+                    ));
                 }
                 self.submitting = true;
-                return Some(EventProcessResult::SubmitRequested);
+                return Some(ComponentRequest::Usecase(UsecaseRequest::CreateIssue {
+                    creation_id: self.creation_id,
+                    draft: self.draft.borrow().clone(),
+                }));
             }
             _ => {}
         }
@@ -200,12 +195,14 @@ impl NewIssueComponent {
                     self.focused_component = FocusedComponent::Property;
                     self.property
                         .focus_event(PropertyFocusEvent::CursorEnteredFromAbove);
-                    EventProcessResult::Handled
+                    ComponentRequest::Handled
                 }
                 // 親を開くと下書きを失うため、押下を消費するだけにする
-                HeaderEventProcessResult::OpenIssueRequested { .. } => EventProcessResult::Handled,
-                HeaderEventProcessResult::EditTitleRequested => self.edit(DraftField::Subject),
-                HeaderEventProcessResult::Handled => EventProcessResult::Handled,
+                HeaderEventProcessResult::OpenIssueRequested { .. } => ComponentRequest::Handled,
+                HeaderEventProcessResult::EditTitleRequested => {
+                    self.edit(DraftField::Subject, store)
+                }
+                HeaderEventProcessResult::Handled => ComponentRequest::Handled,
             },
             FocusedComponent::Property => match self.property.process_event(*event)? {
                 PropertyEventProcessResult::CursorLeavedFromAbove => {
@@ -213,19 +210,21 @@ impl NewIssueComponent {
                     self.focused_component = FocusedComponent::Header;
                     self.header
                         .focus_event(HeaderFocusEvent::CursorEnteredFromBelow);
-                    EventProcessResult::Handled
+                    ComponentRequest::Handled
                 }
                 PropertyEventProcessResult::CursorLeavedFromBelow => {
                     self.property.focus_event(PropertyFocusEvent::Unfocused);
                     self.focused_component = FocusedComponent::Body;
                     self.body
                         .focus_event(BodyFocusEvent::CursorEnteredFromAbove);
-                    EventProcessResult::Handled
+                    ComponentRequest::Handled
                 }
-                PropertyEventProcessResult::EditRequested(row) => self.edit(draft_field(row)?),
+                PropertyEventProcessResult::EditRequested(row) => {
+                    self.edit(draft_field(row)?, store)
+                }
                 // FocusStateはこの結果を返さない
                 PropertyEventProcessResult::ComputedPropertyNotEditable { .. }
-                | PropertyEventProcessResult::Handled => EventProcessResult::Handled,
+                | PropertyEventProcessResult::Handled => ComponentRequest::Handled,
             },
             FocusedComponent::Body => match self.body.process_event(*event)? {
                 BodyEventProcessResult::CursorLeavedFromAbove => {
@@ -233,17 +232,19 @@ impl NewIssueComponent {
                     self.focused_component = FocusedComponent::Property;
                     self.property
                         .focus_event(PropertyFocusEvent::CursorEnteredFromBelow);
-                    EventProcessResult::Handled
+                    ComponentRequest::Handled
                 }
                 BodyEventProcessResult::CursorLeavedFromBelow => {
                     self.body.focus_event(BodyFocusEvent::Unfocused);
                     self.focused_component = FocusedComponent::AttachmentsList;
                     self.attachments_list
                         .focus_event(AttachmentsListFocusEvent::CursorEnteredFromAbove);
-                    EventProcessResult::Handled
+                    ComponentRequest::Handled
                 }
-                BodyEventProcessResult::EditRequested { .. } => self.edit(DraftField::Description),
-                BodyEventProcessResult::Handled => EventProcessResult::Handled,
+                BodyEventProcessResult::EditRequested { .. } => {
+                    self.edit(DraftField::Description, store)
+                }
+                BodyEventProcessResult::Handled => ComponentRequest::Handled,
             },
             FocusedComponent::AttachmentsList => {
                 match self.attachments_list.process_event(event)? {
@@ -253,15 +254,20 @@ impl NewIssueComponent {
                         self.focused_component = FocusedComponent::Body;
                         self.body
                             .focus_event(BodyFocusEvent::CursorEnteredFromBelow);
-                        EventProcessResult::Handled
+                        ComponentRequest::Handled
                     }
                     AttachmentsListEventProcessResult::CursorLeavedFromBelow
-                    | AttachmentsListEventProcessResult::Handled => EventProcessResult::Handled,
+                    | AttachmentsListEventProcessResult::Handled => ComponentRequest::Handled,
                     AttachmentsListEventProcessResult::AddRequested if self.submitting => {
-                        EventProcessResult::Handled
+                        ComponentRequest::Handled
                     }
                     AttachmentsListEventProcessResult::AddRequested => {
-                        EventProcessResult::AddAttachmentRequested
+                        let draft = self.draft.clone();
+                        ComponentRequest::Popup(PopupRequest::DraftAttachmentInput {
+                            observer: Box::new(move |attachment| {
+                                draft.borrow_mut().attachments.push(attachment)
+                            }),
+                        })
                     }
                 }
             }
@@ -269,18 +275,58 @@ impl NewIssueComponent {
         Some(result)
     }
 
-    fn edit(&self, field: DraftField) -> EventProcessResult {
+    /// `field`の編集に使うeditorかpopupを要求する。作成中は何も開かない。
+    fn edit(&self, field: DraftField, store: &Store) -> ComponentRequest {
         if self.submitting {
-            EventProcessResult::Handled
-        } else {
-            EventProcessResult::EditFieldRequested { field }
+            return ComponentRequest::Handled;
+        }
+        let creation_id = self.creation_id;
+        let edit_text = |target, initial_text| {
+            ComponentRequest::Editor(EditorIntent::Edit {
+                target,
+                initial_text,
+            })
+        };
+        match field {
+            DraftField::Subject => edit_text(
+                EditorTarget::NewIssueSubject { creation_id },
+                self.draft.borrow().subject.clone(),
+            ),
+            DraftField::Description => edit_text(
+                EditorTarget::NewIssueDescription { creation_id },
+                self.draft.borrow().description.clone(),
+            ),
+            DraftField::StartDate | DraftField::DueDate => {
+                let (selected_date, observer) = self.date_popup(field);
+                ComponentRequest::Popup(PopupRequest::DatePicker {
+                    selected_date,
+                    observer,
+                })
+            }
+            DraftField::EstimatedHours => {
+                let (value, observer) = self.estimated_hours_popup();
+                ComponentRequest::Popup(PopupRequest::NumberInput {
+                    title: tr!("property-estimated-hours"),
+                    value,
+                    observer,
+                })
+            }
+            field => match self.select_box(store, field) {
+                Some(select_box) => ComponentRequest::Popup(PopupRequest::SelectBox {
+                    items: select_box.items,
+                    focused_index: select_box.focused_index,
+                    include_none: true,
+                    target: SelectionTarget::Draft(select_box.field),
+                }),
+                None => ComponentRequest::Handled,
+            },
         }
     }
 
     /// `field`がselect boxで値を選ぶ項目なら、その選択肢を返す。
     ///
     /// 「選択なし」は値の解除か、Redmineの既定値に戻すことを表す。
-    pub fn select_box(&self, store: &Store, field: DraftField) -> Option<DraftSelectBox> {
+    fn select_box(&self, store: &Store, field: DraftField) -> Option<DraftSelectBox> {
         let draft = self.draft.borrow();
         let project_id = draft.project_id;
         let (field, (items, focused_index), has_current) = match field {
@@ -346,7 +392,7 @@ impl NewIssueComponent {
     /// # Panics
     ///
     /// `field`が開始日でも期日でもない場合にpanicする。
-    pub fn date_popup(&self, field: DraftField) -> (Option<DateTime<Local>>, DateObserver) {
+    fn date_popup(&self, field: DraftField) -> (Option<DateTime<Local>>, DateObserver) {
         let draft = self.draft.clone();
         match field {
             DraftField::StartDate => (
@@ -362,7 +408,7 @@ impl NewIssueComponent {
     }
 
     /// 予定工数の現在値と、入力値を下書きへ書き戻すobserverを返す。
-    pub fn estimated_hours_popup(&self) -> (Option<f64>, HoursObserver) {
+    fn estimated_hours_popup(&self) -> (Option<f64>, HoursObserver) {
         let draft = self.draft.clone();
         (
             self.draft.borrow().estimated_hours,
@@ -588,16 +634,59 @@ mod tests {
         dispatcher
     }
 
+    /// 要求のうち、テストで見分ける種類と書き戻し先。
+    #[derive(Debug, PartialEq)]
+    enum Requested {
+        Handled,
+        Editor(EditorTarget),
+        DatePicker,
+        NumberInput,
+        SelectBox(SelectionTarget),
+        DraftAttachmentInput,
+        CreateIssue,
+        SubjectRequired,
+    }
+
+    fn requested(request: ComponentRequest) -> Requested {
+        match request {
+            ComponentRequest::Handled => Requested::Handled,
+            ComponentRequest::Editor(EditorIntent::Edit { target, .. }) => {
+                Requested::Editor(target)
+            }
+            ComponentRequest::Popup(PopupRequest::DatePicker { .. }) => Requested::DatePicker,
+            ComponentRequest::Popup(PopupRequest::NumberInput { .. }) => Requested::NumberInput,
+            ComponentRequest::Popup(PopupRequest::SelectBox { target, .. }) => {
+                Requested::SelectBox(target)
+            }
+            ComponentRequest::Popup(PopupRequest::DraftAttachmentInput { .. }) => {
+                Requested::DraftAttachmentInput
+            }
+            ComponentRequest::Usecase(UsecaseRequest::CreateIssue { .. }) => Requested::CreateIssue,
+            ComponentRequest::Toast(ToastRequest::NewIssueSubjectRequired) => {
+                Requested::SubjectRequired
+            }
+            request => panic!("unexpected request: {request:?}"),
+        }
+    }
+
+    fn process(
+        component: &mut NewIssueComponent,
+        store: &Store,
+        event: InputEvent,
+    ) -> Option<Requested> {
+        component.process_event(&event, store).map(requested)
+    }
+
     /// `update`を挟みながらキーを押し、最後のキーの結果を返す。
     fn press(
         component: &mut NewIssueComponent,
         store: &Store,
         codes: &[KeyCode],
-    ) -> Option<EventProcessResult> {
+    ) -> Option<Requested> {
         let mut result = None;
         for code in codes {
             component.update(store, AREA);
-            result = component.process_event(&key(*code));
+            result = process(component, store, key(*code));
             component.update(store, AREA);
         }
         result
@@ -636,10 +725,7 @@ mod tests {
         assert_eq!(cursor(&component, store), TITLE);
 
         let j = KeyCode::Char('j');
-        assert_eq!(
-            press(&mut component, store, &[j]),
-            Some(EventProcessResult::Handled)
-        );
+        assert_eq!(press(&mut component, store, &[j]), Some(Requested::Handled));
         assert_eq!(cursor(&component, store), PROPERTY_STATUS);
         press(&mut component, store, &[j, j, j, j, j]);
         assert_eq!(cursor(&component, store), PROPERTY_TARGET_VERSION);
@@ -647,10 +733,7 @@ mod tests {
         assert_eq!(cursor(&component, store), BODY);
         press(&mut component, store, &[j]);
         assert_eq!(cursor(&component, store), ADD_ATTACHMENT);
-        assert_eq!(
-            press(&mut component, store, &[j]),
-            Some(EventProcessResult::Handled)
-        );
+        assert_eq!(press(&mut component, store, &[j]), Some(Requested::Handled));
         assert_eq!(cursor(&component, store), ADD_ATTACHMENT);
     }
 
@@ -698,24 +781,29 @@ mod tests {
             KeyCode::Char('l'),
             KeyCode::Char('e'),
         );
-        let edit = |field| Some(EventProcessResult::EditFieldRequested { field });
+        let creation_id = component.creation_id();
+        let select_box = |field| Some(Requested::SelectBox(SelectionTarget::Draft(field)));
 
         assert_eq!(
             press(&mut component, store, &[e]),
-            edit(DraftField::Subject)
+            Some(Requested::Editor(EditorTarget::NewIssueSubject {
+                creation_id
+            }))
         );
         assert_eq!(
             press(&mut component, store, &[j, e]),
-            edit(DraftField::Status)
+            select_box(DraftSelection::Status)
         );
         // 右カラムの5行目(分類)へは、左カラムの5行目(担当者)からlで移る。
         assert_eq!(
             press(&mut component, store, &[j, j, j, j, l, e]),
-            edit(DraftField::Category)
+            select_box(DraftSelection::Category)
         );
         assert_eq!(
             press(&mut component, store, &[h, j, j, e]),
-            edit(DraftField::Description)
+            Some(Requested::Editor(EditorTarget::NewIssueDescription {
+                creation_id
+            }))
         );
     }
 
@@ -745,7 +833,7 @@ mod tests {
 
         assert_eq!(
             press(&mut component, store, &[KeyCode::Enter]),
-            Some(EventProcessResult::AddAttachmentRequested)
+            Some(Requested::DraftAttachmentInput)
         );
     }
 
@@ -760,32 +848,24 @@ mod tests {
 
         assert_eq!(
             press(&mut component, store, &[KeyCode::Enter]),
-            Some(EventProcessResult::Handled)
-        );
-    }
-
-    #[test]
-    fn y_requests_the_issue_select_popup() {
-        let mut component = NewIssueComponent::new(ProjectId::new(1), None);
-
-        assert_eq!(
-            component.process_event(&key(KeyCode::Char('y'))),
-            Some(EventProcessResult::OpenIssueSelectPopup)
+            Some(Requested::Handled)
         );
     }
 
     #[test]
     fn ctrl_s_requires_a_subject_before_submitting() {
+        let dispatcher = loaded_dispatcher();
+        let store = dispatcher.store();
         let mut component = NewIssueComponent::new(ProjectId::new(1), None);
         component.draft().borrow_mut().subject = "  ".to_string();
 
         assert_eq!(
-            component.process_event(&ctrl_s()),
-            Some(EventProcessResult::SubjectRequired)
+            process(&mut component, store, ctrl_s()),
+            Some(Requested::SubjectRequired)
         );
         assert_eq!(
-            component.process_event(&ctrl_s()),
-            Some(EventProcessResult::SubjectRequired)
+            process(&mut component, store, ctrl_s()),
+            Some(Requested::SubjectRequired)
         );
     }
 
@@ -798,29 +878,22 @@ mod tests {
         let e = KeyCode::Char('e');
 
         assert_eq!(
-            component.process_event(&ctrl_s()),
-            Some(EventProcessResult::SubmitRequested)
+            process(&mut component, store, ctrl_s()),
+            Some(Requested::CreateIssue)
         );
         assert_eq!(
-            component.process_event(&ctrl_s()),
-            Some(EventProcessResult::Handled)
+            process(&mut component, store, ctrl_s()),
+            Some(Requested::Handled)
         );
-        assert_eq!(
-            press(&mut component, store, &[e]),
-            Some(EventProcessResult::Handled)
-        );
-        assert_eq!(
-            component.process_event(&key(KeyCode::Char('y'))),
-            Some(EventProcessResult::OpenIssueSelectPopup)
-        );
+        assert_eq!(press(&mut component, store, &[e]), Some(Requested::Handled));
 
         component.finish_submitting();
 
         assert_eq!(
             press(&mut component, store, &[e]),
-            Some(EventProcessResult::EditFieldRequested {
-                field: DraftField::Subject
-            })
+            Some(Requested::Editor(EditorTarget::NewIssueSubject {
+                creation_id: component.creation_id()
+            }))
         );
     }
 
@@ -831,11 +904,11 @@ mod tests {
         let mut component = NewIssueComponent::new(ProjectId::new(1), None);
         component.draft().borrow_mut().subject = "新しいIssue".to_string();
         press(&mut component, store, &[KeyCode::Char('j'); 8]);
-        component.process_event(&ctrl_s());
+        process(&mut component, store, ctrl_s());
 
         assert_eq!(
             press(&mut component, store, &[KeyCode::Enter]),
-            Some(EventProcessResult::Handled)
+            Some(Requested::Handled)
         );
     }
 

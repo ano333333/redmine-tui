@@ -22,7 +22,8 @@ use crate::platform::input::InputEvent;
 use crate::stores::{Dispatcher, Store};
 use crate::vos::IssueId;
 
-use super::{AppComponent, MainComponent, PopupComponent};
+use super::{AppComponent, PopupComponent};
+use crate::components::issue::IssueComponent;
 
 pub(super) enum PopupResult {
     Request(PopupResponse),
@@ -77,7 +78,9 @@ impl AppComponent<'_> {
                 value,
             ),
             SelectionTarget::Draft(field) => {
-                if let Some(MainComponent::NewIssue(component)) = &self.main_component {
+                if let Some(component) =
+                    self.main_component.as_ref().and_then(IssueComponent::draft)
+                {
                     component.apply_selection(field, value);
                 }
             }
@@ -120,26 +123,29 @@ impl AppComponent<'_> {
                 self.push_attachment_input_popup(AttachmentDestination::Issue(issue_id));
                 return;
             }
+            PopupRequest::DraftAttachmentInput { observer } => {
+                self.push_attachment_input_popup(AttachmentDestination::Draft(observer));
+                return;
+            }
         };
         self.popup_components.push_back(popup_component);
     }
 
     pub(super) fn open_issue_property_conflict_popup_if_needed(&mut self, store: &Store) {
-        if let Some(issue_component) = self.issue_component()
-            && let Some((server_issue, conflicts)) =
-                store.try_get_issue_upload_conflict(issue_component.issue_id())
+        if let Some(issue_id) = self.shown_issue_id()
+            && let Some((server_issue, conflicts)) = store.try_get_issue_upload_conflict(issue_id)
             && !self.popup_components.iter().any(|popup| {
                 matches!(
                     popup,
                     PopupComponent::IssuePropertyConflict(component)
-                        if component.issue_id() == issue_component.issue_id()
+                        if component.issue_id() == issue_id
                 )
             })
         {
             self.popup_components
                 .push_back(PopupComponent::IssuePropertyConflict(
                     IssuePropertyConflictComponent::new(
-                        issue_component.issue_id(),
+                        issue_id,
                         server_issue.clone(),
                         conflicts.to_vec(),
                     ),
@@ -148,8 +154,7 @@ impl AppComponent<'_> {
     }
 
     pub(super) fn open_remote_journal_conflict_popups_if_needed(&mut self, store: &Store) {
-        if let Some(issue_component) = self.issue_component() {
-            let issue_id = issue_component.issue_id();
+        if let Some(issue_id) = self.shown_issue_id() {
             for entry in store.get_remote_journals(issue_id) {
                 let journal_id = entry.journal.id;
                 let Some((diff, conflict)) =

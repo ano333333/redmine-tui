@@ -7,18 +7,18 @@ use ratatui::layout::{Position, Rect};
 use ratatui::style::Modifier;
 
 use crate::components::issue::IssueComponent;
+use crate::components::issue::NewIssueComponent;
 use crate::components::issue_property_conflict_popup::IssuePropertyConflictComponent;
 use crate::components::issue_select_popup::component::IssueSelectPopupComponent;
-use crate::components::new_issue::NewIssueComponent;
 use crate::components::remote_journal_conflict_popup::RemoteJournalConflictComponent;
 use crate::components::{
-    ComponentRequest, EditorIntent, NavigationRequest, RequestSink, ToastRequest,
+    ComponentRequest, EditorIntent, EditorTarget, NavigationRequest, RequestSink, ToastRequest,
 };
 use crate::platform::host::CursorRendering;
 use crate::platform::input::{InputEvent, KeyCode};
 use crate::stores::{Dispatcher, Store};
 use crate::usecases::{IssueCreationId, UsecaseEvent, UsecaseFailure, UsecaseRequest};
-use crate::vos::{IssueId, JournalId};
+use crate::vos::IssueId;
 
 use super::attachment_input_popup::AttachmentInputPopupComponent;
 use super::date_picker_popup::component::DatePickerPopupComponent;
@@ -28,32 +28,8 @@ use super::spent_time_input_popup::SpentTimeInputPopupComponent;
 use super::toast_list::ToastListComponent;
 
 mod editor;
-mod new_issue;
 mod popup;
 mod selection;
-
-enum PendingEditorContext {
-    IssueBody {
-        id: IssueId,
-    },
-    RemoteJournal {
-        issue_id: IssueId,
-        journal_id: JournalId,
-    },
-    LocalJournal {
-        issue_id: IssueId,
-    },
-    DeletedJournal {
-        issue_id: IssueId,
-        original_id: JournalId,
-    },
-    NewIssueSubject {
-        creation_id: IssueCreationId,
-    },
-    NewIssueDescription {
-        creation_id: IssueCreationId,
-    },
-}
 
 #[expect(clippy::large_enum_variant, reason = "開いているpopupの数しか作らない")]
 enum PopupComponent<'a> {
@@ -67,20 +43,14 @@ enum PopupComponent<'a> {
     RemoteJournalConflict(RemoteJournalConflictComponent),
 }
 
-/// popupの下に表示する画面。
-#[expect(clippy::large_enum_variant, reason = "AppComponentが1つだけ持つ")]
-enum MainComponent {
-    Issue(IssueComponent),
-    NewIssue(NewIssueComponent),
-}
-
 pub struct AppComponent<'a> {
-    main_component: Option<MainComponent>,
+    /// popupの下に表示する画面。
+    main_component: Option<IssueComponent>,
     // popup追加の際は末尾に追加する、先頭要素が最奥に表示される
     popup_components: VecDeque<PopupComponent<'a>>,
     dispatcher: Rc<RefCell<Dispatcher>>,
     /// editorを開いている間だけ`Some`になる。
-    pending_editor_context: Option<PendingEditorContext>,
+    pending_editor_context: Option<EditorTarget>,
     cursor_rendering: CursorRendering,
     toast_list: ToastListComponent,
 }
@@ -126,18 +96,13 @@ impl<'a> AppComponent<'a> {
             self.handle_popup_result(result, sink);
             return true;
         }
-        match &mut self.main_component {
-            Some(MainComponent::Issue(issue_component)) => {
-                let Some(request) = issue_component.process_event(event, self.dispatcher.clone())
-                else {
-                    return false;
-                };
-                self.handle_component_request(request, sink);
-                true
-            }
-            Some(MainComponent::NewIssue(_)) => self.process_new_issue_event(event, sink),
-            None => false,
-        }
+        let Some(request) = self.main_component.as_mut().and_then(|issue_component| {
+            issue_component.process_event(event, self.dispatcher.clone())
+        }) else {
+            return false;
+        };
+        self.handle_component_request(request, sink);
+        true
     }
 
     fn handle_component_request(&mut self, request: ComponentRequest, sink: &mut RequestSink) {
@@ -147,7 +112,7 @@ impl<'a> AppComponent<'a> {
             ComponentRequest::Editor(EditorIntent::Edit {
                 target,
                 initial_text,
-            }) => self.start_editing(target.into(), initial_text, sink),
+            }) => self.start_editing(target, initial_text, sink),
             ComponentRequest::Editor(EditorIntent::CreateLocalJournal { issue_id }) => {
                 self.create_local_journal_and_start_editing(issue_id, sink);
             }
@@ -162,10 +127,7 @@ impl<'a> AppComponent<'a> {
                 project_id,
                 parent_issue_id,
             }) => {
-                self.main_component = Some(MainComponent::NewIssue(NewIssueComponent::new(
-                    project_id,
-                    parent_issue_id,
-                )));
+                self.main_component = Some(IssueComponent::new_draft(project_id, parent_issue_id));
             }
             ComponentRequest::Toast(ToastRequest::ComputedPropertyNotEditable {
                 issue_id,
@@ -174,14 +136,28 @@ impl<'a> AppComponent<'a> {
                 self.toast_list
                     .push_computed_property_not_editable(issue_id, &property);
             }
+            ComponentRequest::Toast(ToastRequest::NewIssueSubjectRequired) => {
+                self.toast_list.push_new_issue_subject_required();
+            }
         }
     }
 
-    fn issue_component(&self) -> Option<&IssueComponent> {
-        match &self.main_component {
-            Some(MainComponent::Issue(issue_component)) => Some(issue_component),
-            Some(MainComponent::NewIssue(_)) | None => None,
-        }
+    /// 表示中のIssueのID。下書きの表示中は`None`を返す。
+    fn shown_issue_id(&self) -> Option<IssueId> {
+        self.main_component
+            .as_ref()
+            .and_then(IssueComponent::issue_id)
+    }
+
+    /// 表示中の下書きが`creation_id`のものなら返す。
+    fn new_issue_component_mut(
+        &mut self,
+        creation_id: IssueCreationId,
+    ) -> Option<&mut NewIssueComponent> {
+        self.main_component
+            .as_mut()
+            .and_then(IssueComponent::draft_mut)
+            .filter(|new_issue_component| new_issue_component.creation_id() == creation_id)
     }
 
     /// Issueを開き、Issue自身と、分かっていれば親の取得を要求する。起動するかは`fetch_issue`が判定する。
@@ -195,7 +171,7 @@ impl<'a> AppComponent<'a> {
         let parent_id = {
             let dispatcher = self.dispatcher.borrow();
             let store = dispatcher.store();
-            self.main_component = Some(MainComponent::Issue(IssueComponent::new(store, issue_id)));
+            self.main_component = Some(IssueComponent::new(store, issue_id));
             store
                 .try_get_issue_state(issue_id)
                 .and_then(|_| store.get_issue(issue_id).0.parent_id())
@@ -232,14 +208,8 @@ impl<'a> AppComponent<'a> {
         self.open_issue_property_conflict_popup_if_needed(store);
         self.open_remote_journal_conflict_popups_if_needed(store);
 
-        match &mut self.main_component {
-            Some(MainComponent::Issue(issue_component)) => {
-                issue_component.update(dispatcher, store, (area.width, area.height));
-            }
-            Some(MainComponent::NewIssue(new_issue_component)) => {
-                new_issue_component.update(store, area);
-            }
-            None => {}
+        if let Some(issue_component) = &mut self.main_component {
+            issue_component.update(dispatcher, store, area);
         }
 
         for popup_component in &mut self.popup_components {
@@ -254,14 +224,8 @@ impl<'a> AppComponent<'a> {
 
     /// Componentをframeのarea範囲内に描画する。
     pub fn render(&self, store: &Store, frame: &mut Frame, area: Rect) {
-        match &self.main_component {
-            Some(MainComponent::Issue(issue_component)) => {
-                issue_component.render(store, frame, area)
-            }
-            Some(MainComponent::NewIssue(new_issue_component)) => {
-                new_issue_component.render(store, frame, area)
-            }
-            None => {}
+        if let Some(issue_component) = &self.main_component {
+            issue_component.render(store, frame, area);
         }
         self.render_popup_component(frame, area, store);
         // popupより後に描画して最前面へ重ねる。toastはfocusを持たずcursor位置も変えない。
@@ -290,8 +254,7 @@ impl<'a> AppComponent<'a> {
                 // 作成中に別のIssueへ移っていれば、作成した下書きはもう表示していない。
                 UsecaseEvent::IssueCreated { creation_id, id } => {
                     if self.new_issue_component_mut(creation_id).is_some() {
-                        self.main_component =
-                            Some(MainComponent::Issue(IssueComponent::new(store, id)));
+                        self.main_component = Some(IssueComponent::new(store, id));
                     }
                 }
                 UsecaseEvent::Failure(failure) => {
@@ -328,15 +291,9 @@ impl<'a> AppComponent<'a> {
                 PopupComponent::RemoteJournalConflict(component) => component.cursor_position(area),
             }
         } else {
-            match &self.main_component {
-                Some(MainComponent::Issue(issue_component)) => {
-                    issue_component.calc_cursor_position(store, area)
-                }
-                Some(MainComponent::NewIssue(new_issue_component)) => {
-                    Some(new_issue_component.calc_cursor_position(store, area))
-                }
-                None => None,
-            }
+            self.main_component
+                .as_ref()
+                .and_then(|issue_component| issue_component.calc_cursor_position(store, area))
         }
     }
 }
@@ -345,6 +302,7 @@ impl<'a> AppComponent<'a> {
 mod tests {
     use super::editor::can_start_editing;
     use super::*;
+    use crate::vos::JournalId;
     use std::num::NonZeroUsize;
 
     use crate::components::attachment_input_popup::AttachmentDestination;
@@ -379,7 +337,7 @@ mod tests {
     #[test]
     fn can_start_editing_issue_body_unless_issue_is_uploading() {
         let id = IssueId::new(3);
-        let context = PendingEditorContext::IssueBody { id };
+        let context = EditorTarget::IssueBody { id };
         let mut store = Store::new();
         crate::test_support::load_issue(&mut store, crate::test_support::sample_parent_issue());
 
@@ -407,7 +365,7 @@ mod tests {
             CursorRendering::Terminal,
             &mut sink,
         );
-        app.pending_editor_context = Some(PendingEditorContext::IssueBody { id: 3.into() });
+        app.pending_editor_context = Some(EditorTarget::IssueBody { id: 3.into() });
 
         app.handle_editor_completion(Ok(String::new()));
 
@@ -427,12 +385,12 @@ mod tests {
             &mut sink,
         );
         for context in [
-            PendingEditorContext::IssueBody { id: 3.into() },
-            PendingEditorContext::RemoteJournal {
+            EditorTarget::IssueBody { id: 3.into() },
+            EditorTarget::RemoteJournal {
                 issue_id: 3.into(),
                 journal_id: 1.into(),
             },
-            PendingEditorContext::LocalJournal { issue_id: 3.into() },
+            EditorTarget::LocalJournal { issue_id: 3.into() },
         ] {
             app.pending_editor_context = Some(context);
             app.handle_editor_completion(Err(&"boom"));
@@ -445,7 +403,7 @@ mod tests {
     fn can_start_editing_remote_journal_unless_it_is_uploading() {
         let issue_id = IssueId::new(3);
         let journal_id = JournalId::new(1);
-        let context = PendingEditorContext::RemoteJournal {
+        let context = EditorTarget::RemoteJournal {
             issue_id,
             journal_id,
         };
@@ -481,7 +439,7 @@ mod tests {
     #[test]
     fn can_start_editing_local_journal_only_when_it_is_local_only() {
         let issue_id = IssueId::new(3);
-        let context = PendingEditorContext::LocalJournal { issue_id };
+        let context = EditorTarget::LocalJournal { issue_id };
         let mut store = Store::new();
         crate::test_support::load_issue(&mut store, crate::test_support::sample_parent_issue());
 
@@ -652,7 +610,7 @@ mod tests {
             &mut sink,
         );
 
-        assert_eq!(app.issue_component().unwrap().issue_id(), IssueId::new(3));
+        assert_eq!(app.shown_issue_id(), Some(IssueId::new(3)));
         assert_eq!(
             sink.take_usecases(),
             [UsecaseRequest::FetchIssue {
@@ -802,7 +760,7 @@ mod tests {
             &mut sink,
         );
 
-        assert_eq!(app.issue_component().unwrap().issue_id(), IssueId::new(42));
+        assert_eq!(app.shown_issue_id(), Some(IssueId::new(42)));
         assert_eq!(
             sink.take_usecases(),
             [UsecaseRequest::FetchIssue {
@@ -870,7 +828,7 @@ mod tests {
             app.process_event(key_event(code), dispatcher.clone(), &mut sink);
         }
 
-        assert!(app.issue_component().is_none());
+        assert!(app.main_component.is_none());
         assert!(app.popup_components.is_empty());
         assert_no_requests(&mut sink);
     }
@@ -1062,10 +1020,7 @@ mod tests {
     }
 
     fn new_issue_component<'b>(app: &'b AppComponent<'_>) -> Option<&'b NewIssueComponent> {
-        match &app.main_component {
-            Some(MainComponent::NewIssue(new_issue_component)) => Some(new_issue_component),
-            _ => None,
-        }
+        app.main_component.as_ref().and_then(IssueComponent::draft)
     }
 
     #[test]
@@ -1347,7 +1302,7 @@ mod tests {
             dispatcher.borrow().store(),
         );
 
-        assert_eq!(app.issue_component().unwrap().issue_id(), IssueId::new(99));
+        assert_eq!(app.shown_issue_id(), Some(IssueId::new(99)));
     }
 
     #[test]
@@ -1457,7 +1412,7 @@ mod tests {
         }
 
         assert!(new_issue_component(&app).is_none());
-        assert_eq!(app.issue_component().unwrap().issue_id(), IssueId::new(1));
+        assert_eq!(app.shown_issue_id(), Some(IssueId::new(1)));
     }
 
     #[test]

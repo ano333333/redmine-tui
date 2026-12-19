@@ -16,7 +16,6 @@ pub mod issue;
 #[allow(dead_code)]
 pub mod issue_property_conflict_popup;
 pub mod issue_select_popup;
-pub mod new_issue;
 pub mod number_input_popup;
 mod property_options;
 pub mod remote_journal_conflict_popup;
