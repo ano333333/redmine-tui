@@ -28,6 +28,10 @@ impl IssueDetailWidgetState {
         }
     }
 
+    pub fn vertical_scroll_state(&self) -> &VerticalScrollWidgetState {
+        &self.vertical_scroll_state
+    }
+
     /// # Arguments
     ///
     /// * `cursor_global_position` - **HeaderWidgetを含む**全てのWidgetの仮想バッファから見たカーソル位置
@@ -166,15 +170,15 @@ impl<'a> Widget for IssueDetailWidget<'a> {
 }
 
 /// `(空行) ▌ 見出し (空行)` の3行でセクションの切れ目を示す小さなWidget。
-struct SectionHeader {
+pub struct SectionHeader {
     title: Option<String>,
 }
 
 impl SectionHeader {
     /// 空行 + 見出し + 空行。
-    const LINE_COUNT: u16 = 3;
+    pub const LINE_COUNT: u16 = 3;
 
-    fn new(title: String) -> Self {
+    pub fn new(title: String) -> Self {
         Self { title: Some(title) }
     }
 }
@@ -205,12 +209,15 @@ mod tests {
     use crate::components::issue::detail::children_list::widget::{
         ChildIssueDetail, ChildIssueRow,
     };
+    use crate::components::issue::detail::header::widget::HeaderBadge;
     use crate::components::issue::detail::journals_list::journals_list_item::widget::{
         RemoteJournalItemView, ResolvedJournalDetail,
     };
     use crate::components::issue::detail::journals_list::journals_list_item::{
         JournalItemWidget, JournalItemWidgetState,
     };
+    use crate::components::issue::detail::property::PropertyRow;
+    use crate::components::issue::detail::property::widget::PropertyValue;
     use crate::entities::{IssueAggregate, IssueStatus, Journal};
     use crate::test_support::{local_datetime, render_snapshot, sample_issue_aggregate};
     use crate::vos::{IssueId, JournalId};
@@ -310,26 +317,67 @@ mod tests {
         }
 
         fn header_widget(&self) -> HeaderWidget<'_> {
-            HeaderWidget::new(42, &self.title, None, None, None)
+            HeaderWidget::new(HeaderBadge::Issue(42.into()), &self.title, None, None, None)
         }
 
         fn property_widget(&self) -> PropertyWidget<'_> {
             PropertyWidget::new(
-                "author",
-                local_datetime("2026-01-10T00:00:00+09:00"),
-                local_datetime("2026-01-15T00:00:00+09:00"),
-                self.status.as_str(),
-                self.tracker.as_str(),
-                self.priority.as_str(),
-                self.project.as_str(),
-                self.person_in_charge.as_deref(),
-                self.target_version.as_deref(),
-                Some(local_datetime("2026-01-10T00:00:00+09:00")),
-                Some(local_datetime("2026-01-20T00:00:00+09:00")),
-                65,
-                Some(13.0),
-                Some(8.5),
-                self.component.as_str(),
+                vec![
+                    (
+                        PropertyRow::Author,
+                        PropertyValue::Text(Some("author".into())),
+                    ),
+                    (
+                        PropertyRow::CreatedOn,
+                        PropertyValue::Date(Some(local_datetime("2026-01-10T00:00:00+09:00"))),
+                    ),
+                    (
+                        PropertyRow::UpdatedOn,
+                        PropertyValue::Date(Some(local_datetime("2026-01-15T00:00:00+09:00"))),
+                    ),
+                    (
+                        PropertyRow::Status,
+                        PropertyValue::Text(Some(self.status.as_str().into())),
+                    ),
+                    (
+                        PropertyRow::Tracker,
+                        PropertyValue::Text(Some(self.tracker.as_str().into())),
+                    ),
+                    (
+                        PropertyRow::Priority,
+                        PropertyValue::Text(Some(self.priority.as_str().into())),
+                    ),
+                    (
+                        PropertyRow::Project,
+                        PropertyValue::Text(Some(self.project.as_str().into())),
+                    ),
+                    (
+                        PropertyRow::AssignedTo,
+                        PropertyValue::Text(self.person_in_charge.as_deref().map(Into::into)),
+                    ),
+                    (
+                        PropertyRow::TargetVersion,
+                        PropertyValue::Text(self.target_version.as_deref().map(Into::into)),
+                    ),
+                    (
+                        PropertyRow::StartDate,
+                        PropertyValue::Date(Some(local_datetime("2026-01-10T00:00:00+09:00"))),
+                    ),
+                    (
+                        PropertyRow::DueDate,
+                        PropertyValue::Date(Some(local_datetime("2026-01-20T00:00:00+09:00"))),
+                    ),
+                    (PropertyRow::DoneRatio, PropertyValue::Ratio(65)),
+                    (
+                        PropertyRow::EstimatedHours,
+                        PropertyValue::Hours(Some(13.0)),
+                    ),
+                    (PropertyRow::SpentHours, PropertyValue::Hours(Some(8.5))),
+                    (
+                        PropertyRow::Category,
+                        PropertyValue::Text(Some(self.component.as_str().into())),
+                    ),
+                ],
                 Some(3),
             )
         }

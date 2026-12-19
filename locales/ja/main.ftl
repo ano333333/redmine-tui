@@ -47,9 +47,11 @@ detail-section-history = 履歴
 header-parent-label = 親チケット
 header-edited = ＊未保存
 header-uploading = ↑送信中
+header-creating = ＋作成中
 header-unconfirmed = ？未確認
 header-parent-fetching = 取得中…
 header-parent-fetch-failed = 取得失敗
+header-draft-badge = 新規
 
 ## Markdown images
 
@@ -89,11 +91,8 @@ journal-detail-value-deleted = { $property } から { $value } を削除
 
 ## New issue
 
-new-issue-title = 新しいIssue
-new-issue-hint = Enter: 編集  Ctrl+S: 作成  y: Issue選択
+new-issue-hint = e: 編集  Ctrl+S: 作成  y: Issue選択
 new-issue-submitting-hint = 作成中…  y: Issue選択
-new-issue-attachments = 添付ファイル
-new-issue-description-lines = { $first_line } (全{ $count }行)
 
 ## Issue select popup
 

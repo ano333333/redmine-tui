@@ -3,7 +3,8 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use super::focus_state::{ComputedProperty, EventProcessResult, FocusEvent, FocusState};
-use super::widget::PropertyWidget;
+use super::row::{DETAIL_ROWS, PropertyRow};
+use super::widget::{PropertyValue, PropertyWidget};
 use ratatui::layout::Position;
 
 use crate::entities::{IssueStatus, IssueView};
@@ -32,11 +33,11 @@ impl PropertyComponent {
     pub fn new(id: impl Into<IssueId>) -> Self {
         Self {
             id: id.into(),
-            focus_state: FocusState::new(),
+            focus_state: FocusState::new(DETAIL_ROWS),
         }
     }
 
-    /// 子Issueから計算される属性のpopupを開く要求は、`ComputedPropertyNotEditable`に置き換える。
+    /// 子Issueから計算される属性の編集要求は、`ComputedPropertyNotEditable`に置き換える。
     pub fn process_event(
         &mut self,
         event: InputEvent,
@@ -47,22 +48,22 @@ impl PropertyComponent {
             let dispatcher_ref = dispatcher.borrow();
             let store = dispatcher_ref.store();
             match result {
-                EventProcessResult::OpenPriorityPopup
+                EventProcessResult::EditRequested(PropertyRow::Priority)
                     if !store.is_issue_priority_editable(self.id) =>
                 {
                     Some(ComputedProperty::Priority)
                 }
-                EventProcessResult::OpenStartDatePopup
+                EventProcessResult::EditRequested(PropertyRow::StartDate)
                     if !store.are_issue_dates_editable(self.id) =>
                 {
                     Some(ComputedProperty::StartDate)
                 }
-                EventProcessResult::OpenDueDatePopup
+                EventProcessResult::EditRequested(PropertyRow::DueDate)
                     if !store.are_issue_dates_editable(self.id) =>
                 {
                     Some(ComputedProperty::DueDate)
                 }
-                EventProcessResult::OpenDoneRatioPopup
+                EventProcessResult::EditRequested(PropertyRow::DoneRatio)
                     if !store.is_issue_done_ratio_editable(self.id) =>
                 {
                     Some(ComputedProperty::DoneRatio)
@@ -147,24 +148,53 @@ fn create_property_widget<'a>(
             .map_or_else(unknown, |category| category.name.as_str().into()),
         None => "-".into(),
     };
-    PropertyWidget::new(
-        author,
-        issue.created_on(),
-        issue.updated_on(),
-        issue_status.map_or_else(unknown, |issue_status| issue_status.name.as_str().into()),
-        tracker,
-        priority,
-        project,
-        assigned_to,
-        target_version,
-        issue.start_date(),
-        issue.due_date(),
-        issue.done_ratio(),
-        issue.estimated_hours(),
-        issue.total_spent_hours(),
-        category,
-        focused_y,
-    )
+    let rows = vec![
+        (PropertyRow::Author, PropertyValue::Text(Some(author))),
+        (
+            PropertyRow::CreatedOn,
+            PropertyValue::Date(Some(issue.created_on())),
+        ),
+        (
+            PropertyRow::UpdatedOn,
+            PropertyValue::Date(Some(issue.updated_on())),
+        ),
+        (
+            PropertyRow::Status,
+            PropertyValue::Text(Some(
+                issue_status.map_or_else(unknown, |issue_status| issue_status.name.as_str().into()),
+            )),
+        ),
+        (PropertyRow::Tracker, PropertyValue::Text(Some(tracker))),
+        (PropertyRow::Priority, PropertyValue::Text(Some(priority))),
+        (PropertyRow::Project, PropertyValue::Text(Some(project))),
+        (
+            PropertyRow::AssignedTo,
+            PropertyValue::Text(assigned_to.map(Into::into)),
+        ),
+        (
+            PropertyRow::TargetVersion,
+            PropertyValue::Text(target_version.map(Into::into)),
+        ),
+        (
+            PropertyRow::StartDate,
+            PropertyValue::Date(issue.start_date()),
+        ),
+        (PropertyRow::DueDate, PropertyValue::Date(issue.due_date())),
+        (
+            PropertyRow::DoneRatio,
+            PropertyValue::Ratio(issue.done_ratio()),
+        ),
+        (
+            PropertyRow::EstimatedHours,
+            PropertyValue::Hours(issue.estimated_hours()),
+        ),
+        (
+            PropertyRow::SpentHours,
+            PropertyValue::Hours(issue.total_spent_hours()),
+        ),
+        (PropertyRow::Category, PropertyValue::Text(Some(category))),
+    ];
+    PropertyWidget::new(rows, focused_y)
 }
 
 #[cfg(test)]
@@ -328,7 +358,7 @@ mod tests {
     }
 
     #[test]
-    fn process_event_e_returns_status_popup_result_without_changing_widget_focus() {
+    fn process_event_e_returns_status_edit_request_without_changing_widget_focus() {
         let dispatcher = dispatcher_with_property_issue();
         let mut component = PropertyComponent::new(ISSUE_ID);
         component.focus_event(FocusEvent::CursorEnteredFromAbove);
@@ -340,7 +370,7 @@ mod tests {
 
         assert!(matches!(
             result,
-            Some(EventProcessResult::OpenIssueStatusPopup)
+            Some(EventProcessResult::EditRequested(PropertyRow::Status))
         ));
         assert_layout_contract(
             &component,
@@ -356,7 +386,7 @@ mod tests {
     }
 
     #[test]
-    fn process_event_e_returns_assigned_to_popup_result_without_changing_widget_focus() {
+    fn process_event_e_returns_assigned_to_edit_request_without_changing_widget_focus() {
         let dispatcher = dispatcher_with_property_issue();
         let mut component = PropertyComponent::new(ISSUE_ID);
         component.focus_event(FocusEvent::CursorEnteredFromAbove);
@@ -368,7 +398,7 @@ mod tests {
 
         assert!(matches!(
             result,
-            Some(EventProcessResult::OpenAssignedToPopup)
+            Some(EventProcessResult::EditRequested(PropertyRow::AssignedTo))
         ));
         assert_layout_contract(
             &component,
@@ -378,7 +408,7 @@ mod tests {
     }
 
     #[test]
-    fn process_event_e_returns_target_version_popup_result_without_changing_widget_focus() {
+    fn process_event_e_returns_target_version_edit_request_without_changing_widget_focus() {
         let dispatcher = dispatcher_with_property_issue();
         let mut component = PropertyComponent::new(ISSUE_ID);
         component.focus_event(FocusEvent::CursorEnteredFromAbove);
@@ -390,7 +420,9 @@ mod tests {
 
         assert!(matches!(
             result,
-            Some(EventProcessResult::OpenTargetVersionPopup)
+            Some(EventProcessResult::EditRequested(
+                PropertyRow::TargetVersion
+            ))
         ));
         assert_layout_contract(
             &component,
@@ -400,7 +432,7 @@ mod tests {
     }
 
     #[test]
-    fn process_event_e_returns_done_ratio_popup_result_without_changing_widget_focus() {
+    fn process_event_e_returns_done_ratio_edit_request_without_changing_widget_focus() {
         let dispatcher = dispatcher_with_property_issue();
         let mut component = PropertyComponent::new(ISSUE_ID);
         component.focus_event(FocusEvent::CursorEnteredFromAbove);
@@ -412,7 +444,7 @@ mod tests {
 
         assert!(matches!(
             result,
-            Some(EventProcessResult::OpenDoneRatioPopup)
+            Some(EventProcessResult::EditRequested(PropertyRow::DoneRatio))
         ));
         assert_layout_contract(
             &component,
@@ -422,7 +454,7 @@ mod tests {
     }
 
     #[test]
-    fn process_event_e_returns_start_date_popup_result_without_changing_widget_focus() {
+    fn process_event_e_returns_start_date_edit_request_without_changing_widget_focus() {
         let dispatcher = dispatcher_with_property_issue();
         let mut component = PropertyComponent::new(ISSUE_ID);
         component.focus_event(FocusEvent::CursorEnteredFromAbove);
@@ -434,7 +466,7 @@ mod tests {
 
         assert!(matches!(
             result,
-            Some(EventProcessResult::OpenStartDatePopup)
+            Some(EventProcessResult::EditRequested(PropertyRow::StartDate))
         ));
         assert_layout_contract(
             &component,
@@ -444,7 +476,7 @@ mod tests {
     }
 
     #[test]
-    fn process_event_e_returns_due_date_popup_result_without_changing_widget_focus() {
+    fn process_event_e_returns_due_date_edit_request_without_changing_widget_focus() {
         let dispatcher = dispatcher_with_property_issue();
         let mut component = PropertyComponent::new(ISSUE_ID);
         component.focus_event(FocusEvent::CursorEnteredFromAbove);
@@ -454,7 +486,10 @@ mod tests {
 
         let result = component.process_event(key_event(KeyCode::Char('e')), dispatcher.clone());
 
-        assert!(matches!(result, Some(EventProcessResult::OpenDueDatePopup)));
+        assert!(matches!(
+            result,
+            Some(EventProcessResult::EditRequested(PropertyRow::DueDate))
+        ));
         assert_layout_contract(
             &component,
             dispatcher.borrow().store(),
@@ -463,7 +498,7 @@ mod tests {
     }
 
     #[test]
-    fn process_event_e_returns_spent_time_popup_result_without_changing_widget_focus() {
+    fn process_event_e_returns_spent_time_edit_request_without_changing_widget_focus() {
         let dispatcher = dispatcher_with_property_issue();
         let mut component = PropertyComponent::new(ISSUE_ID);
         component.focus_event(FocusEvent::CursorEnteredFromBelow);
@@ -473,7 +508,7 @@ mod tests {
 
         assert!(matches!(
             result,
-            Some(EventProcessResult::OpenSpentTimeInputPopup)
+            Some(EventProcessResult::EditRequested(PropertyRow::SpentHours))
         ));
         assert_layout_contract(
             &component,
@@ -489,7 +524,7 @@ mod tests {
     }
 
     #[test]
-    fn process_event_e_returns_category_popup_result_without_changing_widget_focus() {
+    fn process_event_e_returns_category_edit_request_without_changing_widget_focus() {
         let dispatcher = dispatcher_with_property_issue();
         let mut component = PropertyComponent::new(ISSUE_ID);
         component.focus_event(FocusEvent::CursorEnteredFromBelow);
@@ -498,7 +533,7 @@ mod tests {
 
         assert!(matches!(
             result,
-            Some(EventProcessResult::OpenCategoryPopup)
+            Some(EventProcessResult::EditRequested(PropertyRow::Category))
         ));
         assert_layout_contract(
             &component,
@@ -543,27 +578,27 @@ mod tests {
     }
 
     #[test]
-    fn process_event_e_on_priority_of_issue_without_children_opens_popup() {
+    fn process_event_e_on_priority_of_issue_without_children_requests_edit() {
         let dispatcher = dispatcher_with_property_issue();
 
         let result = press_e_on_line(dispatcher.clone(), ISSUE_ID, PRIORITY_LINE);
 
         assert!(matches!(
             result,
-            Some(EventProcessResult::OpenPriorityPopup)
+            Some(EventProcessResult::EditRequested(PropertyRow::Priority))
         ));
         assert_eq!(dispatcher.borrow().pending_action_count(), 0);
     }
 
     #[test]
-    fn process_event_e_on_category_of_issue_with_children_opens_popup() {
+    fn process_event_e_on_category_of_issue_with_children_requests_edit() {
         let dispatcher = dispatcher_with_parent_issue();
 
         let result = press_e_on_line(dispatcher.clone(), 3, CATEGORY_LINE);
 
         assert!(matches!(
             result,
-            Some(EventProcessResult::OpenCategoryPopup)
+            Some(EventProcessResult::EditRequested(PropertyRow::Category))
         ));
         assert_eq!(dispatcher.borrow().pending_action_count(), 0);
     }

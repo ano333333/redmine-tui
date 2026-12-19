@@ -1,5 +1,5 @@
 mod component;
-mod detail;
+pub(super) mod detail;
 mod widget;
 
 pub use component::IssueComponent;

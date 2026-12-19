@@ -17,6 +17,7 @@ fn parent_label() -> String {
 pub enum TitleDecorater {
     Edited,
     Uploading,
+    Creating,
     /// PUTは成功したが、確認の取得に失敗した。
     Unconfirmed,
 }
@@ -29,8 +30,14 @@ pub enum ParentIssue<'a> {
     FetchFailed { id: IssueId },
 }
 
+#[derive(Debug, Clone, Copy)]
+pub enum HeaderBadge {
+    Issue(IssueId),
+    Draft,
+}
+
 pub struct HeaderWidget<'a> {
-    id: IssueId,
+    badge: HeaderBadge,
     title: &'a str,
     parent: Option<ParentIssue<'a>>,
     focused_row: Option<FocusedRow>,
@@ -79,14 +86,14 @@ impl<'a> Widget for HeaderWidget<'a> {
 
 impl<'a> HeaderWidget<'a> {
     pub fn new(
-        id: impl Into<IssueId>,
+        badge: HeaderBadge,
         title: &'a str,
         parent: Option<ParentIssue<'a>>,
         focused_row: Option<FocusedRow>,
         title_decorator: Option<TitleDecorater>,
     ) -> Self {
         Self {
-            id: id.into(),
+            badge,
             title,
             parent,
             focused_row,
@@ -130,6 +137,7 @@ impl<'a> HeaderWidget<'a> {
             // FIXME: Nerd font対応
             TitleDecorater::Edited => "header-edited",
             TitleDecorater::Uploading => "header-uploading",
+            TitleDecorater::Creating => "header-creating",
             TitleDecorater::Unconfirmed => "header-unconfirmed",
         }))
     }
@@ -140,8 +148,12 @@ impl<'a> HeaderWidget<'a> {
     }
 
     fn title_prefix_spans(&self) -> Vec<Span<'static>> {
+        let badge = match self.badge {
+            HeaderBadge::Issue(id) => format!("#{id}"),
+            HeaderBadge::Draft => tr!("header-draft-badge"),
+        };
         let mut spans = vec![
-            Span::from(format!(" #{} ", self.id))
+            Span::from(format!(" {badge} "))
                 .fg(ACCENT)
                 .bg(BADGE_BG)
                 .bold(),
@@ -215,7 +227,13 @@ mod tests {
     fn snapshot_header_wide_short_title() {
         let title = "Widget snapshot baseline".to_string();
         let width = 40;
-        let widget = HeaderWidget::new(42, &title, None, Some(FocusedRow::Title), None);
+        let widget = HeaderWidget::new(
+            HeaderBadge::Issue(42.into()),
+            &title,
+            None,
+            Some(FocusedRow::Title),
+            None,
+        );
         let line_count = widget.line_count(width);
         // タイトル1行 + 下の空行1行
         assert_eq!(line_count, 2);
@@ -226,7 +244,7 @@ mod tests {
     fn snapshot_header_narrow_long_title_wrap() {
         let title = "A very long title for observing current paragraph behavior".to_string();
         let width = 18;
-        let widget = HeaderWidget::new(42, &title, None, None, None);
+        let widget = HeaderWidget::new(HeaderBadge::Issue(42.into()), &title, None, None, None);
         let line_count = widget.line_count(width);
         // 折り返し4行 + 下の空行1行
         assert_eq!(line_count, 5);
@@ -241,14 +259,20 @@ mod tests {
     #[test]
     fn line_count_header_grows_when_title_wraps() {
         let title = "A very long title for observing current paragraph behavior".to_string();
-        let widget = HeaderWidget::new(42, &title, None, None, None);
+        let widget = HeaderWidget::new(HeaderBadge::Issue(42.into()), &title, None, None, None);
         assert_eq!(widget.line_count(40), 3);
         assert_eq!(widget.line_count(18), 5);
     }
 
     #[test]
     fn title_start_x_accounts_for_two_digit_issue_id() {
-        let widget = HeaderWidget::new(42, "title", None, Some(FocusedRow::Title), None);
+        let widget = HeaderWidget::new(
+            HeaderBadge::Issue(42.into()),
+            "title",
+            None,
+            Some(FocusedRow::Title),
+            None,
+        );
 
         assert_eq!(widget.title_start_x(), 5);
     }
@@ -258,7 +282,7 @@ mod tests {
         let title = "Widget snapshot baseline".to_string();
         let width = 40;
         let widget = HeaderWidget::new(
-            42,
+            HeaderBadge::Issue(42.into()),
             &title,
             None,
             Some(FocusedRow::Title),
@@ -275,7 +299,7 @@ mod tests {
         let title = "Widget snapshot baseline".to_string();
         let width = 40;
         let widget = HeaderWidget::new(
-            42,
+            HeaderBadge::Issue(42.into()),
             &title,
             None,
             Some(FocusedRow::Title),
@@ -292,7 +316,7 @@ mod tests {
         let title = "Widget snapshot baseline".to_string();
         let width = 50;
         let widget = HeaderWidget::new(
-            42,
+            HeaderBadge::Issue(42.into()),
             &title,
             None,
             Some(FocusedRow::Title),
@@ -307,7 +331,7 @@ mod tests {
     fn render_header_with_parent(name: &str, parent: ParentIssue<'_>) {
         let width = 40;
         let widget = HeaderWidget::new(
-            42,
+            HeaderBadge::Issue(42.into()),
             "Child issue",
             Some(parent),
             Some(FocusedRow::Parent),
@@ -344,5 +368,29 @@ mod tests {
             "header_fetch_failed_parent",
             ParentIssue::FetchFailed { id: 3.into() },
         );
+    }
+
+    #[test]
+    fn snapshot_header_draft_badge() {
+        let width = 40;
+        let widget = HeaderWidget::new(
+            HeaderBadge::Draft,
+            "Draft title",
+            None,
+            Some(FocusedRow::Title),
+            None,
+        );
+        let line_count = widget.line_count(width);
+        // タイトル1行 + 下の空行1行
+        assert_eq!(line_count, 2);
+        render_snapshot("header_draft_badge", width, line_count as u16, widget);
+    }
+
+    #[test]
+    fn title_start_x_accounts_for_the_draft_badge() {
+        let widget = HeaderWidget::new(HeaderBadge::Draft, "title", None, None, None);
+
+        // " New " の5セル + 区切り空白1セル - trimで詰まる1セル
+        assert_eq!(widget.title_start_x(), 5);
     }
 }

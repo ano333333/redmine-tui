@@ -237,7 +237,7 @@ impl<'a> AppComponent<'a> {
                 issue_component.update(dispatcher, store, (area.width, area.height));
             }
             Some(MainComponent::NewIssue(new_issue_component)) => {
-                new_issue_component.update(area.height);
+                new_issue_component.update(store, area);
             }
             None => {}
         }
@@ -327,10 +327,16 @@ impl<'a> AppComponent<'a> {
                 PopupComponent::IssuePropertyConflict(component) => component.cursor_position(area),
                 PopupComponent::RemoteJournalConflict(component) => component.cursor_position(area),
             }
-        } else if let Some(issue_component) = self.issue_component() {
-            issue_component.calc_cursor_position(store, area)
         } else {
-            None
+            match &self.main_component {
+                Some(MainComponent::Issue(issue_component)) => {
+                    issue_component.calc_cursor_position(store, area)
+                }
+                Some(MainComponent::NewIssue(new_issue_component)) => {
+                    Some(new_issue_component.calc_cursor_position(store, area))
+                }
+                None => None,
+            }
         }
     }
 }
@@ -713,15 +719,15 @@ mod tests {
 
     type CloseEditor = fn(&mut AppComponent<'_>);
 
-    /// 下書きの件名でEnterを押し、editorを開いた状態のAppを返す。
+    /// 下書きの件名でeを押し、editorを開いた状態のAppを返す。
     fn app_editing_draft_subject(
         dispatcher: Rc<RefCell<Dispatcher>>,
         sink: &mut RequestSink,
     ) -> AppComponent<'static> {
         let mut app = app_with_draft(dispatcher.clone(), sink);
-        app.process_event(key_event(KeyCode::Enter), dispatcher, sink);
+        app.process_event(key_event(KeyCode::Char('e')), dispatcher, sink);
         // runnerと同じく、editorを起動するときに要求を取り出す。
-        sink.take_editor();
+        assert!(sink.take_editor().is_some());
         app
     }
 
@@ -1095,13 +1101,26 @@ mod tests {
         app
     }
 
+    /// 新規作成画面で、`update`を挟みながらキーを押す。
+    fn press_on_draft(
+        app: &mut AppComponent<'_>,
+        dispatcher: &Rc<RefCell<Dispatcher>>,
+        sink: &mut RequestSink,
+        codes: &[KeyCode],
+    ) {
+        for code in codes {
+            app.update(dispatcher.clone(), dispatcher.borrow().store(), AREA);
+            app.process_event(key_event(*code), dispatcher.clone(), sink);
+        }
+    }
+
     #[test]
     fn editor_edits_the_draft_subject_as_a_single_line() {
         let mut sink = RequestSink::default();
         let dispatcher = loaded_dispatcher();
         let mut app = app_with_draft(dispatcher.clone(), &mut sink);
 
-        app.process_event(key_event(KeyCode::Enter), dispatcher.clone(), &mut sink);
+        press_on_draft(&mut app, &dispatcher, &mut sink, &[KeyCode::Char('e')]);
         assert_eq!(
             sink.take_editor().map(|request| request.initial_text),
             Some(String::new())
@@ -1123,9 +1142,9 @@ mod tests {
             .borrow_mut()
             .description = "before".to_string();
 
-        for code in [KeyCode::Char('j'), KeyCode::Enter] {
-            app.process_event(key_event(code), dispatcher.clone(), &mut sink);
-        }
+        // Header -> Property(2カラム時の左カラム6行) -> Body
+        press_on_draft(&mut app, &dispatcher, &mut sink, &[KeyCode::Char('j'); 7]);
+        press_on_draft(&mut app, &dispatcher, &mut sink, &[KeyCode::Char('e')]);
         assert_eq!(
             sink.take_editor().map(|request| request.initial_text),
             Some("before".to_string())
@@ -1175,16 +1194,20 @@ mod tests {
         let dispatcher = loaded_dispatcher();
         let mut app = app_with_draft(dispatcher.clone(), &mut sink);
 
-        // 未設定のトラッカーでは「選択なし」にフォーカスするため、jで先頭のBugへ移る。
-        for code in [
-            KeyCode::Char('j'),
-            KeyCode::Char('j'),
-            KeyCode::Enter,
-            KeyCode::Char('j'),
-            KeyCode::Enter,
-        ] {
-            app.process_event(key_event(code), dispatcher.clone(), &mut sink);
-        }
+        // Header -> 状態 -> トラッカーと移る。未設定のトラッカーでは「選択なし」にフォーカスするため、
+        // jで先頭のBugへ移る。
+        press_on_draft(
+            &mut app,
+            &dispatcher,
+            &mut sink,
+            &[
+                KeyCode::Char('j'),
+                KeyCode::Char('j'),
+                KeyCode::Char('e'),
+                KeyCode::Char('j'),
+                KeyCode::Enter,
+            ],
+        );
 
         assert!(app.popup_components.is_empty());
         let draft = new_issue_component(&app).unwrap().draft();
@@ -1201,14 +1224,17 @@ mod tests {
         let dispatcher = loaded_dispatcher();
         let mut app = app_with_draft(dispatcher.clone(), &mut sink);
 
-        for code in [
-            KeyCode::Char('j'),
-            KeyCode::Char('j'),
-            KeyCode::Enter,
-            KeyCode::Enter,
-        ] {
-            app.process_event(key_event(code), dispatcher.clone(), &mut sink);
-        }
+        press_on_draft(
+            &mut app,
+            &dispatcher,
+            &mut sink,
+            &[
+                KeyCode::Char('j'),
+                KeyCode::Char('j'),
+                KeyCode::Char('e'),
+                KeyCode::Enter,
+            ],
+        );
 
         assert!(app.popup_components.is_empty());
         let draft = new_issue_component(&app).unwrap().draft();
@@ -1220,21 +1246,15 @@ mod tests {
         let mut sink = RequestSink::default();
         let dispatcher = loaded_dispatcher();
         let mut app = app_with_draft(dispatcher.clone(), &mut sink);
-        // 開始日・期日・予定工数は、題名から数えて7・8・10番目の項目である。
-        for _ in 0..7 {
-            app.process_event(key_event(KeyCode::Char('j')), dispatcher.clone(), &mut sink);
-        }
-
-        app.process_event(key_event(KeyCode::Enter), dispatcher.clone(), &mut sink);
+        // 2カラム時の右カラムは開始日・期日・進捗率・予定工数の順に並ぶ。状態の行からlで開始日へ移る。
+        let (j, l, e) = (KeyCode::Char('j'), KeyCode::Char('l'), KeyCode::Char('e'));
+        press_on_draft(&mut app, &dispatcher, &mut sink, &[j, l, e]);
         assert!(matches!(
             app.popup_components.back().unwrap(),
             PopupComponent::DatePicker(_)
         ));
         app.popup_components.clear();
-        for code in [KeyCode::Char('j'), KeyCode::Char('j'), KeyCode::Char('j')] {
-            app.process_event(key_event(code), dispatcher.clone(), &mut sink);
-        }
-        app.process_event(key_event(KeyCode::Enter), dispatcher.clone(), &mut sink);
+        press_on_draft(&mut app, &dispatcher, &mut sink, &[j, j, j, e]);
 
         assert!(matches!(
             app.popup_components.back().unwrap(),
@@ -1247,9 +1267,8 @@ mod tests {
         let mut sink = RequestSink::default();
         let dispatcher = loaded_dispatcher();
         let mut app = app_with_draft(dispatcher.clone(), &mut sink);
-        for _ in 0..20 {
-            app.process_event(key_event(KeyCode::Char('j')), dispatcher.clone(), &mut sink);
-        }
+        // Header -> Property(2カラム時の左カラム6行) -> Body -> 添付ファイルの追加行
+        press_on_draft(&mut app, &dispatcher, &mut sink, &[KeyCode::Char('j'); 8]);
 
         for code in [KeyCode::Enter]
             .into_iter()
@@ -1587,6 +1606,28 @@ mod tests {
         assert!(buffer[(4, 0)].modifier.contains(Modifier::REVERSED));
         assert!(!buffer[(3, 0)].modifier.contains(Modifier::REVERSED));
         assert!(!buffer[(5, 0)].modifier.contains(Modifier::REVERSED));
+    }
+
+    #[test]
+    fn draft_screen_sets_terminal_cursor_on_the_focused_row() {
+        let mut sink = RequestSink::default();
+        let dispatcher = loaded_dispatcher();
+        let mut app = app_with_draft(dispatcher.clone(), &mut sink);
+        press_on_draft(&mut app, &dispatcher, &mut sink, &[KeyCode::Char('j')]);
+        app.update(dispatcher.clone(), dispatcher.borrow().store(), AREA);
+        let mut terminal =
+            ratatui::Terminal::new(ratatui::backend::TestBackend::new(AREA.width, AREA.height))
+                .unwrap();
+
+        terminal
+            .draw(|frame| app.render(dispatcher.borrow().store(), frame, frame.area()))
+            .unwrap();
+
+        // 題名の行と空行の下にある状態の行で、縦線2桁とラベル14桁の後の値の先頭。
+        assert_eq!(
+            terminal.get_cursor_position().unwrap(),
+            Position::new(16, 2)
+        );
     }
 
     fn push_date_picker(app: &mut AppComponent<'static>) {

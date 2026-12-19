@@ -1,12 +1,39 @@
+use std::borrow::Cow;
 use std::cell::RefCell;
 use std::rc::Rc;
 
 use chrono::{DateTime, Local};
 use ratatui::Frame;
-use ratatui::layout::{Position, Rect};
+use ratatui::layout::{Offset, Position, Rect};
 use ratatui::widgets::Widget;
 
 use crate::components::DraftSelection;
+use crate::components::issue::detail::IssueDetailWidgetState;
+use crate::components::issue::detail::attachments_list::focus_state::{
+    EventProcessResult as AttachmentsListEventProcessResult,
+    FocusEvent as AttachmentsListFocusEvent, FocusState as AttachmentsListFocusState,
+};
+use crate::components::issue::detail::attachments_list::widget::{
+    AttachmentRow, AttachmentsListWidget, row_count,
+};
+use crate::components::issue::detail::body::{
+    BodyComponent, EventProcessResult as BodyEventProcessResult, FocusEvent as BodyFocusEvent,
+};
+use crate::components::issue::detail::header::component::parent_issue;
+use crate::components::issue::detail::header::focus_state::{
+    EventProcessResult as HeaderEventProcessResult, FocusEvent as HeaderFocusEvent,
+    FocusState as HeaderFocusState,
+};
+use crate::components::issue::detail::header::widget::{HeaderBadge, HeaderWidget, TitleDecorater};
+use crate::components::issue::detail::markdown_view::MarkdownImages;
+use crate::components::issue::detail::property::PropertyRow;
+use crate::components::issue::detail::property::focus_state::{
+    EventProcessResult as PropertyEventProcessResult, FocusEvent as PropertyFocusEvent,
+    FocusState as PropertyFocusState,
+};
+use crate::components::issue::detail::property::row::DRAFT_ROWS;
+use crate::components::issue::detail::property::widget::{PropertyValue, PropertyWidget};
+use crate::components::issue::detail::widget::SectionHeader;
 use crate::components::property_options::{
     build_assigned_to_options, build_category_options, build_done_ratio_options,
     build_issue_status_options, build_priority_options, build_target_version_options,
@@ -19,11 +46,10 @@ use crate::usecases::{IssueCreationId, NewIssueDraft};
 use crate::vos::{
     CategoryId, IssueId, IssueStatusId, PriorityId, ProjectId, TargetVersionId, TrackerId, UserId,
 };
-use crate::widgets::VerticalScrollWidgetState;
 
 use super::NewIssueWidget;
 
-/// 下書きで編集できる項目。表示順に並べる。
+/// 下書きで編集できる項目。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DraftField {
     Subject,
@@ -39,21 +65,6 @@ pub enum DraftField {
     EstimatedHours,
     Category,
 }
-
-const FIELDS: [DraftField; 12] = [
-    DraftField::Subject,
-    DraftField::Description,
-    DraftField::Tracker,
-    DraftField::Status,
-    DraftField::Priority,
-    DraftField::AssignedTo,
-    DraftField::TargetVersion,
-    DraftField::StartDate,
-    DraftField::DueDate,
-    DraftField::DoneRatio,
-    DraftField::EstimatedHours,
-    DraftField::Category,
-];
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum EventProcessResult {
@@ -81,44 +92,74 @@ pub struct DraftSelectBox {
     pub field: DraftSelection,
 }
 
+#[derive(PartialEq)]
+enum FocusedComponent {
+    Header,
+    Property,
+    Body,
+    AttachmentsList,
+}
+
 /// Issueの新規作成画面。下書きを持ち、作成の要求とその結果を`creation_id`で対応付ける。
 pub struct NewIssueComponent {
     creation_id: IssueCreationId,
     /// 編集popupのobserverが書き換えるため共有する。
     draft: Rc<RefCell<NewIssueDraft>>,
-    /// `FIELDS`の後に添付ファイルの追加行を数えたindex。
-    focused_index: usize,
     /// 作成の完了を待つ間は、下書きの編集と再度の作成を受け付けない。
     submitting: bool,
-    scroll_state: VerticalScrollWidgetState,
+    focused_component: FocusedComponent,
+    header: HeaderFocusState,
+    property: PropertyFocusState,
+    body: BodyComponent,
+    attachments_list: AttachmentsListFocusState,
+    widget_state: IssueDetailWidgetState,
+    width: u16,
 }
 
 impl NewIssueComponent {
     pub fn new(project_id: ProjectId, parent_issue_id: Option<IssueId>) -> Self {
+        let mut header = HeaderFocusState::new();
+        header.focus_event(HeaderFocusEvent::Focused);
         Self {
             creation_id: IssueCreationId::new(),
             draft: Rc::new(RefCell::new(NewIssueDraft::new(
                 project_id,
                 parent_issue_id,
             ))),
-            focused_index: 0,
             submitting: false,
-            scroll_state: VerticalScrollWidgetState::new(),
+            focused_component: FocusedComponent::Header,
+            header,
+            property: PropertyFocusState::new(DRAFT_ROWS),
+            body: BodyComponent::new(),
+            attachments_list: AttachmentsListFocusState::new(),
+            widget_state: IssueDetailWidgetState::new(),
+            // 初期化の直後のupdateに初期化を遅延する
+            width: 0,
         }
     }
 
-    /// フォーカス行が本文の表示範囲に入るよう、スクロール量を更新する。renderが後続する。
-    pub fn update(&mut self, height: u16) {
-        let draft = self.draft.borrow();
-        let focused_row = NewIssueWidget::focused_row(
-            draft.parent_issue_id.is_some(),
-            FIELDS.len(),
-            draft.attachments.len(),
-            self.focused_index,
-        );
-        self.scroll_state.update(
-            Position::new(0, focused_row),
-            NewIssueWidget::body_height(height),
+    /// 下書きの変更を子へ渡し、フォーカス行が表示範囲に入るようスクロール量を更新する。renderが後続する。
+    pub fn update(&mut self, store: &Store, area: Rect) {
+        self.width = area.width;
+        let draft = self.draft.clone();
+        let draft = draft.borrow();
+        let header = self.header_widget(store, &draft);
+        let title_position = Position::new(header.title_start_x(), 0);
+        let parent = draft
+            .parent_issue_id
+            .zip(header.parent_id_position(area.width));
+        let header_height = header.line_count(area.width) as u16;
+        self.header.update(title_position, parent);
+        self.property
+            .update(PropertyWidget::is_two_column(area.width));
+        self.body
+            .update(&draft.description, area.width, &MarkdownImages::none());
+        self.attachments_list
+            .update(row_count(draft.attachments.len(), false));
+        self.widget_state.update(
+            self.calc_cursor_global_position(store, &draft),
+            NewIssueWidget::content_area(area).height,
+            header_height,
         );
     }
 
@@ -136,14 +177,8 @@ impl NewIssueComponent {
     }
 
     pub fn process_event(&mut self, event: &InputEvent) -> Option<EventProcessResult> {
-        let InputEvent::Key(key) = event;
+        let InputEvent::Key(key) = *event;
         match key.code {
-            KeyCode::Char('j') => {
-                self.focused_index = (self.focused_index + 1).min(FIELDS.len());
-            }
-            KeyCode::Char('k') => {
-                self.focused_index = self.focused_index.saturating_sub(1);
-            }
             KeyCode::Char('y') => return Some(EventProcessResult::OpenIssueSelectPopup),
             KeyCode::Char('s') if key.modifiers.is_control() => {
                 if self.submitting {
@@ -155,16 +190,91 @@ impl NewIssueComponent {
                 self.submitting = true;
                 return Some(EventProcessResult::SubmitRequested);
             }
-            KeyCode::Enter if self.submitting => {}
-            KeyCode::Enter => {
-                return Some(match FIELDS.get(self.focused_index) {
-                    Some(field) => EventProcessResult::EditFieldRequested { field: *field },
-                    None => EventProcessResult::AddAttachmentRequested,
-                });
-            }
-            _ => return None,
+            _ => {}
         }
-        Some(EventProcessResult::Handled)
+
+        let result = match self.focused_component {
+            FocusedComponent::Header => match self.header.process_event(*event)? {
+                HeaderEventProcessResult::CursorLeavedFromBelow => {
+                    self.header.focus_event(HeaderFocusEvent::Unfocused);
+                    self.focused_component = FocusedComponent::Property;
+                    self.property
+                        .focus_event(PropertyFocusEvent::CursorEnteredFromAbove);
+                    EventProcessResult::Handled
+                }
+                // 親を開くと下書きを失うため、押下を消費するだけにする
+                HeaderEventProcessResult::OpenIssueRequested { .. } => EventProcessResult::Handled,
+                HeaderEventProcessResult::EditTitleRequested => self.edit(DraftField::Subject),
+                HeaderEventProcessResult::Handled => EventProcessResult::Handled,
+            },
+            FocusedComponent::Property => match self.property.process_event(*event)? {
+                PropertyEventProcessResult::CursorLeavedFromAbove => {
+                    self.property.focus_event(PropertyFocusEvent::Unfocused);
+                    self.focused_component = FocusedComponent::Header;
+                    self.header
+                        .focus_event(HeaderFocusEvent::CursorEnteredFromBelow);
+                    EventProcessResult::Handled
+                }
+                PropertyEventProcessResult::CursorLeavedFromBelow => {
+                    self.property.focus_event(PropertyFocusEvent::Unfocused);
+                    self.focused_component = FocusedComponent::Body;
+                    self.body
+                        .focus_event(BodyFocusEvent::CursorEnteredFromAbove);
+                    EventProcessResult::Handled
+                }
+                PropertyEventProcessResult::EditRequested(row) => self.edit(draft_field(row)?),
+                // FocusStateはこの結果を返さない
+                PropertyEventProcessResult::ComputedPropertyNotEditable { .. }
+                | PropertyEventProcessResult::Handled => EventProcessResult::Handled,
+            },
+            FocusedComponent::Body => match self.body.process_event(*event)? {
+                BodyEventProcessResult::CursorLeavedFromAbove => {
+                    self.body.focus_event(BodyFocusEvent::Unfocused);
+                    self.focused_component = FocusedComponent::Property;
+                    self.property
+                        .focus_event(PropertyFocusEvent::CursorEnteredFromBelow);
+                    EventProcessResult::Handled
+                }
+                BodyEventProcessResult::CursorLeavedFromBelow => {
+                    self.body.focus_event(BodyFocusEvent::Unfocused);
+                    self.focused_component = FocusedComponent::AttachmentsList;
+                    self.attachments_list
+                        .focus_event(AttachmentsListFocusEvent::CursorEnteredFromAbove);
+                    EventProcessResult::Handled
+                }
+                BodyEventProcessResult::EditRequested { .. } => self.edit(DraftField::Description),
+                BodyEventProcessResult::Handled => EventProcessResult::Handled,
+            },
+            FocusedComponent::AttachmentsList => {
+                match self.attachments_list.process_event(event)? {
+                    AttachmentsListEventProcessResult::CursorLeavedFromAbove => {
+                        self.attachments_list
+                            .focus_event(AttachmentsListFocusEvent::Unfocused);
+                        self.focused_component = FocusedComponent::Body;
+                        self.body
+                            .focus_event(BodyFocusEvent::CursorEnteredFromBelow);
+                        EventProcessResult::Handled
+                    }
+                    AttachmentsListEventProcessResult::CursorLeavedFromBelow
+                    | AttachmentsListEventProcessResult::Handled => EventProcessResult::Handled,
+                    AttachmentsListEventProcessResult::AddRequested if self.submitting => {
+                        EventProcessResult::Handled
+                    }
+                    AttachmentsListEventProcessResult::AddRequested => {
+                        EventProcessResult::AddAttachmentRequested
+                    }
+                }
+            }
+        };
+        Some(result)
+    }
+
+    fn edit(&self, field: DraftField) -> EventProcessResult {
+        if self.submitting {
+            EventProcessResult::Handled
+        } else {
+            EventProcessResult::EditFieldRequested { field }
+        }
     }
 
     /// `field`がselect boxで値を選ぶ項目なら、その選択肢を返す。
@@ -260,122 +370,186 @@ impl NewIssueComponent {
         )
     }
 
-    pub fn create_widget<'a>(&'a self, store: &'a Store) -> NewIssueWidget<'a> {
+    pub fn render(&self, store: &Store, frame: &mut Frame, area: Rect) {
         let draft = self.draft.borrow();
-        let parent = draft.parent_issue_id.map(|id| {
-            let subject = store
-                .try_get_issue_state(id)
-                .map(|_| store.get_issue(id).0.subject())
-                .unwrap_or("");
-            (id, subject)
-        });
+        self.create_widget(store, &draft)
+            .render(area, frame.buffer_mut());
+    }
+
+    pub fn calc_cursor_position(&self, store: &Store, area: Rect) -> Position {
+        let draft = self.draft.borrow();
+        let header_height = self.header_widget(store, &draft).line_count(area.width) as u16;
+        self.widget_state.calc_cursor_area_position(
+            self.calc_cursor_global_position(store, &draft),
+            NewIssueWidget::content_area(area),
+            header_height,
+        )
+    }
+
+    /// Headerを含む下書き全体の仮想バッファから見たカーソル位置。
+    fn calc_cursor_global_position(&self, store: &Store, draft: &NewIssueDraft) -> Position {
+        if self.focused_component == FocusedComponent::Header {
+            return self.header.get_cursor_position();
+        }
+        let mut offset = Offset {
+            x: 0,
+            y: self.header_widget(store, draft).line_count(self.width) as i32,
+        };
+        if self.focused_component == FocusedComponent::Property {
+            return self.property.get_cursor_position(self.width) + offset;
+        }
+        offset.y += self.property_widget(store, draft).line_count(self.width) as i32
+            + i32::from(SectionHeader::LINE_COUNT);
+        if self.focused_component == FocusedComponent::Body {
+            return self.body.get_cursor_position() + offset;
+        }
+        // 本文と添付ファイルの間の空行
+        offset.y += i32::from(self.body.line_count(self.width)) + 1;
+        self.attachments_list.get_cursor_position() + offset
+    }
+
+    fn create_widget<'a>(
+        &'a self,
+        store: &'a Store,
+        draft: &'a NewIssueDraft,
+    ) -> NewIssueWidget<'a> {
+        let attachments = draft
+            .attachments
+            .iter()
+            .map(|attachment| AttachmentRow {
+                filename: &attachment.filename,
+                details: None,
+            })
+            .collect();
         NewIssueWidget {
-            scroll_state: &self.scroll_state,
-            project: store
-                .get_project(draft.project_id)
-                .map_or_else(|| tr!("value-unknown"), |project| project.name.clone()),
-            parent,
-            fields: FIELDS
-                .iter()
-                .map(|field| (label(*field), display_value(*field, &draft, store)))
-                .collect(),
-            attachments: draft
-                .attachments
-                .iter()
-                .map(|attachment| attachment.filename.clone())
-                .collect(),
-            focused_index: self.focused_index,
+            header: self.header_widget(store, draft),
+            property: self.property_widget(store, draft),
+            body: self.body.create_widget(),
+            attachments_list: AttachmentsListWidget::new(
+                attachments,
+                None,
+                !self.submitting,
+                self.attachments_list.focused_index(),
+            ),
+            state: &self.widget_state,
             submitting: self.submitting,
         }
     }
 
-    pub fn render(&self, store: &Store, frame: &mut Frame, area: Rect) {
-        self.create_widget(store).render(area, frame.buffer_mut());
+    fn header_widget<'a>(&self, store: &'a Store, draft: &'a NewIssueDraft) -> HeaderWidget<'a> {
+        HeaderWidget::new(
+            HeaderBadge::Draft,
+            &draft.subject,
+            draft.parent_issue_id.map(|id| parent_issue(store, id)),
+            self.header.focused_row(),
+            self.submitting.then_some(TitleDecorater::Creating),
+        )
+    }
+
+    fn property_widget<'a>(
+        &self,
+        store: &'a Store,
+        draft: &'a NewIssueDraft,
+    ) -> PropertyWidget<'a> {
+        PropertyWidget::new(
+            DRAFT_ROWS
+                .iter()
+                .map(|row| (*row, property_value(*row, draft, store)))
+                .collect(),
+            self.property.focused_y(),
+        )
     }
 }
 
-fn label(field: DraftField) -> String {
-    tr!(match field {
-        DraftField::Subject => "property-subject",
-        DraftField::Description => "property-description",
-        DraftField::Tracker => "property-tracker",
-        DraftField::Status => "property-status",
-        DraftField::Priority => "property-priority",
-        DraftField::AssignedTo => "property-assignee",
-        DraftField::TargetVersion => "property-target-version",
-        DraftField::StartDate => "property-start-date",
-        DraftField::DueDate => "property-due-date",
-        DraftField::DoneRatio => "property-done-ratio",
-        DraftField::EstimatedHours => "property-estimated-hours",
-        DraftField::Category => "property-category",
+/// 下書きで編集しない行(プロジェクトなど)は`None`。
+fn draft_field(row: PropertyRow) -> Option<DraftField> {
+    Some(match row {
+        PropertyRow::Status => DraftField::Status,
+        PropertyRow::Tracker => DraftField::Tracker,
+        PropertyRow::Priority => DraftField::Priority,
+        PropertyRow::AssignedTo => DraftField::AssignedTo,
+        PropertyRow::TargetVersion => DraftField::TargetVersion,
+        PropertyRow::StartDate => DraftField::StartDate,
+        PropertyRow::DueDate => DraftField::DueDate,
+        PropertyRow::DoneRatio => DraftField::DoneRatio,
+        PropertyRow::EstimatedHours => DraftField::EstimatedHours,
+        PropertyRow::Category => DraftField::Category,
+        PropertyRow::Author
+        | PropertyRow::CreatedOn
+        | PropertyRow::UpdatedOn
+        | PropertyRow::Project
+        | PropertyRow::SpentHours => return None,
     })
 }
 
-/// 項目の表示値。値のない項目は`-`、Redmineの既定値にする項目は`value-default`の文言で表示する。
-fn display_value(field: DraftField, draft: &NewIssueDraft, store: &Store) -> String {
-    fn or_dash(value: Option<String>) -> String {
-        value.unwrap_or_else(|| "-".to_string())
+/// 未設定の値は`-`、Redmineの既定値にする項目は`value-default`の文言で表示する。
+fn property_value<'a>(
+    row: PropertyRow,
+    draft: &'a NewIssueDraft,
+    store: &'a Store,
+) -> PropertyValue<'a> {
+    fn name(name: Option<&str>) -> PropertyValue<'_> {
+        PropertyValue::Text(name.map(Cow::Borrowed))
     }
-    fn or_default(value: Option<String>) -> String {
-        value.unwrap_or_else(|| tr!("value-default"))
+    fn name_or_default(name: Option<&str>) -> PropertyValue<'_> {
+        PropertyValue::Text(Some(
+            name.map_or_else(|| tr!("value-default").into(), Cow::Borrowed),
+        ))
     }
-    let date = |date: Option<chrono::DateTime<chrono::Local>>| {
-        or_dash(date.map(|date| date.format("%Y/%m/%d").to_string()))
-    };
-    match field {
-        DraftField::Subject => draft.subject.clone(),
-        DraftField::Description => or_dash(draft.description.lines().next().map(|line| {
-            match draft.description.lines().count() {
-                1 => line.to_string(),
-                count => tr!(
-                    "new-issue-description-lines",
-                    first_line = line,
-                    count = count
-                ),
-            }
-        })),
-        DraftField::Tracker => or_default(
-            draft
-                .tracker_id
-                .and_then(|id| store.get_tracker(id))
-                .map(|tracker| tracker.name.clone()),
-        ),
-        DraftField::Status => or_default(
+    match row {
+        PropertyRow::Status => name_or_default(
             draft
                 .status_id
                 .and_then(|id| store.get_issue_status(id))
-                .map(|status| status.name.clone()),
+                .map(|status| status.name.as_str()),
         ),
-        DraftField::Priority => or_default(
+        PropertyRow::Tracker => name_or_default(
+            draft
+                .tracker_id
+                .and_then(|id| store.get_tracker(id))
+                .map(|tracker| tracker.name.as_str()),
+        ),
+        PropertyRow::Priority => name_or_default(
             draft
                 .priority_id
                 .and_then(|id| store.get_priority(id))
-                .map(|priority| priority.name.clone()),
+                .map(|priority| priority.name.as_str()),
         ),
-        DraftField::AssignedTo => or_dash(
+        PropertyRow::Project => {
+            PropertyValue::Text(Some(store.get_project(draft.project_id).map_or_else(
+                || tr!("value-unknown").into(),
+                |project| project.name.as_str().into(),
+            )))
+        }
+        PropertyRow::AssignedTo => name(
             draft
                 .assigned_to_id
                 .and_then(|id| store.get_user(id))
-                .map(|user| user.name.clone()),
+                .map(|user| user.name.as_str()),
         ),
-        DraftField::TargetVersion => or_dash(
+        PropertyRow::TargetVersion => name(
             draft
                 .target_version_id
                 .and_then(|id| store.get_target_version(id))
-                .map(|version| version.name.clone()),
+                .map(|version| version.name.as_str()),
         ),
-        DraftField::StartDate => date(draft.start_date),
-        DraftField::DueDate => date(draft.due_date),
-        DraftField::DoneRatio => or_default(draft.done_ratio.map(|ratio| format!("{ratio}%"))),
-        DraftField::EstimatedHours => {
-            or_dash(draft.estimated_hours.map(|hours| format!("{hours} h")))
-        }
-        DraftField::Category => or_dash(
+        PropertyRow::Category => name(
             draft
                 .category_id
                 .and_then(|id| store.get_category(id))
-                .map(|category| category.name.clone()),
+                .map(|category| category.name.as_str()),
         ),
+        PropertyRow::StartDate => PropertyValue::Date(draft.start_date),
+        PropertyRow::DueDate => PropertyValue::Date(draft.due_date),
+        PropertyRow::DoneRatio => match draft.done_ratio {
+            Some(ratio) => PropertyValue::Ratio(ratio),
+            None => name_or_default(None),
+        },
+        PropertyRow::EstimatedHours => PropertyValue::Hours(draft.estimated_hours),
+        PropertyRow::Author
+        | PropertyRow::CreatedOn
+        | PropertyRow::UpdatedOn
+        | PropertyRow::SpentHours => PropertyValue::Text(None),
     }
 }
 
@@ -385,10 +559,20 @@ mod tests {
     use crate::platform::input::{KeyEvent, KeyModifiers};
     use crate::stores::Dispatcher;
     use crate::test_support::sample_issue_aggregate;
-    use crate::test_support::{dispatch_loaded_issue, dispatch_sample_masters, render_snapshot};
+    use crate::test_support::{
+        dispatch_loaded_issue, dispatch_sample_masters, render_frame_snapshot,
+    };
+    use crate::usecases::DraftAttachment;
+
+    /// 2カラムで表示できる幅。
+    const AREA: Rect = Rect::new(0, 0, 80, 40);
 
     fn key(code: KeyCode) -> InputEvent {
         InputEvent::Key(KeyEvent::new(code, KeyModifiers::none()))
+    }
+
+    fn ctrl_s() -> InputEvent {
+        InputEvent::Key(KeyEvent::new(KeyCode::Char('s'), KeyModifiers::control()))
     }
 
     fn loaded_dispatcher() -> Dispatcher {
@@ -404,37 +588,263 @@ mod tests {
         dispatcher
     }
 
-    #[test]
-    fn focus_moves_between_fields_and_the_add_attachment_row_within_bounds() {
-        let mut component = NewIssueComponent::new(ProjectId::new(1), None);
+    /// `update`を挟みながらキーを押し、最後のキーの結果を返す。
+    fn press(
+        component: &mut NewIssueComponent,
+        store: &Store,
+        codes: &[KeyCode],
+    ) -> Option<EventProcessResult> {
+        let mut result = None;
+        for code in codes {
+            component.update(store, AREA);
+            result = component.process_event(&key(*code));
+            component.update(store, AREA);
+        }
+        result
+    }
 
+    fn cursor(component: &NewIssueComponent, store: &Store) -> Position {
+        component.calc_cursor_position(store, AREA)
+    }
+
+    fn draft_attachment(filename: &str) -> DraftAttachment {
+        DraftAttachment {
+            filename: filename.to_string(),
+            path: std::path::PathBuf::from(format!("/tmp/{filename}")),
+        }
+    }
+
+    // 親のない下書きを幅80で表示したときのカーソル位置。
+    // Headerは題名1行と空行1行。題名は「 New 」のバッジと区切りの空白の後から始まる。
+    const TITLE: Position = Position::new(5, 0);
+    // Propertyの値は縦線2桁とラベル14桁の後から始まる。11行を左6行・右5行に畳む。
+    const PROPERTY_STATUS: Position = Position::new(16, 2);
+    const PROPERTY_TARGET_VERSION: Position = Position::new(16, 7);
+    // 右カラムは、縦線を除いた78桁を間の2桁で等分した右側(2 + 38 + 2)から始まる。
+    const PROPERTY_START_DATE: Position = Position::new(56, 2);
+    // Header 2行 + Property 7行(6行と余白1行) + SectionHeader 3行の次が本文。
+    const BODY: Position = Position::new(2, 12);
+    // 空の本文は余白1行だけになる。その後の空行1行、添付ファイルの見出し2行の次が追加行。
+    const ADD_ATTACHMENT: Position = Position::new(2, 16);
+
+    #[test]
+    fn j_moves_focus_from_header_through_property_and_body_to_attachments() {
+        let dispatcher = loaded_dispatcher();
+        let store = dispatcher.store();
+        let mut component = NewIssueComponent::new(ProjectId::new(1), None);
+        component.update(store, AREA);
+        assert_eq!(cursor(&component, store), TITLE);
+
+        let j = KeyCode::Char('j');
         assert_eq!(
-            component.process_event(&key(KeyCode::Char('k'))),
+            press(&mut component, store, &[j]),
             Some(EventProcessResult::Handled)
         );
-        assert_eq!(component.focused_index, 0);
-        for _ in 0..20 {
-            component.process_event(&key(KeyCode::Char('j')));
-        }
-        assert_eq!(component.focused_index, FIELDS.len());
+        assert_eq!(cursor(&component, store), PROPERTY_STATUS);
+        press(&mut component, store, &[j, j, j, j, j]);
+        assert_eq!(cursor(&component, store), PROPERTY_TARGET_VERSION);
+        press(&mut component, store, &[j]);
+        assert_eq!(cursor(&component, store), BODY);
+        press(&mut component, store, &[j]);
+        assert_eq!(cursor(&component, store), ADD_ATTACHMENT);
         assert_eq!(
-            component.process_event(&key(KeyCode::Enter)),
-            Some(EventProcessResult::AddAttachmentRequested)
+            press(&mut component, store, &[j]),
+            Some(EventProcessResult::Handled)
         );
-        assert_eq!(component.process_event(&key(KeyCode::Char('x'))), None);
+        assert_eq!(cursor(&component, store), ADD_ATTACHMENT);
     }
 
     #[test]
-    fn enter_requests_editing_the_focused_field() {
+    fn k_moves_focus_from_attachments_back_to_header() {
+        let dispatcher = loaded_dispatcher();
+        let store = dispatcher.store();
         let mut component = NewIssueComponent::new(ProjectId::new(1), None);
-        component.process_event(&key(KeyCode::Char('j')));
+        let (j, k) = (KeyCode::Char('j'), KeyCode::Char('k'));
+        press(&mut component, store, &[j; 8]);
+        assert_eq!(cursor(&component, store), ADD_ATTACHMENT);
+
+        press(&mut component, store, &[k]);
+        assert_eq!(cursor(&component, store), BODY);
+        press(&mut component, store, &[k]);
+        assert_eq!(cursor(&component, store), PROPERTY_TARGET_VERSION);
+        press(&mut component, store, &[k, k, k, k, k]);
+        assert_eq!(cursor(&component, store), PROPERTY_STATUS);
+        press(&mut component, store, &[k]);
+        assert_eq!(cursor(&component, store), TITLE);
+        assert_eq!(press(&mut component, store, &[k]), None);
+    }
+
+    #[test]
+    fn h_and_l_move_between_the_two_property_columns() {
+        let dispatcher = loaded_dispatcher();
+        let store = dispatcher.store();
+        let mut component = NewIssueComponent::new(ProjectId::new(1), None);
+        press(&mut component, store, &[KeyCode::Char('j')]);
+
+        press(&mut component, store, &[KeyCode::Char('l')]);
+        assert_eq!(cursor(&component, store), PROPERTY_START_DATE);
+        press(&mut component, store, &[KeyCode::Char('h')]);
+        assert_eq!(cursor(&component, store), PROPERTY_STATUS);
+    }
+
+    #[test]
+    fn e_requests_editing_the_title_property_and_body_under_focus() {
+        let dispatcher = loaded_dispatcher();
+        let store = dispatcher.store();
+        let mut component = NewIssueComponent::new(ProjectId::new(1), None);
+        let (h, j, l, e) = (
+            KeyCode::Char('h'),
+            KeyCode::Char('j'),
+            KeyCode::Char('l'),
+            KeyCode::Char('e'),
+        );
+        let edit = |field| Some(EventProcessResult::EditFieldRequested { field });
 
         assert_eq!(
-            component.process_event(&key(KeyCode::Enter)),
+            press(&mut component, store, &[e]),
+            edit(DraftField::Subject)
+        );
+        assert_eq!(
+            press(&mut component, store, &[j, e]),
+            edit(DraftField::Status)
+        );
+        // 右カラムの5行目(分類)へは、左カラムの5行目(担当者)からlで移る。
+        assert_eq!(
+            press(&mut component, store, &[j, j, j, j, l, e]),
+            edit(DraftField::Category)
+        );
+        assert_eq!(
+            press(&mut component, store, &[h, j, j, e]),
+            edit(DraftField::Description)
+        );
+    }
+
+    #[test]
+    fn e_on_the_project_row_requests_nothing() {
+        let dispatcher = loaded_dispatcher();
+        let store = dispatcher.store();
+        let mut component = NewIssueComponent::new(ProjectId::new(1), None);
+        let j = KeyCode::Char('j');
+
+        // Header -> 状態 -> トラッカー -> 優先度 -> プロジェクト
+        assert_eq!(
+            press(&mut component, store, &[j, j, j, j, KeyCode::Char('e')]),
+            None
+        );
+    }
+
+    #[test]
+    fn enter_on_the_add_attachment_row_requests_a_draft_attachment() {
+        let dispatcher = loaded_dispatcher();
+        let store = dispatcher.store();
+        let mut component = NewIssueComponent::new(ProjectId::new(1), None);
+        component.draft().borrow_mut().attachments = vec![draft_attachment("a.png")];
+        let j = KeyCode::Char('j');
+        // Header -> Property(左カラム6行) -> Body -> 添付ファイル a.png -> 追加行
+        press(&mut component, store, &[j; 9]);
+
+        assert_eq!(
+            press(&mut component, store, &[KeyCode::Enter]),
+            Some(EventProcessResult::AddAttachmentRequested)
+        );
+    }
+
+    #[test]
+    fn enter_on_the_parent_row_is_consumed_without_opening_the_parent() {
+        let dispatcher = loaded_dispatcher();
+        let store = dispatcher.store();
+        let mut component = NewIssueComponent::new(ProjectId::new(1), Some(IssueId::new(3)));
+        press(&mut component, store, &[KeyCode::Char('j')]);
+        // 親Issueの行の「Parent #3」の`#`
+        assert_eq!(cursor(&component, store), Position::new(7, 1));
+
+        assert_eq!(
+            press(&mut component, store, &[KeyCode::Enter]),
+            Some(EventProcessResult::Handled)
+        );
+    }
+
+    #[test]
+    fn y_requests_the_issue_select_popup() {
+        let mut component = NewIssueComponent::new(ProjectId::new(1), None);
+
+        assert_eq!(
+            component.process_event(&key(KeyCode::Char('y'))),
+            Some(EventProcessResult::OpenIssueSelectPopup)
+        );
+    }
+
+    #[test]
+    fn ctrl_s_requires_a_subject_before_submitting() {
+        let mut component = NewIssueComponent::new(ProjectId::new(1), None);
+        component.draft().borrow_mut().subject = "  ".to_string();
+
+        assert_eq!(
+            component.process_event(&ctrl_s()),
+            Some(EventProcessResult::SubjectRequired)
+        );
+        assert_eq!(
+            component.process_event(&ctrl_s()),
+            Some(EventProcessResult::SubjectRequired)
+        );
+    }
+
+    #[test]
+    fn submitting_draft_ignores_edits_until_the_creation_fails() {
+        let dispatcher = loaded_dispatcher();
+        let store = dispatcher.store();
+        let mut component = NewIssueComponent::new(ProjectId::new(1), None);
+        component.draft().borrow_mut().subject = "新しいIssue".to_string();
+        let e = KeyCode::Char('e');
+
+        assert_eq!(
+            component.process_event(&ctrl_s()),
+            Some(EventProcessResult::SubmitRequested)
+        );
+        assert_eq!(
+            component.process_event(&ctrl_s()),
+            Some(EventProcessResult::Handled)
+        );
+        assert_eq!(
+            press(&mut component, store, &[e]),
+            Some(EventProcessResult::Handled)
+        );
+        assert_eq!(
+            component.process_event(&key(KeyCode::Char('y'))),
+            Some(EventProcessResult::OpenIssueSelectPopup)
+        );
+
+        component.finish_submitting();
+
+        assert_eq!(
+            press(&mut component, store, &[e]),
             Some(EventProcessResult::EditFieldRequested {
-                field: DraftField::Description
+                field: DraftField::Subject
             })
         );
+    }
+
+    #[test]
+    fn submitting_draft_consumes_enter_on_the_add_attachment_row() {
+        let dispatcher = loaded_dispatcher();
+        let store = dispatcher.store();
+        let mut component = NewIssueComponent::new(ProjectId::new(1), None);
+        component.draft().borrow_mut().subject = "新しいIssue".to_string();
+        press(&mut component, store, &[KeyCode::Char('j'); 8]);
+        component.process_event(&ctrl_s());
+
+        assert_eq!(
+            press(&mut component, store, &[KeyCode::Enter]),
+            Some(EventProcessResult::Handled)
+        );
+    }
+
+    #[test]
+    fn each_component_has_its_own_creation_id() {
+        let first = NewIssueComponent::new(ProjectId::new(1), None);
+        let second = NewIssueComponent::new(ProjectId::new(1), None);
+
+        assert_ne!(first.creation_id(), second.creation_id());
     }
 
     #[test]
@@ -556,114 +966,60 @@ mod tests {
         assert_eq!(current, Some(date));
     }
 
-    fn ctrl_s() -> InputEvent {
-        InputEvent::Key(KeyEvent::new(KeyCode::Char('s'), KeyModifiers::control()))
-    }
-
-    #[test]
-    fn ctrl_s_requires_a_subject_before_submitting() {
-        let mut component = NewIssueComponent::new(ProjectId::new(1), None);
-        component.draft().borrow_mut().subject = "  ".to_string();
-
-        assert_eq!(
-            component.process_event(&ctrl_s()),
-            Some(EventProcessResult::SubjectRequired)
-        );
-        assert!(!component.submitting);
-    }
-
-    #[test]
-    fn submitting_draft_ignores_edits_until_the_creation_fails() {
-        let mut component = NewIssueComponent::new(ProjectId::new(1), None);
-        component.draft().borrow_mut().subject = "新しいIssue".to_string();
-
-        assert_eq!(
-            component.process_event(&ctrl_s()),
-            Some(EventProcessResult::SubmitRequested)
-        );
-        assert_eq!(
-            component.process_event(&ctrl_s()),
-            Some(EventProcessResult::Handled)
-        );
-        assert_eq!(
-            component.process_event(&key(KeyCode::Enter)),
-            Some(EventProcessResult::Handled)
-        );
-        assert_eq!(
-            component.process_event(&key(KeyCode::Char('y'))),
-            Some(EventProcessResult::OpenIssueSelectPopup)
-        );
-
-        component.finish_submitting();
-
-        assert!(matches!(
-            component.process_event(&key(KeyCode::Enter)),
-            Some(EventProcessResult::EditFieldRequested { .. })
-        ));
-    }
-
-    #[test]
-    fn snapshot_draft_scrolls_to_the_focused_add_attachment_row() {
-        let dispatcher = loaded_dispatcher();
-        let mut component = NewIssueComponent::new(ProjectId::new(1), Some(IssueId::new(3)));
-        component.draft().borrow_mut().attachments = ["a.png", "b.png", "c.png"]
-            .map(|filename| crate::usecases::DraftAttachment {
-                filename: filename.to_string(),
-                path: std::path::PathBuf::from(format!("/tmp/{filename}")),
-            })
-            .into();
-        for _ in 0..FIELDS.len() {
-            component.process_event(&key(KeyCode::Char('j')));
-        }
-
-        component.update(12);
-
-        render_snapshot(
-            "new_issue_component_scrolls_to_add_attachment",
-            60,
-            12,
-            component.create_widget(dispatcher.store()),
-        );
-    }
-
-    #[test]
-    fn y_requests_the_issue_select_popup() {
-        let mut component = NewIssueComponent::new(ProjectId::new(1), None);
-
-        assert_eq!(
-            component.process_event(&key(KeyCode::Char('y'))),
-            Some(EventProcessResult::OpenIssueSelectPopup)
-        );
-    }
-
-    #[test]
-    fn each_component_has_its_own_creation_id() {
-        let first = NewIssueComponent::new(ProjectId::new(1), None);
-        let second = NewIssueComponent::new(ProjectId::new(1), None);
-
-        assert_ne!(first.creation_id(), second.creation_id());
+    fn render_component_snapshot(
+        name: &str,
+        component: &mut NewIssueComponent,
+        store: &Store,
+        height: u16,
+    ) {
+        let area = Rect::new(0, 0, 80, height);
+        component.update(store, area);
+        render_frame_snapshot(name, area.width, area.height, |frame| {
+            component.render(store, frame, frame.area())
+        });
     }
 
     #[test]
     fn snapshot_draft_resolves_names_from_the_store() {
         let dispatcher = loaded_dispatcher();
-        let component = NewIssueComponent::new(ProjectId::new(1), Some(IssueId::new(3)));
+        let mut component = NewIssueComponent::new(ProjectId::new(1), Some(IssueId::new(3)));
         {
             let draft = component.draft();
             let mut draft = draft.borrow_mut();
             draft.subject = "ログイン画面の不具合".to_string();
-            draft.description = "再現手順\n1. ログインする".to_string();
+            draft.description = "## 再現手順\n\n1. **ログイン**する".to_string();
             draft.tracker_id = Some(TrackerId::new(1));
             draft.priority_id = Some(PriorityId::new(3));
             draft.assigned_to_id = Some(UserId::new(1001));
+            draft.start_date = Some(crate::test_support::local_date(2026, 11, 21));
+            draft.done_ratio = Some(30);
             draft.estimated_hours = Some(1.5);
+            draft.attachments = vec![draft_attachment("screen.png")];
         }
 
-        render_snapshot(
+        render_component_snapshot(
             "new_issue_component_resolves_names",
-            60,
-            22,
-            component.create_widget(dispatcher.store()),
+            &mut component,
+            dispatcher.store(),
+            28,
+        );
+    }
+
+    #[test]
+    fn snapshot_draft_scrolls_to_the_focused_add_attachment_row() {
+        let dispatcher = loaded_dispatcher();
+        let store = dispatcher.store();
+        let mut component = NewIssueComponent::new(ProjectId::new(1), Some(IssueId::new(3)));
+        component.draft().borrow_mut().attachments =
+            ["a.png", "b.png", "c.png"].map(draft_attachment).into();
+        // Header(題名・親) -> Property(左カラム6行) -> Body -> 添付ファイル3件 -> 追加行
+        press(&mut component, store, &[KeyCode::Char('j'); 12]);
+
+        render_component_snapshot(
+            "new_issue_component_scrolls_to_add_attachment",
+            &mut component,
+            store,
+            14,
         );
     }
 }

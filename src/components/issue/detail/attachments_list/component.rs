@@ -5,7 +5,9 @@ use crate::stores::{IssueState, Store};
 use crate::vos::IssueId;
 
 use super::focus_state::{EventProcessResult, FocusEvent, FocusState};
-use super::widget::{AttachmentRow, AttachmentsListWidget, UploadingRow, row_count};
+use super::widget::{
+    AttachmentDetails, AttachmentRow, AttachmentsListWidget, UploadingRow, row_count,
+};
 
 pub struct AttachmentsListComponent {
     id: IssueId,
@@ -46,9 +48,11 @@ impl AttachmentsListComponent {
             .iter()
             .map(|attachment| AttachmentRow {
                 filename: &attachment.filename,
-                filesize: attachment.filesize,
-                author: &attachment.author,
-                created_on: attachment.created_on,
+                details: Some(AttachmentDetails {
+                    filesize: attachment.filesize,
+                    author: &attachment.author,
+                    created_on: attachment.created_on,
+                }),
             })
             .collect();
         let uploading = store
