@@ -4,6 +4,7 @@ use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::Line;
 use ratatui::widgets::{Block, BorderType, Borders, Clear, Paragraph, Widget, Wrap};
 
+use crate::components::popup_markdown::popup_markdown;
 use crate::i18n::tr;
 use crate::widgets::VerticalScrollWidget;
 use crate::widgets::theme::{ACCENT, FOCUS_BG};
@@ -241,7 +242,7 @@ fn render_choice(text: &str, area: Rect, buf: &mut Buffer, color: Color, selecte
             area.width,
         );
     }
-    Paragraph::new(tui_markdown::from_str(text))
+    Paragraph::new(tui_markdown::from_str(&popup_markdown(text)))
         .style(style)
         .wrap(Wrap { trim: false })
         .render(area, buf);
@@ -295,7 +296,7 @@ fn markdown_line_count(text: &str, width: u16) -> usize {
     if width == 0 {
         0
     } else {
-        Paragraph::new(tui_markdown::from_str(text)).line_count(width)
+        Paragraph::new(tui_markdown::from_str(&popup_markdown(text))).line_count(width)
     }
 }
 
@@ -318,7 +319,7 @@ fn button_x(button: RemoteJournalConflictButton, width: u16) -> u16 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_support::render_snapshot;
+    use crate::test_support::{find_text, render_snapshot};
 
     #[test]
     fn snapshot_remote_journal_conflict_widget_renders_side_by_side_choices() {
@@ -349,5 +350,21 @@ mod tests {
         );
         assert_eq!(one_line.line_count(80), 8);
         assert!(multi_line.line_count(80) > one_line.line_count(80));
+    }
+
+    #[test]
+    fn render_breaks_line_at_single_newline_in_notes() {
+        let widget = RemoteJournalConflictWidget::new(
+            "first line\nsecond line",
+            "server notes",
+            RemoteJournalConflictChoice::Local,
+        );
+        let area = Rect::new(0, 0, 120, 24);
+        let mut buffer = Buffer::empty(area);
+
+        widget.render(area, &mut buffer);
+
+        let (x, y) = find_text(&buffer, "first line").expect("first line should be rendered");
+        assert_eq!(find_text(&buffer, "second line"), Some((x, y + 1)));
     }
 }

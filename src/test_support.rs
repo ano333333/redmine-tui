@@ -418,6 +418,18 @@ pub fn local_datetime(input: &str) -> DateTime<Local> {
         .with_timezone(&Local)
 }
 
+/// `text`が最初に現れるセルの位置。全角文字を含む行では位置がずれる。
+pub fn find_text(buffer: &Buffer, text: &str) -> Option<(u16, u16)> {
+    let area = buffer.area;
+    (area.y..area.y + area.height).find_map(|y| {
+        let row = (area.x..area.x + area.width)
+            .map(|x| buffer[(x, y)].symbol())
+            .collect::<String>();
+        row.find(text)
+            .map(|byte| (row[..byte].chars().count() as u16 + area.x, y))
+    })
+}
+
 pub fn render_snapshot<W>(name: &str, width: u16, height: u16, widget: W)
 where
     W: Widget,

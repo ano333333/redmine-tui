@@ -4,6 +4,7 @@ use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::Line;
 use ratatui::widgets::{Block, Borders, Paragraph, Widget, Wrap};
 
+use crate::components::popup_markdown::popup_markdown;
 use crate::i18n::tr;
 
 const FOCUS_BG: Color = Color::Rgb(0x1A, 0x33, 0x22);
@@ -340,7 +341,7 @@ fn render_cell(
                 .render(area, buf);
         }
         IssuePropertyConflictValueFormat::Markdown => {
-            Paragraph::new(tui_markdown::from_str(text))
+            Paragraph::new(tui_markdown::from_str(&popup_markdown(text)))
                 .style(style)
                 .wrap(Wrap { trim: false })
                 .render(area, buf);
@@ -424,7 +425,7 @@ fn cell_line_count(
     match value_format {
         IssuePropertyConflictValueFormat::PlainText => Paragraph::new(text).line_count(width),
         IssuePropertyConflictValueFormat::Markdown => {
-            Paragraph::new(tui_markdown::from_str(text)).line_count(width)
+            Paragraph::new(tui_markdown::from_str(&popup_markdown(text))).line_count(width)
         }
     }
 }
@@ -473,7 +474,7 @@ fn button_x(button: IssuePropertyConflictButton, width: u16) -> u16 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_support::render_snapshot;
+    use crate::test_support::{find_text, render_snapshot};
 
     #[test]
     fn snapshot_issue_property_conflict_widget_renders_full_area_with_message_rows_and_buttons() {
@@ -541,5 +542,23 @@ mod tests {
             28,
             IssuePropertyConflictWidget::new(&rows),
         );
+    }
+
+    #[test]
+    fn render_breaks_line_at_single_newline_in_markdown_cell() {
+        let rows = vec![IssuePropertyConflictRow::new_markdown(
+            "説明",
+            "first line\nsecond line",
+            "after",
+            "server",
+            IssuePropertyConflictFocus::Server,
+        )];
+        let area = Rect::new(0, 0, 120, 28);
+        let mut buffer = Buffer::empty(area);
+
+        IssuePropertyConflictWidget::new(&rows).render(area, &mut buffer);
+
+        let (x, y) = find_text(&buffer, "first line").expect("first line should be rendered");
+        assert_eq!(find_text(&buffer, "second line"), Some((x, y + 1)));
     }
 }

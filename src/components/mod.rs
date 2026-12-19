@@ -17,6 +17,7 @@ pub mod issue;
 pub mod issue_property_conflict_popup;
 pub mod issue_select_popup;
 pub mod number_input_popup;
+mod popup_markdown;
 mod property_options;
 pub mod remote_journal_conflict_popup;
 pub mod request_sink;
