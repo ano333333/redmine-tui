@@ -2,7 +2,7 @@
 
 use std::ops::Range;
 
-use pulldown_cmark::{Event, Options, Parser, Tag, TagEnd};
+use pulldown_cmark::{Event, LinkType, Options, Parser, Tag, TagEnd};
 
 /// 本文の一部。
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -17,10 +17,13 @@ pub enum RedmineBlock {
     },
 }
 
-/// tui-markdownと同じ拡張で`markdown`を解析し、最上位の段落のうち画像1つだけからなるものを画像のブロックにする。
+/// `markdown`を解析し、最上位の段落のうち画像1つだけからなるものを画像のブロックにする。
 ///
 /// 文中の画像、リストや引用の中の画像、コードブロックの中の記法は文章に残す。空白だけの文章は返さない。
+/// 文章と画像の`source`は、`\r`を除き、段落の中の1つだけの改行をhard breakに、コードの外の`$`を`\$`に書き換えた後のMarkdown。
 pub fn parse(markdown: &str) -> Vec<RedmineBlock> {
+    let markdown = with_hard_breaks(markdown);
+    let markdown = markdown.as_str();
     let mut blocks = Vec::new();
     let mut text_start = 0;
     for (range, alt, dest) in standalone_images(markdown) {
@@ -34,6 +37,53 @@ pub fn parse(markdown: &str) -> Vec<RedmineBlock> {
     }
     push_text(&mut blocks, &markdown[text_start..]);
     blocks
+}
+
+/// soft breakの改行の前に空白2つを足してhard breakにし、コードの外の`$`をエスケープする。
+fn with_hard_breaks(markdown: &str) -> String {
+    // Redmineは`common_mark_enable_hardbreaks`が既定でtrueのため、段落の中の1つだけの改行を`<br>`で描く。
+    // tui-markdownはsoft breakを空白で描くので、Redmineと同じ行の分け方になるようMarkdownの側で書き換える。
+    // Redmineは解析の前に`\r`を除く。
+    let markdown = markdown.replace('\r', "");
+    let mut rewritten = String::with_capacity(markdown.len());
+    let mut copied = 0;
+    // コードブロックと自動リンクの中では`\`がエスケープにならないため、`$`を書き換えない。
+    let mut in_literal = false;
+    // Redmineは数式の拡張を使わないため、`$`を文字として解析する。
+    // tui-markdownは`$…$`を数式として描き、間の改行を落とすので、`$`をエスケープして文字のまま渡す。
+    let options = parse_options().difference(Options::ENABLE_MATH);
+    for (event, range) in Parser::new_ext(&markdown, options).into_offset_iter() {
+        match event {
+            Event::Start(Tag::CodeBlock(_))
+            | Event::Start(Tag::Link {
+                link_type: LinkType::Autolink | LinkType::Email,
+                ..
+            }) => in_literal = true,
+            Event::End(TagEnd::CodeBlock | TagEnd::Link) => in_literal = false,
+            Event::SoftBreak => {
+                if let Some(offset) = markdown[range.clone()].find('\n') {
+                    let newline = range.start + offset;
+                    rewritten.push_str(&markdown[copied..newline]);
+                    rewritten.push_str("  ");
+                    copied = newline;
+                }
+            }
+            Event::Text(_) if !in_literal => {
+                for (offset, _) in markdown[range.clone()].match_indices('$') {
+                    let dollar = range.start + offset;
+                    if markdown[..dollar].ends_with('\\') {
+                        continue;
+                    }
+                    rewritten.push_str(&markdown[copied..dollar]);
+                    rewritten.push('\\');
+                    copied = dollar;
+                }
+            }
+            _ => {}
+        }
+    }
+    rewritten.push_str(&markdown[copied..]);
+    rewritten
 }
 
 fn push_text(blocks: &mut Vec<RedmineBlock>, text: &str) {
@@ -160,6 +210,90 @@ mod tests {
 
     fn text(text: &str) -> RedmineBlock {
         RedmineBlock::Text(text.to_string())
+    }
+
+    #[test]
+    fn single_newline_in_a_paragraph_becomes_a_hard_break() {
+        assert_eq!(parse("line1\nline2"), vec![text("line1  \nline2")]);
+    }
+
+    #[test]
+    fn single_newline_in_a_list_item_becomes_a_hard_break() {
+        assert_eq!(parse("- line1\n  line2"), vec![text("- line1  \n  line2")]);
+    }
+
+    #[test]
+    fn single_newline_in_a_blockquote_becomes_a_hard_break() {
+        assert_eq!(parse("> line1\n> line2"), vec![text("> line1  \n> line2")]);
+    }
+
+    #[test]
+    fn newline_in_a_fenced_code_block_is_unchanged() {
+        let markdown = "```\nline1\nline2\n```";
+
+        assert_eq!(parse(markdown), vec![text(markdown)]);
+    }
+
+    #[test]
+    fn newline_in_an_html_block_is_unchanged() {
+        let markdown = "<div>\nline1\nline2\n</div>";
+
+        assert_eq!(parse(markdown), vec![text(markdown)]);
+    }
+
+    #[test]
+    fn two_space_hard_break_is_not_doubled() {
+        let markdown = "line1  \nline2";
+
+        assert_eq!(parse(markdown), vec![text(markdown)]);
+    }
+
+    #[test]
+    fn backslash_hard_break_is_not_doubled() {
+        let markdown = "line1\\\nline2";
+
+        assert_eq!(parse(markdown), vec![text(markdown)]);
+    }
+
+    #[test]
+    fn carriage_return_is_removed_before_the_hard_break() {
+        assert_eq!(parse("line1\r\nline2"), vec![text("line1  \nline2")]);
+    }
+
+    #[test]
+    fn blank_line_between_paragraphs_is_unchanged() {
+        let markdown = "para1\n\npara2";
+
+        assert_eq!(parse(markdown), vec![text(markdown)]);
+    }
+
+    #[test]
+    fn newline_between_dollar_signs_becomes_a_hard_break() {
+        assert_eq!(
+            parse("US$5 and\nEUR$6"),
+            vec![text("US\\$5 and  \nEUR\\$6")]
+        );
+    }
+
+    #[test]
+    fn dollar_sign_in_code_is_not_escaped() {
+        let markdown = "`$a$`\n\n```\n$b$\n```";
+
+        assert_eq!(parse(markdown), vec![text(markdown)]);
+    }
+
+    #[test]
+    fn dollar_sign_in_an_autolink_is_not_escaped() {
+        let markdown = "<https://example.com/$a>";
+
+        assert_eq!(parse(markdown), vec![text(markdown)]);
+    }
+
+    #[test]
+    fn escaped_dollar_sign_is_not_escaped_twice() {
+        let markdown = "\\$5";
+
+        assert_eq!(parse(markdown), vec![text(markdown)]);
     }
 
     #[test]

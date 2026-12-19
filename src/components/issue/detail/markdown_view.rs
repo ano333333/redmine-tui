@@ -347,6 +347,15 @@ mod tests {
     }
 
     #[test]
+    fn single_newline_in_a_paragraph_starts_a_new_row() {
+        let mut view = MarkdownView::new();
+
+        view.update(40, "line1\nline2", &MarkdownImages::none());
+
+        assert_eq!(lines(&view), vec!["line1", "line2"]);
+    }
+
+    #[test]
     fn ready_image_leaves_its_rows_empty_between_the_text() {
         let store = ready_store(40, 40);
         let attachments = attachments();
