@@ -10,7 +10,6 @@ use super::{DetailHeader, IssueRow, IssueSelectPopup, WAIT_TIMEOUT};
 const MAX_FOCUS_STEPS: usize = 200;
 
 pub enum Move {
-    #[expect(dead_code, reason = "上へ進むシナリオはまだ移していない")]
     Up,
     Down,
     #[expect(dead_code, reason = "左へ進むシナリオはまだ移していない")]
@@ -36,6 +35,7 @@ pub trait Operation {
 
 pub struct Activate;
 pub struct Close;
+pub struct Edit;
 pub struct OpenIssueSelect;
 
 impl Operation for Activate {
@@ -44,6 +44,10 @@ impl Operation for Activate {
 
 impl Operation for Close {
     const KEY: &'static str = "q";
+}
+
+impl Operation for Edit {
+    const KEY: &'static str = "e";
 }
 
 impl Operation for OpenIssueSelect {
@@ -56,6 +60,8 @@ pub trait UiOperations {
     /// `direction` のキーだけを、`target` がフォーカスされるまで1歩ずつ押す。
     fn focus<L: Locator>(&mut self, target: L, direction: Move);
     fn perform<O: Operation>(&mut self, operation: O);
+    /// 入力欄へ `text` をそのまま送る。キー名としては解釈しない。
+    fn type_text(&mut self, text: &str);
     /// フォーカス中の Issue 列で `row` まで `direction` に進んで開き、popup が閉じて詳細の題名に `row` の番号が出るまで待つ。
     fn open_issue(&mut self, row: IssueRow, direction: Move);
 }
@@ -85,6 +91,10 @@ impl UiOperations for Ui {
 
     fn perform<O: Operation>(&mut self, _operation: O) {
         self.press_key(O::KEY);
+    }
+
+    fn type_text(&mut self, text: &str) {
+        self.write_text(text);
     }
 
     fn open_issue(&mut self, row: IssueRow, direction: Move) {

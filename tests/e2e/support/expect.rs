@@ -54,6 +54,14 @@ impl<L: Locator> Expectation<'_, L> {
         );
     }
 
+    /// 一致がちょうど1件で、その `text` が `value` と完全に一致する。
+    pub fn to_have_value(self, value: &str) {
+        self.wait(
+            &format!("to have the value {value:?}"),
+            |elements| matches!(elements, [element] if element.text == value),
+        );
+    }
+
     fn wait(self, condition: &str, satisfied: impl Fn(&[Element]) -> bool) {
         let deadline = Instant::now() + WAIT_TIMEOUT;
         loop {

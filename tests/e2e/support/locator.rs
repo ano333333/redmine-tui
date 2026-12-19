@@ -74,6 +74,53 @@ impl Screen {
         FocusSignature { rows }
     }
 
+    /// 閉じた罫線の箱のうち、ほかの箱の内側にない外側の箱。入力欄やボタンの箱は、それを囲む箱があるので含まない。
+    ///
+    /// FIXME: 通知が popup の辺や角に重なると、popup が閉じた箱に見えず枠として見つからない。今のテストには通知と popup が同時に出るシナリオがない。そのシナリオを移すときに、通知の枠の中のセルを辺の判定から除く。
+    ///
+    /// 背後の全角文字が popup の左右の辺にまたがる行では辺が描かれず、同じく枠として見つからない。E2E は英語で動かすので、日本語表示のテストを足すまでは起きない。
+    pub fn frames(&self) -> Vec<Frame> {
+        let boxes: Vec<Region> = (0..self.rows())
+            .flat_map(|row| (0..self.cols()).map(move |col| (row, col)))
+            .filter_map(|(row, col)| self.box_at(row, col))
+            .collect();
+        boxes
+            .iter()
+            .filter(|inner| {
+                !boxes
+                    .iter()
+                    .any(|outer| outer != *inner && outer.encloses(inner))
+            })
+            .map(|region| Frame {
+                title: self.frame_title(region),
+                region: *region,
+            })
+            .collect()
+    }
+
+    /// 左上の角 `┌` が `top` 行 `left` 列にある罫線の箱を、枠線を含めて返す。四隅がそろい、左右の辺が途切れていないものだけを箱とみなす。
+    fn box_at(&self, top: u16, left: u16) -> Option<Region> {
+        if self.cell_text(top, left) != "┌" {
+            return None;
+        }
+        let right = (left + 1..self.cols()).find(|&col| self.cell_text(top, col) == "┐")?;
+        let bottom = (top + 1..self.rows()).find(|&row| self.cell_text(row, left) == "└")?;
+        let sides_are_closed = self.cell_text(bottom, right) == "┘"
+            && (top + 1..bottom)
+                .all(|row| self.cell_text(row, left) == "│" && self.cell_text(row, right) == "│");
+        sides_are_closed.then(|| Region::new(left, top, right - left + 1, bottom - top + 1))
+    }
+
+    /// 上の辺の角と角の間から、罫線と前後の空白を除いた文字列。全角文字の後半のセルは文字を持たないので、セルの位置どおりに読める。
+    fn frame_title(&self, region: &Region) -> Option<String> {
+        let top_edge = Region::new(region.col + 1, region.row, region.width - 2, 1);
+        let title = self
+            .text_in_region(&top_edge)
+            .trim_matches(|c: char| c == '─' || c.is_whitespace())
+            .to_string();
+        (!title.is_empty()).then_some(title)
+    }
+
     pub fn has_bg_in(&self, region: &Region, color: CellColor) -> bool {
         (region.row..region.bottom().min(self.rows())).any(|row| {
             (region.col..region.right().min(self.cols()))
@@ -106,6 +153,30 @@ impl FocusSignature {
             .map(|focused| format!("- row {}: {:?}", focused.row, focused.text))
             .collect::<Vec<_>>()
             .join("\n")
+    }
+}
+
+/// 閉じた罫線の箱。タイトルのある箱は popup の枠、タイトルのない箱は通知の枠として扱う。
+pub struct Frame {
+    /// 枠線を含む。
+    pub region: Region,
+    pub title: Option<String>,
+}
+
+impl Frame {
+    /// 枠線の内側。
+    pub fn inner(&self) -> Region {
+        let region = &self.region;
+        Region::new(
+            region.col + 1,
+            region.row + 1,
+            region.width - 2,
+            region.height - 2,
+        )
+    }
+
+    pub fn is_popup(&self) -> bool {
+        self.title.is_some()
     }
 }
 

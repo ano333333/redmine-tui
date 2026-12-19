@@ -9,11 +9,15 @@ mod expect;
 mod issue_select;
 mod locator;
 mod operations;
+mod popup;
+mod toast;
 mod ui;
 
-pub use detail::DetailHeader;
+pub use detail::{DetailHeader, PropertyField};
 pub use issue_select::{IssueRow, IssueSelectPopup, Preview};
-pub use operations::{Activate, Close, Move, OpenIssueSelect, UiOperations};
+pub use operations::{Activate, Close, Edit, Move, OpenIssueSelect, UiOperations};
+pub use popup::{Popup, SelectOption};
+pub use toast::Toast;
 pub use ui::Ui;
 
 const BASE_URL_ENV: &str = "REDMINE_TUI_TEST_BASE_URL";

@@ -26,6 +26,12 @@ impl Ui {
         Screen::new(self.session.capture_frame())
     }
 
+    pub(super) fn write_text(&mut self, text: &str) {
+        self.session
+            .write_bytes(text.as_bytes())
+            .unwrap_or_else(|error| panic!("failed to type {text:?}: {error}"));
+    }
+
     pub(super) fn press_key(&mut self, key: &str) {
         self.session
             .press_key(key)
