@@ -7,9 +7,9 @@ use ratatui::layout::{Position, Rect};
 use ratatui::style::Modifier;
 
 use crate::components::issue::IssueComponent;
+use crate::components::issue::NewIssueComponent;
 use crate::components::issue_property_conflict_popup::IssuePropertyConflictComponent;
 use crate::components::issue_select_popup::component::IssueSelectPopupComponent;
-use crate::components::new_issue::NewIssueComponent;
 use crate::components::remote_journal_conflict_popup::RemoteJournalConflictComponent;
 use crate::components::{
     ComponentRequest, EditorIntent, EditorTarget, NavigationRequest, RequestSink, ToastRequest,

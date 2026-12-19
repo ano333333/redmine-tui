@@ -7,14 +7,14 @@ use ratatui::{
 };
 
 use crate::{
-    components::{ComponentRequest, NavigationRequest, new_issue::NewIssueComponent},
+    components::{ComponentRequest, NavigationRequest},
     platform::input::{InputEvent, KeyCode},
     stores::{Dispatcher, IssueFetchState, Store},
     usecases::UsecaseRequest,
     vos::{IssueId, ProjectId},
 };
 
-use super::{IssueWidget, detail::IssueDetailComponent};
+use super::{IssueWidget, NewIssueComponent, detail::IssueDetailComponent};
 
 /// Issueの画面。取得するIssueか、作成前の下書きを表示する。
 pub struct IssueComponent {
