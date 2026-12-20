@@ -7,6 +7,7 @@ use ratatui::style::{Modifier, Style};
 use ratatui::text::Line;
 use ratatui::widgets::{Block, Borders, Clear, Paragraph, Widget, Wrap};
 
+use crate::components::popup_markdown::popup_markdown;
 use crate::i18n::tr;
 use crate::vos::{IssueId, ProjectId};
 use crate::widgets::theme::{ACCENT, BADGE_BG, FOCUS_BG, MUTED, SECTION_BAR, TIMELINE_FG};
@@ -446,7 +447,8 @@ fn render_markdown_in_buffer(width: u16, text: &str) -> Buffer {
         return Buffer::empty(Rect::new(0, 0, 0, 0));
     }
 
-    let paragraph = Paragraph::new(tui_markdown::from_str(text)).wrap(Wrap { trim: true });
+    let markdown = popup_markdown(text);
+    let paragraph = Paragraph::new(tui_markdown::from_str(&markdown)).wrap(Wrap { trim: true });
     render_paragraph_in_buffer(paragraph, width)
 }
 
@@ -477,7 +479,7 @@ fn copy_buffer(src: &Buffer, dst_area: Rect, dst: &mut Buffer, height: u16) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_support::render_snapshot;
+    use crate::test_support::{find_text, render_snapshot};
     use ratatui::style::Modifier;
 
     fn projects() -> Vec<IssueSelectPopupProject> {
@@ -832,5 +834,34 @@ mod tests {
         let area = IssueSelectPopupWidget::popup_area(area);
         let inner = Block::default().borders(Borders::ALL).inner(area);
         split_columns(inner)[0]
+    }
+
+    #[test]
+    fn render_breaks_line_at_single_newline_in_issue_preview_body() {
+        let projects = vec![IssueSelectPopupProject::new(1, "redmine-tui")];
+        let issues = vec![IssueSelectPopupIssue::new(1, 101, "Preview", "")];
+        let description = "first line\nsecond line".to_string();
+        let area = Rect::new(0, 0, 80, 20);
+        let mut state = IssueSelectPopupWidgetState::new();
+        state.update(
+            IssueSelectPopupWidget::preview_width(area),
+            &issues[0],
+            &description,
+        );
+        let widget = IssueSelectPopupWidget::new(
+            &projects,
+            &issues,
+            0,
+            0,
+            IssueSelectPopupFocusColumn::Issue,
+            &state,
+            IssueSelectPopupIssueColumnState::Loaded,
+        );
+        let mut buffer = Buffer::empty(area);
+
+        Widget::render(widget, area, &mut buffer);
+
+        let (x, y) = find_text(&buffer, "first line").expect("first line should be rendered");
+        assert_eq!(find_text(&buffer, "second line"), Some((x, y + 1)));
     }
 }

@@ -4,9 +4,15 @@ use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::Line;
 use ratatui::widgets::{Block, Borders, Paragraph, Widget, Wrap};
 
+use crate::components::popup_markdown::popup_markdown;
 use crate::i18n::tr;
 
 const FOCUS_BG: Color = Color::Rgb(0x1A, 0x33, 0x22);
+
+/// 描画と行数の計算で同じ折り返しを使うため、説明文の`Paragraph`はここで作る。
+fn message_paragraph() -> Paragraph<'static> {
+    Paragraph::new(message()).wrap(Wrap { trim: false })
+}
 
 fn message() -> String {
     tr!("property-conflict-message")
@@ -136,7 +142,7 @@ impl<'a> IssuePropertyConflictWidget<'a> {
             return 0;
         }
 
-        let message_line_count = Paragraph::new(message()).line_count(width);
+        let message_line_count = message_paragraph().line_count(width);
         let row_line_count = self
             .rows
             .iter()
@@ -188,7 +194,7 @@ impl<'a> IssuePropertyConflictWidget<'a> {
             .take(row_index)
             .map(|row| row_line_count(row, width))
             .sum::<usize>();
-        Paragraph::new(message())
+        message_paragraph()
             .line_count(width)
             .saturating_add(1)
             .saturating_add(1)
@@ -202,7 +208,7 @@ impl Widget for IssuePropertyConflictWidget<'_> {
             return;
         }
 
-        let message_line_count = Paragraph::new(message()).line_count(area.width) as u16;
+        let message_line_count = message_paragraph().line_count(area.width) as u16;
         let mut row_constraints = Vec::with_capacity(self.rows.len() + 5);
         row_constraints.push(Constraint::Length(message_line_count));
         row_constraints.push(Constraint::Length(1));
@@ -219,9 +225,7 @@ impl Widget for IssuePropertyConflictWidget<'_> {
             .constraints(row_constraints)
             .split(area);
 
-        Paragraph::new(message())
-            .wrap(Wrap { trim: false })
-            .render(row_areas[0], buf);
+        message_paragraph().render(row_areas[0], buf);
 
         render_header(row_areas[2], buf);
 
@@ -340,7 +344,7 @@ fn render_cell(
                 .render(area, buf);
         }
         IssuePropertyConflictValueFormat::Markdown => {
-            Paragraph::new(tui_markdown::from_str(text))
+            Paragraph::new(tui_markdown::from_str(&popup_markdown(text)))
                 .style(style)
                 .wrap(Wrap { trim: false })
                 .render(area, buf);
@@ -422,9 +426,13 @@ fn cell_line_count(
     }
 
     match value_format {
-        IssuePropertyConflictValueFormat::PlainText => Paragraph::new(text).line_count(width),
+        IssuePropertyConflictValueFormat::PlainText => Paragraph::new(text)
+            .wrap(Wrap { trim: false })
+            .line_count(width),
         IssuePropertyConflictValueFormat::Markdown => {
-            Paragraph::new(tui_markdown::from_str(text)).line_count(width)
+            Paragraph::new(tui_markdown::from_str(&popup_markdown(text)))
+                .wrap(Wrap { trim: false })
+                .line_count(width)
         }
     }
 }
@@ -473,7 +481,7 @@ fn button_x(button: IssuePropertyConflictButton, width: u16) -> u16 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_support::render_snapshot;
+    use crate::test_support::{find_text, render_snapshot};
 
     #[test]
     fn snapshot_issue_property_conflict_widget_renders_full_area_with_message_rows_and_buttons() {
@@ -541,5 +549,79 @@ mod tests {
             28,
             IssuePropertyConflictWidget::new(&rows),
         );
+    }
+
+    #[test]
+    fn render_breaks_line_at_single_newline_in_markdown_cell() {
+        let rows = vec![IssuePropertyConflictRow::new_markdown(
+            "説明",
+            "first line\nsecond line",
+            "after",
+            "server",
+            IssuePropertyConflictFocus::Server,
+        )];
+        let area = Rect::new(0, 0, 120, 28);
+        let mut buffer = Buffer::empty(area);
+
+        IssuePropertyConflictWidget::new(&rows).render(area, &mut buffer);
+
+        let (x, y) = find_text(&buffer, "first line").expect("first line should be rendered");
+        assert_eq!(find_text(&buffer, "second line"), Some((x, y + 1)));
+    }
+
+    /// 列幅より長く、折り返すと複数行になる値。末尾の`TAIL`が描かれていれば、折り返した行も切れていない。
+    const LONG_VALUE: &str =
+        "word word word word word word word word word word word word word word TAIL";
+
+    #[test]
+    fn long_markdown_cell_is_rendered_to_its_last_wrapped_line() {
+        let rows = vec![IssuePropertyConflictRow::new_markdown(
+            "説明",
+            "before",
+            "after",
+            LONG_VALUE,
+            IssuePropertyConflictFocus::Server,
+        )];
+        let area = Rect::new(0, 0, 80, 28);
+        let mut buffer = Buffer::empty(area);
+
+        IssuePropertyConflictWidget::new(&rows).render(area, &mut buffer);
+
+        assert!(find_text(&buffer, "TAIL").is_some());
+    }
+
+    #[test]
+    fn long_plain_text_cell_is_rendered_to_its_last_wrapped_line() {
+        let rows = vec![IssuePropertyConflictRow::new(
+            "題名",
+            "before",
+            "after",
+            LONG_VALUE,
+            IssuePropertyConflictFocus::Server,
+        )];
+        let area = Rect::new(0, 0, 80, 28);
+        let mut buffer = Buffer::empty(area);
+
+        IssuePropertyConflictWidget::new(&rows).render(area, &mut buffer);
+
+        assert!(find_text(&buffer, "TAIL").is_some());
+    }
+
+    #[test]
+    fn message_narrower_than_the_width_is_rendered_to_its_last_wrapped_line() {
+        let rows = vec![IssuePropertyConflictRow::new(
+            "題名",
+            "before",
+            "after",
+            "server",
+            IssuePropertyConflictFocus::Server,
+        )];
+        let area = Rect::new(0, 0, 30, 28);
+        let mut buffer = Buffer::empty(area);
+
+        IssuePropertyConflictWidget::new(&rows).render(area, &mut buffer);
+
+        // 英語の説明文の末尾の語。
+        assert!(find_text(&buffer, "keep.").is_some());
     }
 }
