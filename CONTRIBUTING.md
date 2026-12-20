@@ -78,6 +78,8 @@ cargo xtask check-test-rules
 
 The check scans Rust files under `src/`, `xtask/src/`, and `crates/fixture-data/src/`. A string literal with a `datas` path component fails the check. Production code in the sample image loader and Redmine seeder can reference those paths. The check skips Redmine container tests, E2E tests, and dedicated checks marked with `#[ignore = "fixture consistency"]`.
 
+The E2E scenario files directly under `tests/e2e/` are checked separately, excluding `tests/e2e/support/`. Using `testty` or low-level PTY calls, or calling an operation inside a loop, fails the check. Operations are the trait methods in `tests/e2e/support/operations.rs`. The rules themselves are in [tests/e2e/AGENTS.md](tests/e2e/AGENTS.md).
+
 The assertion check applies to code marked with `#[test]`, `#[tokio::test]`, or `#[cfg(test)]` and files or directories named `tests`, `*_tests`, or `*test_support`. The check warns when the second argument to `assert_eq!` or `assert_ne!` is a lowercase variable or a field, index, or method access on that variable. Warnings do not fail CI. The check does not expand macros or trace data flow. Review test-only accessors and tests of type guarantees manually.
 
 After changing design documents (`docs/architecture` and `docs/adrs/`), run the same check as CI.

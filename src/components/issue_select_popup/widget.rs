@@ -228,6 +228,8 @@ fn render_issue_select_popup(widget: IssueSelectPopupWidget<'_>, area: Rect, buf
 
     let block = Block::default()
         .borders(Borders::ALL)
+        .title(format!(" {} ", tr!("issue-select-title")))
+        .title_style(Style::default().fg(ACCENT).add_modifier(Modifier::BOLD))
         .border_style(Style::default().fg(TIMELINE_FG));
     let inner = block.inner(area);
     block.render(area, buf);

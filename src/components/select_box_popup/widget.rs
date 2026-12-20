@@ -8,13 +8,15 @@ use crate::i18n::tr;
 use crate::widgets::theme::{ACCENT, FOCUS_BG, MUTED};
 
 pub struct SelectBoxPopupWidget<'a> {
+    title: &'a str,
     pub items: &'a [String],
     pub focused_index: usize,
 }
 
 impl<'a> SelectBoxPopupWidget<'a> {
-    pub fn new(items: &'a [String], focused_index: usize) -> Self {
+    pub fn new(title: &'a str, items: &'a [String], focused_index: usize) -> Self {
         Self {
+            title,
             items,
             focused_index,
         }
@@ -40,9 +42,16 @@ impl Widget for SelectBoxPopupWidget<'_> {
 
         Clear.render(area, buf);
 
-        let block = Block::default().borders(Borders::ALL).title_bottom(
-            Line::from(format!(" {} ", tr!("select-box-hint"))).style(Style::default().fg(MUTED)),
-        );
+        let block = Block::default()
+            .borders(Borders::ALL)
+            .title(
+                Line::from(format!(" {} ", self.title))
+                    .style(Style::default().fg(ACCENT).add_modifier(Modifier::BOLD)),
+            )
+            .title_bottom(
+                Line::from(format!(" {} ", tr!("select-box-hint")))
+                    .style(Style::default().fg(MUTED)),
+            );
         let inner = block.inner(area);
         block.render(area, buf);
 
@@ -111,7 +120,7 @@ mod tests {
             "select_box_popup_focus_and_clip",
             40,
             12,
-            SelectBoxPopupWidget::new(&items, 2),
+            SelectBoxPopupWidget::new("Status", &items, 2),
         );
     }
 }

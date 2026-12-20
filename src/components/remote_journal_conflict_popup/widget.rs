@@ -64,7 +64,10 @@ impl Widget for RemoteJournalConflictPopupWidget<'_> {
             return;
         }
         Clear.render(popup_area, buf);
-        let block = Block::default().borders(Borders::ALL);
+        let block = Block::default()
+            .borders(Borders::ALL)
+            .title(format!(" {} ", tr!("journal-conflict-title")))
+            .title_style(Style::default().fg(ACCENT).add_modifier(Modifier::BOLD));
         let content_area = block.inner(popup_area);
         block.render(popup_area, buf);
         self.content.render(content_area, buf);

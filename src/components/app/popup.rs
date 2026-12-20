@@ -102,7 +102,12 @@ impl AppComponent<'_> {
                 include_none,
                 target,
             } => PopupComponent::SelectBox(
-                SelectBoxPopupComponent::new(items, focused_index, include_none),
+                SelectBoxPopupComponent::new(
+                    super::selection::selection_title(target),
+                    items,
+                    focused_index,
+                    include_none,
+                ),
                 target,
             ),
             PopupRequest::DatePicker {

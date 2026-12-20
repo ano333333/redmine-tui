@@ -1,12 +1,7 @@
 use crate::support::{
-    FakeEditor, open_issue_from_initial_popup, redmine_get_json, reseed_redmine, spawn_app,
-    wait_for_redmine, wait_for_text, wait_until,
+    Activate, AddRow, DetailHeader, Edit, FakeEditor, IssueRow, Move, NewIssue, ProjectRow, Toast,
+    UiOperations, Upload, redmine_get_json, reseed_redmine, spawn_app, wait_for_redmine,
 };
-
-/// 新規作成画面のヒント行。作成画面が閉じたことは、これが画面から消えたことで判定する。
-const NEW_ISSUE_HINT: &str = "Ctrl+S: create";
-// Issue 4の詳細で子Issueの追加行へ移るjの回数。editing.rsのLocal Journal作成ボタンの1つ手前。
-const J_PRESSES_TO_ISSUE_4_ADD_CHILD_ROW: usize = 12;
 
 // Scenario: Issue選択popupからIssueを新規作成すると、作成したIssueの詳細が開く
 #[test]
@@ -14,21 +9,21 @@ fn creating_an_issue_from_the_issue_select_popup_opens_the_created_issue() {
     // Given Issue選択popupでSample Projectにフォーカスしている
     reseed_redmine();
     let editor = FakeEditor::new("create_issue");
-    let mut session = editor.spawn_app("e2e created issue");
-    wait_for_text(&mut session, "issue2");
+    let mut ui = editor.spawn_app("e2e created issue");
+    ui.expect(IssueRow::id(2)).to_be_visible();
+    ui.expect(ProjectRow("Sample Project")).to_be_focused();
 
-    // When nで新規作成を開き、題名の行でeを押してeditorで入力し、ctrl+sで作成する
-    session.press_key("n").expect("failed to press n");
-    wait_for_text(&mut session, NEW_ISSUE_HINT);
-    session.press_key("e").expect("failed to press e");
-    assert_eq!(editor.finish_editing(&mut session), "");
-    wait_for_text(&mut session, "e2e created issue");
-    session.press_key("ctrl+s").expect("failed to press ctrl+s");
+    // When 新規作成を開き、題名の行でeditorを開いて入力し、作成する
+    ui.perform(NewIssue);
+    ui.expect(DetailHeader::draft()).to_be_visible();
+    ui.perform(Edit);
+    assert_eq!(ui.finish_editing(&editor), "");
+    ui.perform(Upload);
 
     // Then 新規作成画面が閉じて作成したIssueの詳細が開き、RedmineにIssueが作られている
-    wait_until(&mut session, "opening the created issue", |frame| {
-        frame.contains("e2e created issue") && !frame.contains(NEW_ISSUE_HINT)
-    });
+    ui.expect(DetailHeader::draft()).to_be_hidden();
+    ui.expect(DetailHeader::any())
+        .to_contain_text("e2e created issue");
     let issues = redmine_get_json("/issues.json?project_id=1&status_id=*");
     assert!(
         issues["issues"]
@@ -46,24 +41,21 @@ fn creating_a_child_from_the_children_list_creates_it_under_the_parent() {
     // Given Issue 4の詳細で子Issueの追加行にフォーカスしている
     reseed_redmine();
     let editor = FakeEditor::new("create_child_issue");
-    let mut session = editor.spawn_app("e2e created child");
-    open_issue_from_initial_popup(&mut session, 0);
-    for _ in 0..J_PRESSES_TO_ISSUE_4_ADD_CHILD_ROW {
-        session.press_key("j").expect("failed to press j");
-    }
+    let mut ui = editor.spawn_app("e2e created child");
+    ui.open_issue_at_startup(IssueRow::id(4), Move::Down);
+    ui.focus(AddRow("Subtasks"), Move::Down);
 
-    // When Enterで子の新規作成を開き、題名の行でeを押してeditorで入力し、ctrl+sで作成する
-    session.press_key("Enter").expect("failed to press Enter");
-    wait_for_text(&mut session, "#4 issue4");
-    session.press_key("e").expect("failed to press e");
-    editor.finish_editing(&mut session);
-    wait_for_text(&mut session, "e2e created child");
-    session.press_key("ctrl+s").expect("failed to press ctrl+s");
+    // When 追加行で子の新規作成を開き、題名の行でeditorを開いて入力し、作成する
+    ui.perform(Activate);
+    ui.expect(DetailHeader::draft()).to_be_visible();
+    ui.perform(Edit);
+    ui.finish_editing(&editor);
+    ui.perform(Upload);
 
     // Then 作成した子の詳細が開き、RedmineではIssue 4の子になっている
-    wait_until(&mut session, "opening the created child", |frame| {
-        frame.contains("e2e created child") && !frame.contains(NEW_ISSUE_HINT)
-    });
+    ui.expect(DetailHeader::draft()).to_be_hidden();
+    ui.expect(DetailHeader::any())
+        .to_contain_text("e2e created child");
     wait_for_redmine(
         "/issues/4.json?include=children",
         "creating the child under issue 4",
@@ -84,15 +76,16 @@ fn creating_a_child_from_the_children_list_creates_it_under_the_parent() {
 fn creating_a_draft_without_subject_tells_that_the_subject_is_required() {
     // Given Issue選択popupから新規作成を開いている
     reseed_redmine();
-    let mut session = spawn_app();
-    wait_for_text(&mut session, "issue2");
-    session.press_key("n").expect("failed to press n");
-    wait_for_text(&mut session, NEW_ISSUE_HINT);
+    let mut ui = spawn_app();
+    ui.expect(IssueRow::id(2)).to_be_visible();
+    ui.perform(NewIssue);
+    ui.expect(DetailHeader::draft()).to_be_visible();
 
-    // When 題名を入力せずにctrl+sを押す
-    session.press_key("ctrl+s").expect("failed to press ctrl+s");
+    // When 題名を入力せずに作成する
+    ui.perform(Upload);
 
     // Then 題名が必要なことが通知され、新規作成画面のままである
-    let frame = wait_for_text(&mut session, "Enter a subject");
-    assert!(frame.contains(NEW_ISSUE_HINT));
+    ui.expect(Toast("Enter a subject before creating the issue"))
+        .to_be_visible();
+    ui.expect(DetailHeader::draft()).to_be_visible();
 }

@@ -10,7 +10,8 @@ use crate::widgets::{VerticalScrollWidget, VerticalScrollWidgetState};
 
 use super::focus_state::{EventProcessResult as RawEventProcessResult, FocusState, FocusTarget};
 use super::widget::{
-    IssuePropertyConflictFocus, IssuePropertyConflictRow, IssuePropertyConflictWidget,
+    IssuePropertyConflictFocus, IssuePropertyConflictPopupWidget, IssuePropertyConflictRow,
+    IssuePropertyConflictWidget,
 };
 
 pub struct IssuePropertyConflictComponent {
@@ -44,8 +45,10 @@ impl IssuePropertyConflictComponent {
 
     /// 描画領域に合わせてスクロール状態を更新する。
     pub fn update(&mut self, area: Rect) {
-        let cursor = self.cursor_global_position(area.width);
-        self.vertical_scroll_state.update(cursor, area.height);
+        let content_area = IssuePropertyConflictPopupWidget::content_area(area);
+        let cursor = self.cursor_global_position(content_area.width);
+        self.vertical_scroll_state
+            .update(cursor, content_area.height);
     }
 
     pub fn issue_id(&self) -> IssueId {
@@ -77,26 +80,30 @@ impl IssuePropertyConflictComponent {
     }
 
     /// 現在の状態を反映したWidgetを作成する。
-    pub fn create_widget(&self, area: Rect) -> VerticalScrollWidget<'_> {
+    pub fn create_widget(&self, area: Rect) -> IssuePropertyConflictPopupWidget<'_> {
+        let content_area = IssuePropertyConflictPopupWidget::content_area(area);
         let rows = self.widget_rows();
         let widget = IssuePropertyConflictWidget::new(&rows)
             .with_focused_button(self.focus_state.focused_button());
-        let line_count = widget.line_count(area.width) as u16;
+        let line_count = widget.line_count(content_area.width) as u16;
         let mut scroll_widget = VerticalScrollWidget::new(
             &self.vertical_scroll_state,
-            Size::new(area.width, area.height),
+            Size::new(content_area.width, content_area.height),
         );
         scroll_widget.render_widget(widget, line_count);
-        scroll_widget
+        IssuePropertyConflictPopupWidget::new(scroll_widget)
     }
 
     /// スクロール適用後の画面上カーソル位置を返す。
     pub fn cursor_position(&self, area: Rect) -> Option<Position> {
-        let cursor = self.cursor_global_position(area.width);
+        let content_area = IssuePropertyConflictPopupWidget::content_area(area);
+        let cursor = self.cursor_global_position(content_area.width);
         let position = self
             .vertical_scroll_state
-            .calc_cursor_area_position(cursor, area);
-        if position.y >= area.y && position.y < area.y.saturating_add(area.height) {
+            .calc_cursor_area_position(cursor, content_area);
+        if position.y >= content_area.y
+            && position.y < content_area.y.saturating_add(content_area.height)
+        {
             Some(position)
         } else {
             None
@@ -297,11 +304,12 @@ mod tests {
     use crate::vos::IssuePropertyDiff;
     use crate::vos::issue_property_diff::{IssueDescriptionDiff, IssueStatusIdDiff};
 
+    /// 枠の内側に、競合2行の表とボタンがスクロールせずに収まる大きさ。
     const AREA: Rect = Rect {
         x: 0,
         y: 0,
         width: 80,
-        height: 10,
+        height: 12,
     };
 
     fn key_event(code: KeyCode) -> InputEvent {
@@ -361,7 +369,7 @@ mod tests {
 
         assert_eq!(
             component.cursor_position(AREA),
-            Some(Position { x: 39, y: 3 })
+            Some(Position { x: 39, y: 4 })
         );
     }
 
@@ -380,7 +388,7 @@ mod tests {
         component.update(AREA);
         assert_eq!(
             component.cursor_position(AREA),
-            Some(Position { x: 39, y: 4 })
+            Some(Position { x: 39, y: 5 })
         );
 
         assert!(matches!(
@@ -393,7 +401,7 @@ mod tests {
         component.update(AREA);
         assert_eq!(
             component.cursor_position(AREA),
-            Some(Position { x: 39, y: 3 })
+            Some(Position { x: 39, y: 4 })
         );
     }
 
@@ -412,7 +420,7 @@ mod tests {
         component.update(AREA);
         assert_eq!(
             component.cursor_position(AREA),
-            Some(Position { x: 60, y: 3 })
+            Some(Position { x: 60, y: 4 })
         );
 
         assert!(matches!(
@@ -425,7 +433,7 @@ mod tests {
         component.update(AREA);
         assert_eq!(
             component.cursor_position(AREA),
-            Some(Position { x: 39, y: 3 })
+            Some(Position { x: 39, y: 4 })
         );
     }
 
@@ -477,14 +485,14 @@ mod tests {
         component.update(AREA);
         assert_eq!(
             component.cursor_position(AREA),
-            Some(Position { x: 71, y: 7 })
+            Some(Position { x: 70, y: 8 })
         );
 
         component.process_event(key_event(KeyCode::Char('h')));
         component.update(AREA);
         assert_eq!(
             component.cursor_position(AREA),
-            Some(Position { x: 56, y: 7 })
+            Some(Position { x: 55, y: 8 })
         );
     }
 

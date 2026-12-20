@@ -2,7 +2,32 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{Duration, Instant};
 
-use testty::session::{PtySession, PtySessionBuilder};
+use testty::session::PtySessionBuilder;
+
+mod conflict;
+mod detail;
+mod expect;
+mod issue_select;
+mod locator;
+mod operations;
+mod popup;
+mod text;
+mod toast;
+mod ui;
+
+pub use conflict::{ConflictChoice, ConflictRow, Side};
+pub use detail::{
+    AddCommentButton, AddRow, AttachmentRow, Body, BodyLine, ChildRow, DetailHeader, Journal,
+    ParentRow, PropertyField, Section,
+};
+pub use issue_select::{IssueRow, IssueSelectPopup, Preview, ProjectRow};
+pub use operations::{
+    Activate, Close, Dismiss, Edit, Move, NewIssue, OpenIssueSelect, Retry, UiOperations, Upload,
+};
+pub use popup::{Button, Popup, SelectOption, TextField};
+pub use text::Text;
+pub use toast::Toast;
+pub use ui::Ui;
 
 const BASE_URL_ENV: &str = "REDMINE_TUI_TEST_BASE_URL";
 const PROJECT_NAME_ENV: &str = "REDMINE_TUI_TEST_PROJECT_NAME";
@@ -31,12 +56,12 @@ pub fn reseed_redmine() {
     );
 }
 
-pub fn spawn_app() -> PtySession {
+pub fn spawn_app() -> Ui {
     spawn_app_with_api_key(Some(API_KEY))
 }
 
 /// `config`を設定ファイル（`config.toml`）として起動する。`name`は設定を置くディレクトリの名前にする。
-pub fn spawn_app_with_config(name: &str, config: &str) -> PtySession {
+pub fn spawn_app_with_config(name: &str, config: &str) -> Ui {
     let config_home = Path::new(env!("CARGO_TARGET_TMPDIR")).join(name);
     let config_dir = config_home.join("redmine-tui");
     std::fs::create_dir_all(&config_dir).expect("failed to create the config directory");
@@ -48,11 +73,12 @@ pub fn spawn_app_with_config(name: &str, config: &str) -> PtySession {
         .env("XDG_CONFIG_HOME", config_home.display().to_string())
         .workdir(repo_root())
         .spawn()
+        .map(Ui::new)
         .expect("failed to start redmine-tui in a PTY")
 }
 
 /// 一時ディレクトリを`temp_root`の下に作るよう、`TMPDIR`を指定して起動する。
-pub fn spawn_app_with_temp_root(temp_root: &Path) -> PtySession {
+pub fn spawn_app_with_temp_root(temp_root: &Path) -> Ui {
     PtySessionBuilder::new(env!("CARGO_BIN_EXE_redmine-tui-draft"))
         .size(TERMINAL_WIDTH, TERMINAL_HEIGHT)
         .env("REDMINE_URL", required_env(BASE_URL_ENV))
@@ -61,6 +87,7 @@ pub fn spawn_app_with_temp_root(temp_root: &Path) -> PtySession {
         .env("TMPDIR", temp_root.display().to_string())
         .workdir(repo_root())
         .spawn()
+        .map(Ui::new)
         .expect("failed to start redmine-tui in a PTY")
 }
 
@@ -91,14 +118,8 @@ impl FakeEditor {
         Self { script, capture }
     }
 
-    /// editorの終了を待ち、アプリがterminalを戻すときのcursor位置の問い合わせに答える。
-    ///
-    /// testtyの仮想端末はcursor位置の問い合わせ（DSR）に応答しないため、ratatuiの
-    /// `Terminal::clear`がtimeoutしてeditor編集の失敗になる。crosstermは先に届いた応答も
-    /// 保持するため、editorの終了直後に応答を書き込めば問い合わせに間に合う。
-    ///
-    /// editorに渡された編集前の内容を返す。
-    pub fn finish_editing(&self, session: &mut PtySession) -> String {
+    /// editorが起動して編集前の内容を記録するのを待ち、その内容を返して記録を消す。
+    fn take_initial_text(&self) -> String {
         let deadline = Instant::now() + WAIT_TIMEOUT;
         while !self.capture.exists() {
             assert!(Instant::now() < deadline, "the fake editor was not started");
@@ -107,13 +128,10 @@ impl FakeEditor {
         let initial_text =
             std::fs::read_to_string(&self.capture).expect("failed to read the captured text");
         let _ = std::fs::remove_file(&self.capture);
-        session
-            .write_bytes(b"\x1b[1;1R")
-            .expect("failed to answer the cursor position query");
         initial_text
     }
 
-    pub fn spawn_app(&self, edited_text: &str) -> PtySession {
+    pub fn spawn_app(&self, edited_text: &str) -> Ui {
         PtySessionBuilder::new(env!("CARGO_BIN_EXE_redmine-tui-draft"))
             .size(TERMINAL_WIDTH, TERMINAL_HEIGHT)
             .env("REDMINE_URL", required_env(BASE_URL_ENV))
@@ -124,12 +142,13 @@ impl FakeEditor {
             .env("E2E_EDITOR_TEXT", edited_text)
             .workdir(repo_root())
             .spawn()
+            .map(Ui::new)
             .expect("failed to start redmine-tui in a PTY")
     }
 }
 
 /// `None`では親プロセスの`REDMINE_API_KEY`も引き継がないよう、`env -u`で外して起動する。
-pub fn spawn_app_with_api_key(api_key: Option<&str>) -> PtySession {
+pub fn spawn_app_with_api_key(api_key: Option<&str>) -> Ui {
     let app = env!("CARGO_BIN_EXE_redmine-tui-draft");
     let args = match api_key {
         Some(_) => vec![app],
@@ -147,44 +166,8 @@ pub fn spawn_app_with_api_key(api_key: Option<&str>) -> PtySession {
     };
     builder
         .spawn()
+        .map(Ui::new)
         .expect("failed to start redmine-tui in a PTY")
-}
-
-/// 文字列の出現では判定できない状態（表示が消えたことなど）を、画面を取り直しながら待つ。
-pub fn wait_until(
-    session: &mut PtySession,
-    description: &str,
-    predicate: impl Fn(&str) -> bool,
-) -> String {
-    let deadline = Instant::now() + WAIT_TIMEOUT;
-    loop {
-        session.drain_output(POLL_INTERVAL);
-        let frame = session.capture_frame().all_text();
-        if predicate(&frame) {
-            return frame;
-        }
-        if Instant::now() >= deadline {
-            panic!("{description} did not happen\nterminal frame:\n{frame}");
-        }
-    }
-}
-
-pub fn press_keys(session: &mut PtySession, keys: &[&str]) {
-    for key in keys {
-        session
-            .press_key(key)
-            .unwrap_or_else(|error| panic!("failed to press {key}: {error}"));
-    }
-}
-
-/// 終了コードの成否を返す。
-pub fn wait_for_exit(session: &mut PtySession) -> bool {
-    session.wait_for_exit(WAIT_TIMEOUT).unwrap_or_else(|error| {
-        panic!(
-            "redmine-tui did not exit: {error}\nterminal frame:\n{}",
-            session.capture_frame().all_text()
-        )
-    })
 }
 
 /// Given・Thenで使うRedmine APIを、テスト用のAPI keyで呼ぶ。
@@ -214,17 +197,6 @@ pub fn redmine_api(
         })
 }
 
-/// 失敗時に画面全体を出力し、どの画面で止まったかを確認できるようにする。
-pub fn wait_for_text(session: &mut PtySession, text: &str) -> String {
-    match session.wait_for_text(text, WAIT_TIMEOUT) {
-        Ok(frame) => frame.all_text(),
-        Err(error) => panic!(
-            "{text:?} did not appear: {error}\nterminal frame:\n{}",
-            session.capture_frame().all_text()
-        ),
-    }
-}
-
 /// 実行する人の設定ファイルを読まないよう、設定ファイルのない空のディレクトリを設定の置き場所にする。
 ///
 /// 設定によって画像表示の有無が変わると、画面の行数と表示が実行する人ごとに変わる。
@@ -242,44 +214,6 @@ fn required_env(name: &str) -> String {
 
 fn repo_root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-}
-
-/// Issue選択popupの見出し。popupが閉じたことは、これが画面から消えたことで判定する。
-pub const POPUP_HEADER: &str = "PROJECTS";
-
-pub fn wait_for_popup_to_close(session: &mut PtySession) -> String {
-    wait_until(session, "closing the issue select popup", |frame| {
-        !frame.contains(POPUP_HEADER)
-    })
-}
-
-/// 起動直後のIssue選択popupから、一覧の`position`番目（0始まり）のIssueを開く。
-///
-/// seedの一覧はID降順（4, 3, 2, 1）で並ぶ。
-pub fn open_issue_from_initial_popup(session: &mut PtySession, position: usize) -> String {
-    wait_for_text(session, "issue2");
-    session.press_key("l").expect("failed to press l");
-    for _ in 0..position {
-        session.press_key("j").expect("failed to press j");
-    }
-    session.press_key("Enter").expect("failed to press Enter");
-    wait_for_popup_to_close(session)
-}
-
-/// 詳細画面で`label`の直後に表示されている値を返す。
-///
-/// propertyは2列で表示されるため、同じ行の次の項目との区切り（2つ以上の空白）までを値とする。
-pub fn property_value(frame: &str, label: &str) -> String {
-    let line = frame
-        .lines()
-        .find(|line| line.contains(label))
-        .unwrap_or_else(|| panic!("{label} is not displayed\nterminal frame:\n{frame}"));
-    let rest = line[line.find(label).unwrap() + label.len()..].trim_start();
-    rest.split("  ")
-        .next()
-        .unwrap_or_default()
-        .trim()
-        .to_string()
 }
 
 pub fn redmine_get_json(path: &str) -> serde_json::Value {

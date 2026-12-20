@@ -1,8 +1,35 @@
-use crate::components::IssueSelection;
+use crate::components::{DraftSelection, IssueSelection, SelectionTarget};
+use crate::i18n::tr;
 use crate::stores::{Dispatcher, IssueAction};
 use crate::vos::{
     CategoryId, IssueId, IssueStatusId, PriorityId, ProjectId, TargetVersionId, TrackerId, UserId,
 };
+
+/// 選択肢popupの枠に出す、選ぶ値の属性名。
+pub(super) fn selection_title(target: SelectionTarget) -> String {
+    tr!(match target {
+        SelectionTarget::Issue { field, .. } => match field {
+            IssueSelection::IssueStatus => "property-status",
+            IssueSelection::Tracker => "property-tracker",
+            IssueSelection::Priority => "property-priority",
+            IssueSelection::Project => "property-project",
+            IssueSelection::AssignedTo => "property-assignee",
+            IssueSelection::TargetVersion => "property-target-version",
+            IssueSelection::DoneRatio => "property-done-ratio",
+            IssueSelection::Category => "property-category",
+        },
+        SelectionTarget::Draft(field) => match field {
+            DraftSelection::Status => "property-status",
+            DraftSelection::Tracker => "property-tracker",
+            DraftSelection::Priority => "property-priority",
+            DraftSelection::AssignedTo => "property-assignee",
+            DraftSelection::TargetVersion => "property-target-version",
+            DraftSelection::DoneRatio => "property-done-ratio",
+            DraftSelection::Category => "property-category",
+        },
+        SelectionTarget::Activity => "spent-time-activity-title",
+    })
+}
 
 pub(super) fn apply_issue_selection(
     dispatcher: &mut Dispatcher,
@@ -68,6 +95,28 @@ mod tests {
         issue.tracker_id = TrackerId::new(3);
         dispatch_loaded_issue(&mut dispatcher, issue);
         dispatcher
+    }
+
+    #[test]
+    fn selection_title_names_the_issue_property_being_selected() {
+        let target = SelectionTarget::Issue {
+            id: 3.into(),
+            field: IssueSelection::AssignedTo,
+        };
+
+        assert_eq!(selection_title(target), "Assignee");
+    }
+
+    #[test]
+    fn selection_title_names_the_draft_property_being_selected() {
+        let target = SelectionTarget::Draft(DraftSelection::DoneRatio);
+
+        assert_eq!(selection_title(target), "% Done");
+    }
+
+    #[test]
+    fn selection_title_names_the_activity_for_spent_time() {
+        assert_eq!(selection_title(SelectionTarget::Activity), "Activity");
     }
 
     #[test]
