@@ -75,6 +75,7 @@ impl FocusState {
             KeyCode::Tab => Some(Action::FocusNext),
             KeyCode::BackTab => Some(Action::FocusPrevious),
             KeyCode::Enter => Some(Action::Confirm),
+            KeyCode::Esc => Some(Action::Cancel),
             KeyCode::Char('h') => Some(Action::FocusLeft),
             KeyCode::Char('l') => Some(Action::FocusRight),
             KeyCode::Char('j') => Some(Action::FocusDown),
@@ -423,6 +424,24 @@ mod tests {
 
             assert_eq!(
                 state.process_event(key_event(code)),
+                Some(EventProcessResult::Canceled)
+            );
+        }
+    }
+
+    #[test]
+    fn esc_on_date_inputs_and_buttons_cancels() {
+        for field in [
+            FocusField::Date(DateField::Year),
+            FocusField::Date(DateField::Month),
+            FocusField::Date(DateField::Day),
+            FocusField::CalendarButton,
+            FocusField::Cancel,
+        ] {
+            let mut state = state_at(field);
+
+            assert_eq!(
+                state.process_event(key_event(KeyCode::Esc)),
                 Some(EventProcessResult::Canceled)
             );
         }

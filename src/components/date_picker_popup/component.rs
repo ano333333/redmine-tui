@@ -490,6 +490,23 @@ mod tests {
     }
 
     #[test]
+    fn esc_on_year_field_closes_without_notifying_observer() {
+        let selected = Rc::new(RefCell::new(None));
+        let mut component = component_with_observer(selected.clone());
+
+        let result = component.process_event(key_event(KeyCode::Esc));
+
+        assert!(matches!(
+            result,
+            Some(PopupResponse {
+                request: ComponentRequest::Handled,
+                keep: false
+            })
+        ));
+        assert_eq!(*selected.borrow(), None);
+    }
+
+    #[test]
     fn q_on_year_field_is_input_and_handled() {
         let mut component = DatePickerPopupComponent::new(None, Box::new(|_| {}));
 
