@@ -31,7 +31,6 @@ pub struct DatePickerPopupWidget<'a> {
     month_textarea: &'a TextArea<'a>,
     day_textarea: &'a TextArea<'a>,
     focus: DatePickerPopupFocus,
-    display_start: DateTime<Local>,
     selected_date: Option<DateTime<Local>>,
 }
 
@@ -41,7 +40,6 @@ impl<'a> DatePickerPopupWidget<'a> {
         month_textarea: &'a TextArea<'a>,
         day_textarea: &'a TextArea<'a>,
         focus: DatePickerPopupFocus,
-        display_start: DateTime<Local>,
         selected_date: Option<DateTime<Local>>,
     ) -> Self {
         Self {
@@ -49,7 +47,6 @@ impl<'a> DatePickerPopupWidget<'a> {
             month_textarea,
             day_textarea,
             focus,
-            display_start,
             selected_date,
         }
     }
@@ -140,9 +137,8 @@ impl Widget for DatePickerPopupWidget<'_> {
             self.focus == DatePickerPopupFocus::Day,
         );
 
-        if calendar_visible {
-            MonthlyCalendarWidget::new(self.display_start, focused_date, self.selected_date)
-                .render(rows[2], buf);
+        if let Some(focused_date) = focused_date {
+            MonthlyCalendarWidget::new(focused_date, self.selected_date).render(rows[2], buf);
         }
         render_buttons(
             rows[3],
@@ -248,7 +244,6 @@ mod tests {
         let year_textarea = textarea_with_value("2026");
         let month_textarea = textarea_with_value("02");
         let day_textarea = textarea_with_value("16");
-        let display_start = local_datetime("2026-02-01T00:00:00+09:00");
         let selected_date = local_datetime("2026-02-16T00:00:00+09:00");
 
         render_snapshot(
@@ -260,7 +255,6 @@ mod tests {
                 &month_textarea,
                 &day_textarea,
                 focus,
-                display_start,
                 Some(selected_date),
             ),
         );
@@ -290,7 +284,6 @@ mod tests {
         let year_textarea = textarea_with_value("2026");
         let month_textarea = textarea_with_value("02");
         let day_textarea = textarea_with_value("16");
-        let display_start = local_datetime("2026-02-01T00:00:00+09:00");
         let selected_date = local_datetime("2026-02-16T00:00:00+09:00");
         let mut terminal = Terminal::new(TestBackend::new(60, 24)).unwrap();
 
@@ -302,7 +295,6 @@ mod tests {
                         &month_textarea,
                         &day_textarea,
                         DatePickerPopupFocus::Month,
-                        display_start,
                         Some(selected_date),
                     ),
                     frame.area(),

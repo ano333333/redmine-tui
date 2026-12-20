@@ -11,7 +11,6 @@ pub struct DatePickerPopupComponent<'a> {
     year_textarea: TextArea<'a>,
     month_textarea: TextArea<'a>,
     day_textarea: TextArea<'a>,
-    display_start: DateTime<Local>,
     focused_date: DateTime<Local>,
     selected_date: Option<DateTime<Local>>,
     focus_state: FocusState,
@@ -34,7 +33,6 @@ impl<'a> DatePickerPopupComponent<'a> {
             year_textarea: textarea_with_value(&format!("{:04}", input_date.year())),
             month_textarea: textarea_with_value(&format!("{:02}", input_date.month())),
             day_textarea: textarea_with_value(&format!("{:02}", input_date.day())),
-            display_start: recent_sunday(input_date),
             focused_date,
             selected_date,
             focus_state: FocusState::new(),
@@ -62,7 +60,6 @@ impl<'a> DatePickerPopupComponent<'a> {
                     focused_date: self.focused_date,
                 },
             },
-            self.display_start,
             self.selected_date,
         )
     }
@@ -128,7 +125,6 @@ impl<'a> DatePickerPopupComponent<'a> {
         // 入力欄が日付として不正な場合は、前回カレンダーで見ていた日付から始める
         if let Some(input_date) = self.input_date() {
             self.focused_date = input_date;
-            self.display_start = recent_sunday(input_date);
         }
     }
 
@@ -149,7 +145,6 @@ impl<'a> DatePickerPopupComponent<'a> {
                 .checked_sub_days(Days::new(days.unsigned_abs()))
                 .unwrap_or(self.focused_date)
         };
-        self.display_start = recent_sunday(self.focused_date);
     }
 
     fn move_focused_month(&mut self, months: i32) {
@@ -163,7 +158,6 @@ impl<'a> DatePickerPopupComponent<'a> {
 
         if let Some(moved) = moved {
             self.focused_date = moved;
-            self.display_start = recent_sunday(moved);
         }
     }
 
@@ -197,11 +191,6 @@ fn start_of_local_day(date: DateTime<Local>) -> DateTime<Local> {
     local_date(date.year(), date.month(), date.day()).expect("existing DateTime has a valid date")
 }
 
-fn recent_sunday(date: DateTime<Local>) -> DateTime<Local> {
-    date.checked_sub_days(Days::new(date.weekday().num_days_from_sunday() as u64))
-        .unwrap_or(date)
-}
-
 fn local_date(year: i32, month: u32, day: u32) -> Option<DateTime<Local>> {
     let date = NaiveDate::from_ymd_opt(year, month, day)?;
     Local
@@ -213,7 +202,7 @@ fn local_date(year: i32, month: u32, day: u32) -> Option<DateTime<Local>> {
 mod tests {
     use super::*;
     use crate::platform::input::{InputEvent, KeyCode, KeyEvent, KeyModifiers};
-    use crate::test_support::local_datetime;
+    use crate::test_support::{find_text, local_datetime};
     use std::cell::RefCell;
     use std::rc::Rc;
 
@@ -254,15 +243,11 @@ mod tests {
     }
 
     #[test]
-    fn new_sets_display_start_to_selected_dates_recent_sunday() {
+    fn new_focuses_selected_date() {
         let selected = Rc::new(RefCell::new(None));
 
         let component = component_with_observer(selected);
 
-        assert_eq!(
-            component.display_start,
-            local_datetime("2026-02-15T00:00:00+09:00")
-        );
         assert_eq!(
             component.focused_date,
             local_datetime("2026-02-16T00:00:00+09:00")
@@ -270,7 +255,7 @@ mod tests {
     }
 
     #[test]
-    fn new_without_selected_date_uses_todays_recent_sunday() {
+    fn new_without_selected_date_focuses_today() {
         let selected: Rc<RefCell<Option<chrono::DateTime<chrono::Local>>>> =
             Rc::new(RefCell::new(None));
         let before_today = start_of_local_day(Local::now());
@@ -286,10 +271,6 @@ mod tests {
         assert!(
             component.focused_date == before_today || component.focused_date == after_today,
             "focused_date should be today's local date"
-        );
-        assert_eq!(
-            component.display_start,
-            recent_sunday(component.focused_date)
         );
     }
 
@@ -315,11 +296,27 @@ mod tests {
             component.focused_date,
             local_datetime("2026-02-25T00:00:00+09:00")
         );
-        assert_eq!(
-            component.display_start,
-            local_datetime("2026-02-22T00:00:00+09:00")
-        );
         assert_eq!(*selected.borrow(), None);
+    }
+
+    #[test]
+    fn calendar_shows_month_of_input_date_even_when_first_day_is_not_sunday() {
+        // 2026-04-01 は水曜日
+        let mut component = DatePickerPopupComponent::new(
+            Some(local_datetime("2026-04-02T00:00:00+09:00")),
+            Box::new(|_| {}),
+        );
+        open_calendar(&mut component);
+        let mut terminal =
+            ratatui::Terminal::new(ratatui::backend::TestBackend::new(60, 24)).unwrap();
+
+        terminal
+            .draw(|frame| frame.render_widget(component.create_widget(), frame.area()))
+            .unwrap();
+
+        let buffer = terminal.backend().buffer();
+        assert!(find_text(buffer, "April 2026").is_some());
+        assert_eq!(find_text(buffer, "March"), None);
     }
 
     #[test]
@@ -333,41 +330,25 @@ mod tests {
             component.focused_date,
             local_datetime("2026-02-17T00:00:00+09:00")
         );
-        assert_eq!(
-            component.display_start,
-            local_datetime("2026-02-15T00:00:00+09:00")
-        );
         component.process_event(key_event(KeyCode::Char('h')));
         assert_eq!(
             component.focused_date,
             local_datetime("2026-02-16T00:00:00+09:00")
-        );
-        assert_eq!(
-            component.display_start,
-            local_datetime("2026-02-15T00:00:00+09:00")
         );
         component.process_event(key_event(KeyCode::Char('j')));
         assert_eq!(
             component.focused_date,
             local_datetime("2026-02-23T00:00:00+09:00")
         );
-        assert_eq!(
-            component.display_start,
-            local_datetime("2026-02-22T00:00:00+09:00")
-        );
         component.process_event(key_event(KeyCode::Char('k')));
         assert_eq!(
             component.focused_date,
             local_datetime("2026-02-16T00:00:00+09:00")
         );
-        assert_eq!(
-            component.display_start,
-            local_datetime("2026-02-15T00:00:00+09:00")
-        );
     }
 
     #[test]
-    fn calendar_shift_d_and_shift_u_move_display_month() {
+    fn calendar_shift_d_and_shift_u_move_focused_date_by_month() {
         let selected = Rc::new(RefCell::new(None));
         let mut component = component_with_observer(selected);
         open_calendar(&mut component);
@@ -377,10 +358,6 @@ mod tests {
             KeyModifiers::shift(),
         ));
         assert_eq!(
-            component.display_start,
-            local_datetime("2026-03-15T00:00:00+09:00")
-        );
-        assert_eq!(
             component.focused_date,
             local_datetime("2026-03-16T00:00:00+09:00")
         );
@@ -389,10 +366,6 @@ mod tests {
             KeyCode::Char('U'),
             KeyModifiers::shift(),
         ));
-        assert_eq!(
-            component.display_start,
-            local_datetime("2026-02-15T00:00:00+09:00")
-        );
         assert_eq!(
             component.focused_date,
             local_datetime("2026-02-16T00:00:00+09:00")
