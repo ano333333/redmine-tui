@@ -9,6 +9,11 @@ use crate::i18n::tr;
 use crate::widgets::VerticalScrollWidget;
 use crate::widgets::theme::{ACCENT, FOCUS_BG};
 
+/// 描画と行数の計算で同じ折り返しを使うため、説明文の`Paragraph`はここで作る。
+fn message_paragraph() -> Paragraph<'static> {
+    Paragraph::new(message()).wrap(Wrap { trim: false })
+}
+
 fn message() -> String {
     tr!("journal-conflict-message")
 }
@@ -103,7 +108,7 @@ impl RemoteJournalConflictWidget {
         let [local, server] = choice_areas(Rect::new(0, 0, width, 1));
         let choices = markdown_line_count(&self.local, local.width)
             .max(markdown_line_count(&self.server, server.width));
-        Paragraph::new(message())
+        message_paragraph()
             .line_count(width)
             .saturating_add(1)
             .saturating_add(1)
@@ -123,7 +128,7 @@ impl RemoteJournalConflictWidget {
                 RemoteJournalConflictChoice::Local => local.x,
                 RemoteJournalConflictChoice::Server => server.x,
             },
-            y: Paragraph::new(message())
+            y: message_paragraph()
                 .line_count(width)
                 .saturating_add(1)
                 .saturating_add(1) as u16,
@@ -147,7 +152,7 @@ impl Widget for RemoteJournalConflictWidget {
         if area.width == 0 || area.height == 0 {
             return;
         }
-        let message_lines = Paragraph::new(message()).line_count(area.width) as u16;
+        let message_lines = message_paragraph().line_count(area.width) as u16;
         let [local, server] = choice_areas(Rect::new(0, 0, area.width, 1));
         let choice_lines = markdown_line_count(&self.local, local.width)
             .max(markdown_line_count(&self.server, server.width)) as u16;
@@ -163,9 +168,7 @@ impl Widget for RemoteJournalConflictWidget {
             ])
             .split(area);
 
-        Paragraph::new(message())
-            .wrap(Wrap { trim: false })
-            .render(rows[0], buf);
+        message_paragraph().render(rows[0], buf);
         let [local_label, server_label] = choice_areas(rows[2]);
         render_label(
             tr!("journal-conflict-local"),
@@ -296,7 +299,9 @@ fn markdown_line_count(text: &str, width: u16) -> usize {
     if width == 0 {
         0
     } else {
-        Paragraph::new(tui_markdown::from_str(&popup_markdown(text))).line_count(width)
+        Paragraph::new(tui_markdown::from_str(&popup_markdown(text)))
+            .wrap(Wrap { trim: false })
+            .line_count(width)
     }
 }
 
@@ -366,5 +371,36 @@ mod tests {
 
         let (x, y) = find_text(&buffer, "first line").expect("first line should be rendered");
         assert_eq!(find_text(&buffer, "second line"), Some((x, y + 1)));
+    }
+
+    #[test]
+    fn long_notes_are_rendered_to_their_last_wrapped_line() {
+        let widget = RemoteJournalConflictWidget::new(
+            "local notes",
+            "word word word word word word word word word word word word word word TAIL",
+            RemoteJournalConflictChoice::Local,
+        );
+        let area = Rect::new(0, 0, 80, 28);
+        let mut buffer = Buffer::empty(area);
+
+        widget.render(area, &mut buffer);
+
+        assert!(find_text(&buffer, "TAIL").is_some());
+    }
+
+    #[test]
+    fn message_narrower_than_the_width_is_rendered_to_its_last_wrapped_line() {
+        let widget = RemoteJournalConflictWidget::new(
+            "local notes",
+            "server notes",
+            RemoteJournalConflictChoice::Local,
+        );
+        let area = Rect::new(0, 0, 30, 28);
+        let mut buffer = Buffer::empty(area);
+
+        widget.render(area, &mut buffer);
+
+        // 英語の説明文の末尾の語。
+        assert!(find_text(&buffer, "keep.").is_some());
     }
 }
