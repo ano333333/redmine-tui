@@ -7,6 +7,8 @@ use testty::region::Region;
 use super::locator::{Element, FOCUS_BG, Locator, Screen};
 
 const HEADER_ROW: u16 = 0;
+/// 新規作成の下書きの見出しのバッジ。
+const DRAFT_BADGE: &str = "New";
 /// 属性の行の左端の線。左列のラベルはこの線と空白1つの後ろに置かれる。
 const PROPERTY_GUTTER: &str = "│";
 const LEFT_COLUMN_LABEL_COL: u16 = 2;
@@ -25,40 +27,67 @@ const CONTENT_GUTTER: &str = "│";
 /// 添付・子 Issue・Journal の追加行の先頭。
 const ADD_ROW_PREFIX: &str = "+ ";
 const JOURNAL_MARK: &str = "● ";
+/// Journal の変更の行の先頭の印。
+const CHANGE_MARK: &str = "・ ";
 const LOCAL_JOURNAL_HEADING: &str = "Local comment";
 
-/// 先頭行の ID バッジ（`#2  issue2` の `#2`）。popup が開いている間も popup 越しに見える。
+/// 先頭行の見出し。既存の Issue は ID バッジ（`#2  issue2` の `#2`）、新規作成の下書きはバッジ `New`（`New  e2e created issue`）で始まる。`text` は行の文字列で、題名や作成中などの飾りを含む。popup が開いている間も popup 越しに見える。
 pub struct DetailHeader {
-    id: Option<u32>,
+    kind: HeaderKind,
+}
+
+enum HeaderKind {
+    Issue(u32),
+    Draft,
+    Any,
 }
 
 impl DetailHeader {
     pub fn issue(id: u32) -> Self {
-        Self { id: Some(id) }
+        Self {
+            kind: HeaderKind::Issue(id),
+        }
     }
 
+    pub fn draft() -> Self {
+        Self {
+            kind: HeaderKind::Draft,
+        }
+    }
+
+    /// 既存の Issue と下書きのどちらの見出しにも一致する。
     pub fn any() -> Self {
-        Self { id: None }
+        Self {
+            kind: HeaderKind::Any,
+        }
     }
 }
 
 impl Locator for DetailHeader {
     fn describe(&self) -> String {
-        match self.id {
-            Some(id) => format!("the detail header of issue #{id}"),
-            None => "the detail header of any issue".to_string(),
+        match self.kind {
+            HeaderKind::Issue(id) => format!("the detail header of issue #{id}"),
+            HeaderKind::Draft => "the detail header of the new issue draft".to_string(),
+            HeaderKind::Any => "the detail header of any issue or draft".to_string(),
         }
     }
 
     fn resolve(&self, screen: &Screen) -> Vec<Element> {
         let text = screen.row_text(HEADER_ROW);
-        let Some(id) = text
+        // 下書きは題名が空だとバッジだけの行になる。
+        let badge = text
             .split_once("  ")
-            .and_then(|(badge, _)| badge.strip_prefix('#')?.parse::<u32>().ok())
-        else {
-            return Vec::new();
+            .map_or(text.as_str(), |(badge, _)| badge);
+        let is_draft = badge == DRAFT_BADGE;
+        let id = badge
+            .strip_prefix('#')
+            .and_then(|id| id.parse::<u32>().ok());
+        let matches = match self.kind {
+            HeaderKind::Issue(expected) => id == Some(expected),
+            HeaderKind::Draft => is_draft,
+            HeaderKind::Any => is_draft || id.is_some(),
         };
-        if self.id.is_some_and(|expected| expected != id) {
+        if !matches {
             return Vec::new();
         }
         vec![Element {
@@ -333,6 +362,10 @@ impl Journal {
         JournalNotes { journal: self }
     }
 
+    pub fn changes(self) -> JournalChanges {
+        JournalChanges { journal: self }
+    }
+
     fn headed(heading: String) -> Self {
         Self {
             heading,
@@ -415,6 +448,46 @@ impl Locator for JournalNotes {
                     region: Region::new(0, rows.start, screen.cols(), rows.end - rows.start),
                     text,
                     focused,
+                })
+            })
+            .collect()
+    }
+}
+
+/// Journal の変更の行。見出しの下の、線だけの2つの行の間にあり、画面に見えている部分だけを返す。`text` は各行の先頭の `・` までを除き、改行でつないだもの（`Severity changed from Medium to High`）。変更のない Journal では見つからない。
+pub struct JournalChanges {
+    journal: Journal,
+}
+
+impl Locator for JournalChanges {
+    fn describe(&self) -> String {
+        format!("the changes of {}", self.journal.describe())
+    }
+
+    fn resolve(&self, screen: &Screen) -> Vec<Element> {
+        self.journal
+            .heading_rows(screen)
+            .into_iter()
+            .filter_map(|heading| {
+                let first = heading + 2;
+                let end = (first..screen.rows())
+                    .take_while(|&row| has_gutter(screen, row))
+                    .find(|&row| screen.row_text(row) == CONTENT_GUTTER)?;
+                (first < end).then(|| {
+                    let region = Region::new(0, first, screen.cols(), end - first);
+                    let text = (first..end)
+                        .map(|row| {
+                            let line = content_text(screen, row);
+                            let line = line.trim_start();
+                            line.strip_prefix(CHANGE_MARK).unwrap_or(line).to_string()
+                        })
+                        .collect::<Vec<_>>()
+                        .join("\n");
+                    Element {
+                        focused: screen.has_bg_in(&region, FOCUS_BG),
+                        region,
+                        text,
+                    }
                 })
             })
             .collect()

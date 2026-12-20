@@ -44,8 +44,12 @@ pub struct Close;
 /// Esc で popup を閉じる。
 pub struct Dismiss;
 pub struct Edit;
+/// Issue 選択 popup から新規作成の下書きを開く。
+pub struct NewIssue;
 pub struct OpenIssueSelect;
-/// 手元の変更を Redmine へ送る。
+/// 取得に失敗した Issue を取得し直す。
+pub struct Retry;
+/// 手元の変更や新規作成の下書きを Redmine へ送る。
 pub struct Upload;
 
 impl Operation for Activate {
@@ -64,8 +68,16 @@ impl Operation for Edit {
     const KEY: &'static str = "e";
 }
 
+impl Operation for NewIssue {
+    const KEY: &'static str = "n";
+}
+
 impl Operation for OpenIssueSelect {
     const KEY: &'static str = "y";
+}
+
+impl Operation for Retry {
+    const KEY: &'static str = "r";
 }
 
 impl Operation for Upload {
@@ -84,7 +96,7 @@ pub trait UiOperations {
     fn open_issue(&mut self, row: IssueRow, direction: Move);
     /// 起動直後の Issue 選択 popup で `row` が出るのを待ち、Issue 列へ移ってから `open_issue` で開く。
     fn open_issue_at_startup(&mut self, row: IssueRow, direction: Move);
-    /// `FakeEditor` の終了を待ち、アプリが端末を戻すときのカーソル位置の問い合わせに答えて、詳細画面が描き直されるまで待つ。editor に渡された編集前の内容を返す。
+    /// `FakeEditor` の終了を待ち、アプリが端末を戻すときのカーソル位置の問い合わせに答えて、詳細画面か新規作成画面が描き直されるまで待つ。editor に渡された編集前の内容を返す。
     ///
     /// editor の間はアプリの画面が消えていて、戻って最初に描く画面は編集の結果を反映している。描き直す前に押したキーは届かないことがあるので、ここで待つ。
     ///
@@ -99,13 +111,17 @@ impl UiOperations for Ui {
     }
 
     fn focus<L: Locator>(&mut self, target: L, direction: Move) {
+        let is_focused = |screen: &Screen| matches!(target.resolve(screen).as_slice(), [element] if element.focused);
         let mut screen = self.capture();
+        if is_focused(&screen) {
+            return;
+        }
+        let context = format!("looking for {}", target.describe());
         for _ in 0..MAX_FOCUS_STEPS {
-            if matches!(target.resolve(&screen).as_slice(), [element] if element.focused) {
+            screen = press_and_wait_for_focus_change(self, &screen, direction.key(), &context);
+            if is_focused(&screen) {
                 return;
             }
-            let context = format!("looking for {}", target.describe());
-            screen = press_and_wait_for_focus_change(self, &screen, direction.key(), &context);
         }
         panic!(
             "{} was not focused after pressing {} {MAX_FOCUS_STEPS} times\nterminal frame:\n{}",
@@ -145,8 +161,7 @@ impl UiOperations for Ui {
     }
 }
 
-/// `key` を1回押し、フォーカスの表示が `before` から変わるまで待つ。期限までに変わらなければ押し直さずに失敗する。
-/// `key` を押し、フォーカスの表示が `before` から変わった画面を返す。
+/// `key` を1回押し、フォーカスの表示が `before` から変わった画面を返す。期限までに変わらなければ押し直さずに失敗する。
 fn press_and_wait_for_focus_change(
     ui: &mut Ui,
     before: &Screen,

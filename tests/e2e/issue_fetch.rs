@@ -2,12 +2,9 @@ use reqwest::{Method, StatusCode};
 use serde_json::json;
 
 use crate::support::{
-    open_issue_from_initial_popup, press_keys, property_value, redmine_api, redmine_get_json,
-    reseed_redmine, spawn_app, wait_for_text,
+    Activate, DetailHeader, IssueRow, Journal, Move, PropertyField, Retry, Text, Ui, UiOperations,
+    redmine_api, redmine_get_json, reseed_redmine, spawn_app,
 };
-
-/// Issue 1の詳細の先頭から、最後の行（Journal 4のnotes）までのcursor移動の回数より多い回数。
-const J_PRESSES_TO_LAST_JOURNAL: usize = 80;
 
 fn journal_details(issue: &serde_json::Value, journal_id: u64) -> serde_json::Value {
     issue["issue"]["journals"]
@@ -22,29 +19,30 @@ fn journal_details(issue: &serde_json::Value, journal_id: u64) -> serde_json::Va
 fn issue_fetch_failure_shows_the_reason_and_r_retries() {
     // Given Issue選択popupにIssue 2が表示されている
     reseed_redmine();
-    let mut session = spawn_app();
-    wait_for_text(&mut session, "issue2");
+    let mut ui = Ui::new(spawn_app());
+    ui.expect(IssueRow::id(2)).to_be_visible();
     // And 一覧の取得後に、Issue 2がRedmineから削除されている
     assert_eq!(
         redmine_api(Method::DELETE, "/issues/2.json", None),
         StatusCode::NO_CONTENT
     );
 
-    // When 一覧の2番目にあるIssue 2を開く
-    // 一覧はID降順（4, 3, 2, 1）で並び、lでIssue一覧へ移ってjで3番目を選ぶ。
-    press_keys(&mut session, &["l", "j", "j", "Enter"]);
+    // When Issue一覧へ移り、一覧でIssue 3の次にあるIssue 2を開く
+    ui.step(Move::Right);
+    ui.focus(IssueRow::id(2), Move::Down);
+    ui.perform(Activate);
 
     // Then 404による取得失敗が表示される
-    wait_for_text(&mut session, "404");
+    ui.expect(Text("returned 404")).to_be_visible();
 
-    // When Issue 2を復元してからrを押す
+    // When Issue 2を復元してから再試行する
     reseed_redmine();
-    session.press_key("r").expect("failed to press r");
+    ui.perform(Retry);
 
     // Then Issue 2の詳細が表示される
-    let frame = wait_for_text(&mut session, "Feature");
-    assert!(frame.contains("issue2"));
-    assert!(!frame.contains("404"));
+    ui.expect(DetailHeader::issue(2)).to_contain_text("issue2");
+    ui.expect(PropertyField("Tracker")).to_have_value("Feature");
+    ui.expect(Text("returned 404")).to_be_hidden();
 }
 
 fn custom_field_value(issue: &serde_json::Value, custom_field_id: u64) -> serde_json::Value {
@@ -60,23 +58,23 @@ fn custom_field_value(issue: &serde_json::Value, custom_field_id: u64) -> serde_
 fn issue_detail_shows_custom_fields() {
     // Given 起動直後のIssue選択popupが表示されている
     reseed_redmine();
-    let mut session = spawn_app();
+    let mut ui = Ui::new(spawn_app());
 
-    // When 一覧の4番目にあるIssue 1を開く
-    open_issue_from_initial_popup(&mut session, 3);
+    // When Issue 1を開く
+    ui.open_issue_at_startup(IssueRow::id(1), Move::Down);
 
     // Then カスタムフィールドの値が、定義とマスターデータで解釈して表示される
-    let frame = wait_for_text(&mut session, "Reviewers");
-    assert_eq!(
-        property_value(&frame, "Reviewers"),
-        "user1 Fixture, user2 Fixture"
-    );
-    assert_eq!(property_value(&frame, "Release"), "v2.0.0");
-    assert_eq!(property_value(&frame, "Approved"), "Yes");
-    assert_eq!(property_value(&frame, "Component"), "Backend");
-    assert_eq!(property_value(&frame, "Deadline"), "2026/01/20");
+    ui.expect(PropertyField("Reviewers"))
+        .to_have_value("user1 Fixture, user2 Fixture");
+    ui.expect(PropertyField("Release")).to_have_value("v2.0.0");
+    ui.expect(PropertyField("Approved")).to_have_value("Yes");
+    ui.expect(PropertyField("Component"))
+        .to_have_value("Backend");
+    ui.expect(PropertyField("Deadline"))
+        .to_have_value("2026/01/20");
     // And textのフィールドは、最初の行の末尾を`…`にして表示される
-    assert_eq!(property_value(&frame, "Memo"), "first line…");
+    ui.expect(PropertyField("Memo"))
+        .to_have_value("first line…");
     // And RedmineのIssue 1は、画面で確かめたフィールドに同じ値を持っている
     let issue = redmine_get_json("/issues/1.json");
     assert_eq!(custom_field_value(&issue, 1), json!(["1001", "1002"]));
@@ -95,18 +93,21 @@ fn issue_detail_shows_custom_fields() {
 fn issue_history_shows_custom_field_changes() {
     // Given 起動直後のIssue選択popupが表示されている
     reseed_redmine();
-    let mut session = spawn_app();
+    let mut ui = Ui::new(spawn_app());
+    let journal_4 = || Journal::by("user1 Fixture", "2026/01/03");
 
-    // When 一覧の4番目にあるIssue 1を開き、末尾の履歴までcursorを下げる
-    open_issue_from_initial_popup(&mut session, 3);
-    wait_for_text(&mut session, "Reviewers");
-    press_keys(&mut session, &["j"; J_PRESSES_TO_LAST_JOURNAL]);
+    // When Issue 1を開き、末尾の履歴であるJournal 4のnotesまでcursorを下げる
+    ui.open_issue_at_startup(IssueRow::id(1), Move::Down);
+    ui.focus(journal_4().notes(), Move::Down);
 
     // Then 単一値のフィールドの変更は、属性の変更と同じ文言で表示される
-    let frame = wait_for_text(&mut session, "Severity changed from Medium to High");
+    ui.expect(journal_4().changes())
+        .to_contain_text("Severity changed from Medium to High");
     // And multipleのフィールドは、値ごとの追加と削除として表示される
-    assert!(frame.contains("Labels api added"), "{frame}");
-    assert!(frame.contains("Labels docs deleted"), "{frame}");
+    ui.expect(journal_4().changes())
+        .to_contain_text("Labels api added");
+    ui.expect(journal_4().changes())
+        .to_contain_text("Labels docs deleted");
     // And RedmineのJournal 4は、画面に表示した変更をカスタムフィールドの変更として持っている
     let issue = redmine_get_json("/issues/1.json?include=journals");
     assert_eq!(
