@@ -20,6 +20,10 @@ pub enum EventProcessResult {
         x: u16,
     },
     Edit,
+    /// カーソルの行(notesの座標)の折りたたみを開閉する。
+    Toggle {
+        row: u16,
+    },
     SaveRequested,
     Handled,
     /// 退避したJournalだけが扱う破棄キー。他の項目は未処理として無視する。
@@ -37,6 +41,7 @@ enum Action {
     MoveLeft,
     MoveRight,
     Edit,
+    Toggle,
     Save,
     Discard,
 }
@@ -110,6 +115,9 @@ impl FocusState {
             {
                 Some(Action::Edit)
             }
+            KeyCode::Enter if matches!(self.focused_position, Some(FocusedPosition::Notes(_))) => {
+                Some(Action::Toggle)
+            }
             KeyCode::Char('s') if key.modifiers.is_control() => Some(Action::Save),
             KeyCode::Char('d') => Some(Action::Discard),
             _ => None,
@@ -169,6 +177,11 @@ impl FocusState {
             Action::Edit => {
                 if matches!(focused_position, FocusedPosition::Notes(_)) {
                     return Some(EventProcessResult::Edit);
+                }
+            }
+            Action::Toggle => {
+                if let FocusedPosition::Notes(position) = focused_position {
+                    return Some(EventProcessResult::Toggle { row: position.y });
                 }
             }
             Action::Save => {
@@ -621,6 +634,33 @@ mod tests {
 
         assert!(matches!(result, Some(EventProcessResult::Edit)));
         assert_eq!(state.get_cursor_position(), Position::new(8, 4));
+    }
+
+    #[test]
+    fn process_event_enter_on_notes_position_returns_toggle_with_notes_row() {
+        let mut state = state(WIDE_WIDTH, 1, NOTE_LINE_COUNT);
+        // notesは2(header) + 1(property) + 1(空行)の後から始まるので、y=5はnotesの1行目
+        state.focus_event(FocusEvent::Focused {
+            position: Position::new(6, 5),
+        });
+
+        let result = state.process_event(key_event(KeyCode::Enter));
+
+        assert!(matches!(
+            result,
+            Some(EventProcessResult::Toggle { row: 1 })
+        ));
+        assert_eq!(state.get_cursor_position(), Position::new(8, 5));
+    }
+
+    #[test]
+    fn process_event_enter_on_detail_position_does_nothing() {
+        let mut state = state(WIDE_WIDTH, 2, NOTE_LINE_COUNT);
+        state.focus_event(FocusEvent::CursorEnteredFromAbove { x: 6 });
+
+        let result = state.process_event(key_event(KeyCode::Enter));
+
+        assert!(result.is_none());
     }
 
     #[test]

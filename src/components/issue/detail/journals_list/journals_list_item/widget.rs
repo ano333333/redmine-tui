@@ -125,6 +125,11 @@ impl JournalItemWidgetState {
     pub fn comment_line_count(&self) -> u16 {
         self.comment.line_count()
     }
+
+    /// `row`(notesの座標)が折りたたみの見出しの行なら開閉してtrueを返す。次の`update_with_images`から描き直す。
+    pub fn toggle_at(&mut self, row: u16) -> bool {
+        self.comment.toggle_at(row)
+    }
 }
 
 pub struct JournalItemWidget<'a> {

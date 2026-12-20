@@ -268,6 +268,11 @@ impl JournalsListItemComponent {
                     id: JournalId::new(self.id),
                     notes: self.notes.clone(),
                 }),
+                // 見出しの行でなければ、割り当てのないキーと同じく処理しない
+                focus_state::EventProcessResult::Toggle { row } => self
+                    .widget_state
+                    .toggle_at(row)
+                    .then_some(EventProcessResult::Handled),
                 focus_state::EventProcessResult::SaveRequested => {
                     Some(EventProcessResult::SaveRequested {
                         id: JournalId::new(self.id),
@@ -538,6 +543,44 @@ mod tests {
             component.line_count(WIDE_WIDTH),
             component.create_widget(&store),
         );
+    }
+
+    const COLLAPSE_NOTES: &str = "{{collapse(More)\nhidden\n}}";
+
+    #[test]
+    fn process_event_enter_on_notes_summary_row_opens_the_collapse() {
+        let mut store = fixture_store();
+        let journal = create_journal(1, vec![], COLLAPSE_NOTES);
+        let mut component = component_with_update(&mut store, &journal, WIDE_WIDTH);
+        component.focus_event(FocusEvent::CursorEnteredFromAbove { x: 0 });
+
+        let result = component.process_event(key_event(KeyCode::Enter));
+        component.update(
+            &store.get_remote_journal(journal.issue_id, journal.id),
+            WIDE_WIDTH,
+        );
+
+        assert!(matches!(result, Some(EventProcessResult::Handled)));
+        // 1(header) + 1(空行) + 1(空行) + 3(見出し・空行・中身) + 1(末尾の余白)
+        assert_layout_contract(&component, WIDE_WIDTH, 7, Position::new(2, 3));
+        render_snapshot(
+            "journals_list_item_component_enter_opens_collapse",
+            WIDE_WIDTH,
+            component.line_count(WIDE_WIDTH),
+            component.create_widget(&store),
+        );
+    }
+
+    #[test]
+    fn process_event_enter_on_notes_non_summary_row_is_not_handled() {
+        let mut store = fixture_store();
+        let journal = create_journal(1, vec![], "plain notes");
+        let mut component = component_with_update(&mut store, &journal, WIDE_WIDTH);
+        component.focus_event(FocusEvent::CursorEnteredFromAbove { x: 0 });
+
+        let result = component.process_event(key_event(KeyCode::Enter));
+
+        assert!(result.is_none());
     }
 
     #[test]
