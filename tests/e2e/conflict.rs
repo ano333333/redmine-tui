@@ -32,7 +32,7 @@ fn journal_1_notes(issue: &serde_json::Value) -> Option<String> {
 /// Issue 2（priority: major）の優先度をローカルでminorに変え、サーバー側をcriticalに変える。
 fn change_priority_locally_and_on_the_server() -> Ui {
     reseed_redmine();
-    let mut ui = Ui::new(spawn_app());
+    let mut ui = spawn_app();
     ui.open_issue_at_startup(IssueRow::id(2), Move::Down);
     ui.focus(PropertyField("Priority"), Move::Down);
     ui.perform(Edit);
@@ -66,7 +66,7 @@ fn expect_priority_conflict(ui: &mut Ui) {
 /// Issue 3のJournal 1のnotesをローカルで編集し、サーバー側のnotesを変える。
 fn change_journal_1_locally_and_on_the_server(editor: &FakeEditor) -> Ui {
     reseed_redmine();
-    let mut ui = Ui::new(editor.spawn_app("local notes"));
+    let mut ui = editor.spawn_app("local notes");
     ui.open_issue_at_startup(IssueRow::id(3), Move::Down);
     ui.focus(journal_1().notes(), Move::Down);
     ui.perform(Edit);

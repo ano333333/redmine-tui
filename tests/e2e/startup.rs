@@ -1,7 +1,7 @@
 use std::path::{Path, PathBuf};
 
 use crate::support::{
-    Close, DetailHeader, IssueRow, IssueSelectPopup, ProjectRow, Text, Toast, Ui, UiOperations,
+    Close, DetailHeader, IssueRow, IssueSelectPopup, ProjectRow, Text, Toast, UiOperations,
     reseed_redmine, spawn_app, spawn_app_with_api_key, spawn_app_with_config,
     spawn_app_with_temp_root,
 };
@@ -13,7 +13,7 @@ fn startup_shows_issue_select_popup_with_seeded_issues() {
     reseed_redmine();
 
     // When 初期Issueを指定せずに起動する
-    let mut ui = Ui::new(spawn_app());
+    let mut ui = spawn_app();
 
     // Then Issue選択popupにproject名とIssueのsubjectが表示される
     ui.expect(ProjectRow("Sample Project")).to_be_visible();
@@ -28,7 +28,7 @@ fn startup_without_api_key_reports_the_missing_variable_and_exits() {
     reseed_redmine();
 
     // When 起動する
-    let mut ui = Ui::new(spawn_app_with_api_key(None));
+    let mut ui = spawn_app_with_api_key(None);
 
     // Then 不足している環境変数名を表示して、失敗として終了する
     ui.expect(Text("REDMINE_API_KEY is not set"))
@@ -43,7 +43,7 @@ fn startup_with_invalid_api_key_reports_the_initial_load_failure_and_exits() {
     reseed_redmine();
 
     // When 起動する
-    let mut ui = Ui::new(spawn_app_with_api_key(Some("invalid-api-key")));
+    let mut ui = spawn_app_with_api_key(Some("invalid-api-key"));
 
     // Then 初期データの取得に失敗したことを表示して、失敗として終了する
     ui.expect(Text("failed to load initial entities from Redmine"))
@@ -56,7 +56,7 @@ fn startup_with_invalid_api_key_reports_the_initial_load_failure_and_exits() {
 fn q_on_the_main_screen_exits_the_application() {
     // Given 起動直後のIssue選択popupを閉じ、Issueを表示していない画面にいる
     reseed_redmine();
-    let mut ui = Ui::new(spawn_app());
+    let mut ui = spawn_app();
     ui.expect(IssueRow::id(2)).to_be_visible();
     ui.perform(Close);
     ui.expect(IssueSelectPopup).to_be_hidden();
@@ -75,10 +75,10 @@ fn image_display_without_the_terminal_pixel_size_shows_a_notice() {
     reseed_redmine();
 
     // When 起動する
-    let mut ui = Ui::new(spawn_app_with_config(
+    let mut ui = spawn_app_with_config(
         "image_display_without_pixel_size",
         "[image]\nenable = true\n",
-    ));
+    );
 
     // Then 画像を表示しないことが通知され、Issue選択popupにIssueが表示される
     ui.expect(Toast(
@@ -106,7 +106,7 @@ fn the_temporary_directory_exists_only_while_the_app_runs() {
     std::fs::create_dir_all(&temp_root).expect("failed to create the temporary root");
 
     // When 起動する
-    let mut ui = Ui::new(spawn_app_with_temp_root(&temp_root));
+    let mut ui = spawn_app_with_temp_root(&temp_root);
     ui.expect(IssueRow::id(2)).to_be_visible();
 
     // Then 起動中は、プロセスごとの一時ディレクトリが1つある

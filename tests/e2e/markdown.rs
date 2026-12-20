@@ -2,8 +2,8 @@ use reqwest::{Method, StatusCode};
 use serde_json::json;
 
 use crate::support::{
-    Activate, AddCommentButton, Body, BodyLine, IssueRow, Journal, Move, Ui, UiOperations,
-    redmine_api, redmine_get_json, reseed_redmine, spawn_app,
+    Activate, AddCommentButton, Body, BodyLine, IssueRow, Journal, Move, UiOperations, redmine_api,
+    redmine_get_json, reseed_redmine, spawn_app,
 };
 
 /// Givenで追加したJournalの見出しの行。追加したIssue 4のJournalはこの1件だけである。
@@ -29,7 +29,7 @@ fn a_single_newline_inside_a_paragraph_is_shown_as_a_line_break() {
         ),
         StatusCode::NO_CONTENT
     );
-    let mut ui = Ui::new(spawn_app());
+    let mut ui = spawn_app();
 
     // When Issue 4を開く
     ui.open_issue_at_startup(IssueRow::id(4), Move::Down);
@@ -73,7 +73,7 @@ fn enter_on_a_collapse_summary_in_the_body_toggles_the_collapse() {
         ),
         StatusCode::NO_CONTENT
     );
-    let mut ui = Ui::new(spawn_app());
+    let mut ui = spawn_app();
 
     // When Issue 4を開く
     ui.open_issue_at_startup(IssueRow::id(4), Move::Down);
@@ -123,7 +123,7 @@ fn enter_on_a_collapse_summary_in_notes_toggles_the_collapse() {
         ),
         StatusCode::NO_CONTENT
     );
-    let mut ui = Ui::new(spawn_app());
+    let mut ui = spawn_app();
 
     // When Issue 4を開く
     ui.open_issue_at_startup(IssueRow::id(4), Move::Down);

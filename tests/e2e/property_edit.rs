@@ -11,7 +11,7 @@ const NONE_CHOICE: &str = "No selection (None)";
 /// 子Issueを持つIssue 3は優先度・開始日・期日・進捗率が子から計算されて編集できないため、それらはIssue 3を親に持つIssue 2で確かめる。
 fn open_issue(id: u32) -> Ui {
     reseed_redmine();
-    let mut ui = Ui::new(spawn_app());
+    let mut ui = spawn_app();
     ui.open_issue_at_startup(IssueRow::id(id), Move::Down);
     ui
 }

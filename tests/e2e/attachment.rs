@@ -8,7 +8,7 @@ use crate::support::{
 /// Issue 3の詳細を開き、添付ファイルの追加行へ移る。
 fn focus_add_attachment_row_of_issue_3() -> Ui {
     reseed_redmine();
-    let mut ui = Ui::new(spawn_app());
+    let mut ui = spawn_app();
     ui.open_issue_at_startup(IssueRow::id(3), Move::Down);
     ui.focus(AddRow("Attachments"), Move::Down);
     ui

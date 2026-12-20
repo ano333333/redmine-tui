@@ -2,9 +2,14 @@ use reqwest::{Method, StatusCode};
 use serde_json::json;
 
 use crate::support::{
-    Activate, Close, DetailHeader, IssueRow, IssueSelectPopup, Move, OpenIssueSelect, Preview, Ui,
-    UiOperations, redmine_api, reseed_redmine, spawn_app,
+    Activate, Close, DetailHeader, IssueRow, IssueSelectPopup, Move, OpenIssueSelect, Preview,
+    PropertyField, Ui, UiOperations, redmine_api, reseed_redmine, spawn_app,
 };
+
+/// Issue 3のtracker名。Issue 2とは違う。
+const ISSUE_3_TRACKER: &str = "Support";
+/// Issue 2のtracker名。Issue 3とは違う。
+const ISSUE_2_TRACKER: &str = "Feature";
 
 /// popupを開き、Issue一覧を読み込み終えるまで待つ。読み込み前のキー入力は一覧に届かない。
 fn open_popup(ui: &mut Ui) {
@@ -34,7 +39,7 @@ fn moving_the_selection_updates_the_preview() {
         StatusCode::NO_CONTENT
     );
     // And Issue一覧でIssue 3を選び、そのdescriptionがプレビューされている
-    let mut ui = Ui::new(spawn_app());
+    let mut ui = spawn_app();
     ui.expect(IssueRow::id(2)).to_be_visible();
     ui.step(Move::Right);
     ui.focus(IssueRow::id(3), Move::Down);
@@ -54,7 +59,7 @@ fn moving_the_selection_updates_the_preview() {
 fn enter_on_the_issue_list_opens_the_issue_detail() {
     // Given Issue選択popupのIssue列でIssue 3を選んでいる
     reseed_redmine();
-    let mut ui = Ui::new(spawn_app());
+    let mut ui = spawn_app();
     ui.expect(IssueRow::id(2)).to_be_visible();
     ui.step(Move::Right);
     ui.focus(IssueRow::id(3), Move::Down);
@@ -65,6 +70,8 @@ fn enter_on_the_issue_list_opens_the_issue_detail() {
     // Then popupが閉じ、Issue 3の詳細が表示される
     ui.expect(IssueSelectPopup).to_be_hidden();
     ui.expect(DetailHeader::issue(3)).to_be_visible();
+    ui.expect(PropertyField("Tracker"))
+        .to_have_value(ISSUE_3_TRACKER);
 }
 
 // Scenario: 詳細画面からpopupを開き、qで同じ詳細へ戻る
@@ -72,7 +79,7 @@ fn enter_on_the_issue_list_opens_the_issue_detail() {
 fn y_opens_the_popup_and_q_returns_to_the_same_detail() {
     // Given Issue 3の詳細を表示している
     reseed_redmine();
-    let mut ui = Ui::new(spawn_app());
+    let mut ui = spawn_app();
     open_issue_3(&mut ui);
 
     // When yでpopupを開く
@@ -85,6 +92,8 @@ fn y_opens_the_popup_and_q_returns_to_the_same_detail() {
     // Then popupが閉じ、Issue 3の詳細に戻る
     ui.expect(IssueSelectPopup).to_be_hidden();
     ui.expect(DetailHeader::issue(3)).to_be_visible();
+    ui.expect(PropertyField("Tracker"))
+        .to_have_value(ISSUE_3_TRACKER);
 }
 
 // Scenario: popupで別のIssueを選ぶと詳細が切り替わり、同じIssueを選ぶと詳細が保たれる
@@ -92,7 +101,7 @@ fn y_opens_the_popup_and_q_returns_to_the_same_detail() {
 fn selecting_an_issue_in_the_popup_switches_the_detail() {
     // Given Issue 3の詳細を表示している
     reseed_redmine();
-    let mut ui = Ui::new(spawn_app());
+    let mut ui = spawn_app();
     open_issue_3(&mut ui);
 
     // When popupで表示中のIssue 3の次にあるIssue 2を選ぶ
@@ -103,6 +112,8 @@ fn selecting_an_issue_in_the_popup_switches_the_detail() {
     // Then popupが閉じ、Issue 2の詳細に切り替わる
     ui.expect(IssueSelectPopup).to_be_hidden();
     ui.expect(DetailHeader::issue(2)).to_be_visible();
+    ui.expect(PropertyField("Tracker"))
+        .to_have_value(ISSUE_2_TRACKER);
 
     // When popupで最初にフォーカスされている表示中のIssue 2を選び直す
     open_popup(&mut ui);
@@ -112,6 +123,8 @@ fn selecting_an_issue_in_the_popup_switches_the_detail() {
     // Then popupが閉じ、Issue 2の詳細が表示されたままになる
     ui.expect(IssueSelectPopup).to_be_hidden();
     ui.expect(DetailHeader::issue(2)).to_be_visible();
+    ui.expect(PropertyField("Tracker"))
+        .to_have_value(ISSUE_2_TRACKER);
 }
 
 // Scenario: 起動直後のpopupをqで閉じると、Issueを表示していない画面になる
@@ -119,7 +132,7 @@ fn selecting_an_issue_in_the_popup_switches_the_detail() {
 fn q_on_the_initial_popup_shows_an_empty_main_screen() {
     // Given 起動直後のIssue選択popupを表示している
     reseed_redmine();
-    let mut ui = Ui::new(spawn_app());
+    let mut ui = spawn_app();
     ui.expect(IssueRow::id(2)).to_be_visible();
 
     // When qでpopupを閉じる

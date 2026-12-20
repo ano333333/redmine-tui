@@ -2,7 +2,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{Duration, Instant};
 
-use testty::session::{PtySession, PtySessionBuilder};
+use testty::session::PtySessionBuilder;
 
 mod conflict;
 mod detail;
@@ -56,12 +56,12 @@ pub fn reseed_redmine() {
     );
 }
 
-pub fn spawn_app() -> PtySession {
+pub fn spawn_app() -> Ui {
     spawn_app_with_api_key(Some(API_KEY))
 }
 
 /// `config`を設定ファイル（`config.toml`）として起動する。`name`は設定を置くディレクトリの名前にする。
-pub fn spawn_app_with_config(name: &str, config: &str) -> PtySession {
+pub fn spawn_app_with_config(name: &str, config: &str) -> Ui {
     let config_home = Path::new(env!("CARGO_TARGET_TMPDIR")).join(name);
     let config_dir = config_home.join("redmine-tui");
     std::fs::create_dir_all(&config_dir).expect("failed to create the config directory");
@@ -73,11 +73,12 @@ pub fn spawn_app_with_config(name: &str, config: &str) -> PtySession {
         .env("XDG_CONFIG_HOME", config_home.display().to_string())
         .workdir(repo_root())
         .spawn()
+        .map(Ui::new)
         .expect("failed to start redmine-tui in a PTY")
 }
 
 /// 一時ディレクトリを`temp_root`の下に作るよう、`TMPDIR`を指定して起動する。
-pub fn spawn_app_with_temp_root(temp_root: &Path) -> PtySession {
+pub fn spawn_app_with_temp_root(temp_root: &Path) -> Ui {
     PtySessionBuilder::new(env!("CARGO_BIN_EXE_redmine-tui-draft"))
         .size(TERMINAL_WIDTH, TERMINAL_HEIGHT)
         .env("REDMINE_URL", required_env(BASE_URL_ENV))
@@ -86,6 +87,7 @@ pub fn spawn_app_with_temp_root(temp_root: &Path) -> PtySession {
         .env("TMPDIR", temp_root.display().to_string())
         .workdir(repo_root())
         .spawn()
+        .map(Ui::new)
         .expect("failed to start redmine-tui in a PTY")
 }
 
@@ -129,7 +131,7 @@ impl FakeEditor {
         initial_text
     }
 
-    pub fn spawn_app(&self, edited_text: &str) -> PtySession {
+    pub fn spawn_app(&self, edited_text: &str) -> Ui {
         PtySessionBuilder::new(env!("CARGO_BIN_EXE_redmine-tui-draft"))
             .size(TERMINAL_WIDTH, TERMINAL_HEIGHT)
             .env("REDMINE_URL", required_env(BASE_URL_ENV))
@@ -140,12 +142,13 @@ impl FakeEditor {
             .env("E2E_EDITOR_TEXT", edited_text)
             .workdir(repo_root())
             .spawn()
+            .map(Ui::new)
             .expect("failed to start redmine-tui in a PTY")
     }
 }
 
 /// `None`では親プロセスの`REDMINE_API_KEY`も引き継がないよう、`env -u`で外して起動する。
-pub fn spawn_app_with_api_key(api_key: Option<&str>) -> PtySession {
+pub fn spawn_app_with_api_key(api_key: Option<&str>) -> Ui {
     let app = env!("CARGO_BIN_EXE_redmine-tui-draft");
     let args = match api_key {
         Some(_) => vec![app],
@@ -163,6 +166,7 @@ pub fn spawn_app_with_api_key(api_key: Option<&str>) -> PtySession {
     };
     builder
         .spawn()
+        .map(Ui::new)
         .expect("failed to start redmine-tui in a PTY")
 }
 

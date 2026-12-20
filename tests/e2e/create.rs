@@ -1,6 +1,6 @@
 use crate::support::{
     Activate, AddRow, DetailHeader, Edit, FakeEditor, IssueRow, Move, NewIssue, ProjectRow, Toast,
-    Ui, UiOperations, Upload, redmine_get_json, reseed_redmine, spawn_app, wait_for_redmine,
+    UiOperations, Upload, redmine_get_json, reseed_redmine, spawn_app, wait_for_redmine,
 };
 
 // Scenario: Issue選択popupからIssueを新規作成すると、作成したIssueの詳細が開く
@@ -9,7 +9,7 @@ fn creating_an_issue_from_the_issue_select_popup_opens_the_created_issue() {
     // Given Issue選択popupでSample Projectにフォーカスしている
     reseed_redmine();
     let editor = FakeEditor::new("create_issue");
-    let mut ui = Ui::new(editor.spawn_app("e2e created issue"));
+    let mut ui = editor.spawn_app("e2e created issue");
     ui.expect(IssueRow::id(2)).to_be_visible();
     ui.expect(ProjectRow("Sample Project")).to_be_focused();
 
@@ -41,7 +41,7 @@ fn creating_a_child_from_the_children_list_creates_it_under_the_parent() {
     // Given Issue 4の詳細で子Issueの追加行にフォーカスしている
     reseed_redmine();
     let editor = FakeEditor::new("create_child_issue");
-    let mut ui = Ui::new(editor.spawn_app("e2e created child"));
+    let mut ui = editor.spawn_app("e2e created child");
     ui.open_issue_at_startup(IssueRow::id(4), Move::Down);
     ui.focus(AddRow("Subtasks"), Move::Down);
 
@@ -76,7 +76,7 @@ fn creating_a_child_from_the_children_list_creates_it_under_the_parent() {
 fn creating_a_draft_without_subject_tells_that_the_subject_is_required() {
     // Given Issue選択popupから新規作成を開いている
     reseed_redmine();
-    let mut ui = Ui::new(spawn_app());
+    let mut ui = spawn_app();
     ui.expect(IssueRow::id(2)).to_be_visible();
     ui.perform(NewIssue);
     ui.expect(DetailHeader::draft()).to_be_visible();

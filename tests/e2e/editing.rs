@@ -6,7 +6,7 @@ use crate::support::{
 /// `editor` が書き込む文字列を `edited_text` にして起動し、`id` のIssueの詳細を開く。
 fn open_issue_with_editor(editor: &FakeEditor, edited_text: &str, id: u32) -> Ui {
     reseed_redmine();
-    let mut ui = Ui::new(editor.spawn_app(edited_text));
+    let mut ui = editor.spawn_app(edited_text);
     ui.open_issue_at_startup(IssueRow::id(id), Move::Down);
     ui
 }

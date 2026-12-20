@@ -12,7 +12,7 @@ pub struct Ui {
 }
 
 impl Ui {
-    pub fn new(session: PtySession) -> Self {
+    pub(super) fn new(session: PtySession) -> Self {
         Self { session }
     }
 

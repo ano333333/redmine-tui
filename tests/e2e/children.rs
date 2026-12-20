@@ -1,5 +1,5 @@
 use crate::support::{
-    Activate, ChildRow, DetailHeader, IssueRow, Move, ParentRow, Ui, UiOperations, reseed_redmine,
+    Activate, ChildRow, DetailHeader, IssueRow, Move, ParentRow, UiOperations, reseed_redmine,
     spawn_app,
 };
 
@@ -8,7 +8,7 @@ use crate::support::{
 fn the_children_list_shows_direct_children_with_their_descendant_counts() {
     // Given seedでは、Issue 3の子であるIssue 1の下に孫のIssue 4がある
     reseed_redmine();
-    let mut ui = Ui::new(spawn_app());
+    let mut ui = spawn_app();
 
     // When Issue 3を開き、子一覧の先頭のIssue 1まで移る
     ui.open_issue_at_startup(IssueRow::id(3), Move::Down);
@@ -25,7 +25,7 @@ fn the_children_list_shows_direct_children_with_their_descendant_counts() {
 fn enter_on_a_child_opens_that_child_issue() {
     // Given seedでは、Issue 3の子であるIssue 1の下に孫のIssue 4がある
     reseed_redmine();
-    let mut ui = Ui::new(spawn_app());
+    let mut ui = spawn_app();
 
     // When Issue 3を開き、子一覧のIssue 1でEnterを押す
     ui.open_issue_at_startup(IssueRow::id(3), Move::Down);
@@ -42,7 +42,7 @@ fn enter_on_a_child_opens_that_child_issue() {
 fn the_header_shows_the_parent_issue_by_fetching_it_and_enter_opens_it() {
     // Given seedでは、Issue 1の親がIssue 3である
     reseed_redmine();
-    let mut ui = Ui::new(spawn_app());
+    let mut ui = spawn_app();
 
     // When Issue 3を開かずに、Issue 1を開く
     ui.open_issue_at_startup(IssueRow::id(1), Move::Down);

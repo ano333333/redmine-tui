@@ -2,7 +2,7 @@ use reqwest::{Method, StatusCode};
 use serde_json::json;
 
 use crate::support::{
-    Activate, DetailHeader, IssueRow, Journal, Move, PropertyField, Retry, Text, Ui, UiOperations,
+    Activate, DetailHeader, IssueRow, Journal, Move, PropertyField, Retry, Text, UiOperations,
     redmine_api, redmine_get_json, reseed_redmine, spawn_app,
 };
 
@@ -19,7 +19,7 @@ fn journal_details(issue: &serde_json::Value, journal_id: u64) -> serde_json::Va
 fn issue_fetch_failure_shows_the_reason_and_r_retries() {
     // Given Issue選択popupにIssue 2が表示されている
     reseed_redmine();
-    let mut ui = Ui::new(spawn_app());
+    let mut ui = spawn_app();
     ui.expect(IssueRow::id(2)).to_be_visible();
     // And 一覧の取得後に、Issue 2がRedmineから削除されている
     assert_eq!(
@@ -58,7 +58,7 @@ fn custom_field_value(issue: &serde_json::Value, custom_field_id: u64) -> serde_
 fn issue_detail_shows_custom_fields() {
     // Given 起動直後のIssue選択popupが表示されている
     reseed_redmine();
-    let mut ui = Ui::new(spawn_app());
+    let mut ui = spawn_app();
 
     // When Issue 1を開く
     ui.open_issue_at_startup(IssueRow::id(1), Move::Down);
@@ -93,7 +93,7 @@ fn issue_detail_shows_custom_fields() {
 fn issue_history_shows_custom_field_changes() {
     // Given 起動直後のIssue選択popupが表示されている
     reseed_redmine();
-    let mut ui = Ui::new(spawn_app());
+    let mut ui = spawn_app();
     let journal_4 = || Journal::by("user1 Fixture", "2026/01/03");
 
     // When Issue 1を開き、末尾の履歴であるJournal 4のnotesまでcursorを下げる
