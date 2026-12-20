@@ -84,19 +84,19 @@ impl UiOperations for Ui {
     }
 
     fn focus<L: Locator>(&mut self, target: L, direction: Move) {
+        let mut screen = self.capture();
         for _ in 0..MAX_FOCUS_STEPS {
-            let screen = self.capture();
             if matches!(target.resolve(&screen).as_slice(), [element] if element.focused) {
                 return;
             }
             let context = format!("looking for {}", target.describe());
-            press_and_wait_for_focus_change(self, &screen, direction.key(), &context);
+            screen = press_and_wait_for_focus_change(self, &screen, direction.key(), &context);
         }
         panic!(
             "{} was not focused after pressing {} {MAX_FOCUS_STEPS} times\nterminal frame:\n{}",
             target.describe(),
             direction.key(),
-            self.capture().all_text()
+            screen.all_text()
         );
     }
 
@@ -130,14 +130,20 @@ impl UiOperations for Ui {
 }
 
 /// `key` を1回押し、フォーカスの表示が `before` から変わるまで待つ。期限までに変わらなければ押し直さずに失敗する。
-fn press_and_wait_for_focus_change(ui: &mut Ui, before: &Screen, key: &str, context: &str) {
+/// `key` を押し、フォーカスの表示が `before` から変わった画面を返す。
+fn press_and_wait_for_focus_change(
+    ui: &mut Ui,
+    before: &Screen,
+    key: &str,
+    context: &str,
+) -> Screen {
     let signature = before.focus_signature();
     ui.press_key(key);
     let deadline = Instant::now() + WAIT_TIMEOUT;
     loop {
         let screen = ui.capture();
         if screen.focus_signature() != signature {
-            return;
+            return screen;
         }
         if Instant::now() >= deadline {
             panic!(
