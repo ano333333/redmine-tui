@@ -87,6 +87,13 @@ impl DeletedJournalItemComponent {
                     notes: self.notes.clone(),
                 }
             }
+            // 見出しの行でなければ、割り当てのないキーと同じく処理しない
+            focus_state::EventProcessResult::Toggle { row } => {
+                if !self.widget_state.toggle_at(row) {
+                    return None;
+                }
+                EventProcessResult::Handled
+            }
             focus_state::EventProcessResult::SaveRequested if self.pending => {
                 EventProcessResult::SaveRequested
             }
@@ -190,6 +197,25 @@ mod tests {
             component.process_event(key(KeyCode::Char('d'))),
             Some(EventProcessResult::Handled)
         ));
+    }
+
+    #[test]
+    fn enter_on_a_summary_row_opens_the_collapse() {
+        let entry = DeletedJournalEntry {
+            notes: "{{collapse(More)\nhidden\n}}".to_string(),
+            ..entry(DeletedJournalState::Uploading)
+        };
+        let mut component = DeletedJournalItemComponent::new(JournalId::new(3));
+        component.update(&entry, WIDTH);
+        component.focus_event(FocusEvent::CursorEnteredFromAbove { x: 0 });
+
+        assert!(matches!(
+            component.process_event(key(KeyCode::Enter)),
+            Some(EventProcessResult::Handled)
+        ));
+        component.update(&entry, WIDTH);
+        // 1(header) + 1(空行) + 1(空行) + 3(見出し・空行・中身) + 1(末尾の余白)
+        assert_eq!(component.line_count(WIDTH), 7);
     }
 
     #[test]

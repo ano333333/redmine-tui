@@ -1,4 +1,6 @@
-//! 本文やnotesのMarkdownを、単独の画像の段落を画像に置き換えてBufferへ描く。
+//! 本文やnotesのMarkdownを、単独の画像の段落を画像に、折りたたみを開閉できる見出しに置き換えてBufferへ描く。
+
+use std::collections::BTreeSet;
 
 use ratatui::buffer::Buffer;
 use ratatui::layout::{Position, Rect};
@@ -6,6 +8,7 @@ use ratatui::text::{Span, Text};
 use ratatui::widgets::{Paragraph, Widget, Wrap};
 
 use super::attachment_image::{AttachmentImageView, resolve_attachment_image};
+use crate::components::popup_markdown::label_text;
 use crate::entities::Attachment;
 use crate::i18n::tr;
 use crate::libs::redmine_markdown::{self, RedmineBlock};
@@ -58,12 +61,19 @@ pub struct MarkdownView {
     fitted: Vec<FittedImage>,
     /// 前回描いたときの入力。同じなら描き直さない。
     rendered: Option<RenderedInput>,
+    /// 前回解析したMarkdownと、その解析結果。`update`は毎フレーム呼ばれるため、同じMarkdownなら解析し直さない。
+    parsed: Option<(String, Vec<RedmineBlock>)>,
+    /// 開閉を`parse`の`open`から切り替えた折りたたみ。折りたたみを前順に数えた番号で持つ。
+    toggled: BTreeSet<usize>,
+    /// 描いた見出しの行の範囲と、その折りたたみの番号。
+    summaries: Vec<(std::ops::Range<u16>, usize)>,
 }
 
 #[derive(PartialEq)]
 struct RenderedInput {
     width: u16,
     markdown: String,
+    toggled: BTreeSet<usize>,
     images: Vec<ImageInput>,
 }
 
@@ -111,24 +121,40 @@ impl MarkdownView {
             images: Vec::new(),
             fitted: Vec::new(),
             rendered: None,
+            parsed: None,
+            toggled: BTreeSet::new(),
+            summaries: Vec::new(),
         }
     }
 
     pub fn update(&mut self, width: u16, markdown: &str, images: &MarkdownImages) {
-        let blocks = redmine_markdown::parse(markdown);
-        let views: Vec<Option<AttachmentImageView>> = blocks
-            .iter()
-            .map(|block| match block {
-                RedmineBlock::Image { dest, .. } => Some(images.resolve(dest)),
-                RedmineBlock::Text(_) => None,
-            })
-            .collect();
+        if self
+            .rendered
+            .as_ref()
+            .is_some_and(|rendered| rendered.markdown != markdown)
+        {
+            self.toggled.clear();
+        }
+        if self
+            .parsed
+            .as_ref()
+            .is_none_or(|(parsed, _)| parsed != markdown)
+        {
+            self.parsed = Some((markdown.to_string(), redmine_markdown::parse(markdown)));
+        }
+        let blocks = self.parsed.as_ref().map_or(&[][..], |(_, blocks)| blocks);
+        let mut items = Vec::new();
+        layout(blocks, 0, &self.toggled, &mut 0, images, &mut items);
         let input = RenderedInput {
             width,
             markdown: markdown.to_string(),
-            images: views
+            toggled: self.toggled.clone(),
+            images: items
                 .iter()
-                .filter_map(|view| view.as_ref().map(ImageInput::from))
+                .filter_map(|item| match &item.kind {
+                    ItemKind::Image { view, .. } => Some(ImageInput::from(view)),
+                    ItemKind::Text(_) | ItemKind::Summary { .. } => None,
+                })
                 .collect(),
         };
         if self.rendered.as_ref() == Some(&input) {
@@ -138,15 +164,17 @@ impl MarkdownView {
 
         let encoder = images.encoder();
         let mut fitted = Vec::new();
-        let mut parts: Vec<Part> = Vec::new();
-        for (block, view) in blocks.iter().zip(views) {
-            let part = match (block, view) {
-                (RedmineBlock::Text(text), _) => Part::Text(tui_markdown::from_str(text)),
-                (RedmineBlock::Image { source, .. }, view) => {
-                    match view.unwrap_or(AttachmentImageView::Unavailable) {
+        let mut parts: Vec<(u16, Part, Option<usize>)> = Vec::new();
+        for Item { x, kind } in items {
+            let inner = width.saturating_sub(x);
+            let (part, fold) = match kind {
+                ItemKind::Text(text) => (Part::Text(tui_markdown::from_str(text)), None),
+                ItemKind::Summary { label, index } => (Part::Text(Text::from(label)), Some(index)),
+                ItemKind::Image { source, view } => {
+                    let part = match view {
                         AttachmentImageView::Ready(image) => {
                             match encoder
-                                .and_then(|encoder| self.fit(encoder, &image, width, &mut fitted))
+                                .and_then(|encoder| self.fit(encoder, &image, inner, &mut fitted))
                             {
                                 Some(image) => Part::Image(image),
                                 None => {
@@ -161,26 +189,35 @@ impl MarkdownView {
                             Part::Text(fallback(source, Some(tr!("markdown-image-failed"))))
                         }
                         AttachmentImageView::Unavailable => Part::Text(fallback(source, None)),
-                    }
+                    };
+                    (part, None)
                 }
             };
-            parts.push(part);
+            parts.push((x, part, fold));
         }
         self.fitted = fitted;
 
         // tui-markdownは段落の間に空行を入れるため、分けたブロックの間にも1行空ける。
-        let heights: Vec<u16> = parts.iter().map(|part| part.height(width)).collect();
+        let heights: Vec<u16> = parts
+            .iter()
+            .map(|(x, part, _)| part.height(width.saturating_sub(*x)))
+            .collect();
         let height = heights.iter().sum::<u16>() + (parts.len() as u16).saturating_sub(1);
         let mut buffer = Buffer::empty(Rect::new(0, 0, width, height));
         let mut placements = Vec::new();
+        let mut summaries = Vec::new();
         let mut y = 0;
-        for (part, part_height) in parts.into_iter().zip(heights) {
+        for ((x, part, fold), part_height) in parts.into_iter().zip(heights) {
+            if let Some(index) = fold {
+                summaries.push((y..y + part_height, index));
+            }
             match part {
-                Part::Text(text) => {
-                    paragraph(text).render(Rect::new(0, y, width, part_height), &mut buffer)
-                }
+                Part::Text(text) => paragraph(text).render(
+                    Rect::new(x, y, width.saturating_sub(x), part_height),
+                    &mut buffer,
+                ),
                 Part::Image(image) => placements.push(MarkdownImagePlacement {
-                    position: Position::new(0, y),
+                    position: Position::new(x, y),
                     image,
                 }),
             }
@@ -188,6 +225,18 @@ impl MarkdownView {
         }
         self.buffer = buffer;
         self.images = placements;
+        self.summaries = summaries;
+    }
+
+    /// `row`が折りたたみの見出しの行なら、その折りたたみを開閉してtrueを返す。次の`update`から描き直す。
+    pub fn toggle_at(&mut self, row: u16) -> bool {
+        let Some(&(_, index)) = self.summaries.iter().find(|(rows, _)| rows.contains(&row)) else {
+            return false;
+        };
+        if !self.toggled.remove(&index) {
+            self.toggled.insert(index);
+        }
+        true
     }
 
     /// 描いたBuffer。画像の行は空いている。
@@ -235,6 +284,88 @@ impl MarkdownView {
     }
 }
 
+/// 左端から`x`列下げて描くブロック。
+struct Item<'a> {
+    x: u16,
+    kind: ItemKind<'a>,
+}
+
+enum ItemKind<'a> {
+    Text(&'a str),
+    Image {
+        source: &'a str,
+        view: AttachmentImageView,
+    },
+    /// 折りたたみの見出し。`index`は折りたたみを前順に数えた番号。
+    Summary {
+        label: String,
+        index: usize,
+    },
+}
+
+/// `blocks`を描く順に並べる。開いた折りたたみの中身は2列ずつ下げ、閉じた折りたたみの中の画像は解決しない。
+fn layout<'a>(
+    blocks: &'a [RedmineBlock],
+    x: u16,
+    toggled: &BTreeSet<usize>,
+    next_index: &mut usize,
+    images: &MarkdownImages,
+    items: &mut Vec<Item<'a>>,
+) {
+    for block in blocks {
+        let kind = match block {
+            RedmineBlock::Text(text) => ItemKind::Text(text),
+            RedmineBlock::Image { dest, source, .. } => ItemKind::Image {
+                source,
+                view: images.resolve(dest),
+            },
+            RedmineBlock::Collapsible {
+                closed,
+                opened,
+                open,
+                children,
+            } => {
+                let index = *next_index;
+                *next_index += 1;
+                let open = *open != toggled.contains(&index);
+                let label = if open {
+                    format!("▼ {}", label_text(opened))
+                } else {
+                    format!("▶ {}", label_text(closed))
+                };
+                items.push(Item {
+                    x,
+                    kind: ItemKind::Summary { label, index },
+                });
+                if open {
+                    layout(
+                        children,
+                        x.saturating_add(2),
+                        toggled,
+                        next_index,
+                        images,
+                        items,
+                    );
+                } else {
+                    *next_index += count_collapsibles(children);
+                }
+                continue;
+            }
+        };
+        items.push(Item { x, kind });
+    }
+}
+
+fn count_collapsibles(blocks: &[RedmineBlock]) -> usize {
+    blocks
+        .iter()
+        .map(|block| match block {
+            RedmineBlock::Collapsible { children, .. } => 1 + count_collapsibles(children),
+            RedmineBlock::Text(_) | RedmineBlock::Image { .. } => 0,
+        })
+        .sum()
+}
+
 enum Part<'a> {
     Text(Text<'a>),
     Image(PreparedImage),
@@ -267,6 +398,7 @@ mod tests {
     use std::path::PathBuf;
 
     use ratatui::layout::Size;
+    use unicode_width::UnicodeWidthStr;
 
     use super::*;
     use crate::stores::{AttachmentImageAction, ImageAction, ImageKey, SettingsAction};
@@ -338,7 +470,7 @@ mod tests {
                     let symbol = buffer[(x, y)].symbol();
                     if !std::mem::take(&mut skip) {
                         line.push_str(symbol);
-                        skip = symbol.chars().any(|c| c >= '\u{1100}');
+                        skip = symbol.width() > 1;
                     }
                 }
                 line.trim_end().to_string()
@@ -430,5 +562,117 @@ mod tests {
         view.update(40, "![screen](sample.png)", &MarkdownImages::none());
 
         assert_eq!(lines(&view), vec!["[img] screen"]);
+    }
+
+    #[test]
+    fn deeply_nested_details_are_laid_out_and_dropped_without_overflowing_the_stack() {
+        let markdown = format!(
+            "{}x{}",
+            "<details>".repeat(100_000),
+            "</details>".repeat(100_000)
+        );
+        let mut view = MarkdownView::new();
+
+        view.update(20, &markdown, &MarkdownImages::none());
+
+        assert_eq!(lines(&view), vec!["▶ Details"]);
+        drop(view);
+    }
+
+    #[test]
+    fn closed_collapse_shows_only_its_closed_label() {
+        let mut view = MarkdownView::new();
+
+        view.update(20, "{{collapse\nhidden\n}}", &MarkdownImages::none());
+
+        assert_eq!(lines(&view), vec!["▶ Show"]);
+    }
+
+    #[test]
+    fn open_details_shows_its_label_and_indented_children() {
+        let mut view = MarkdownView::new();
+
+        view.update(
+            20,
+            "<details open>\n<summary>More</summary>\n\nhidden\n\n</details>",
+            &MarkdownImages::none(),
+        );
+
+        assert_eq!(lines(&view), vec!["▼ More", "", "  hidden"]);
+    }
+
+    #[test]
+    fn toggle_at_a_summary_row_opens_and_closes_the_collapse() {
+        let markdown = "before\n\n{{collapse(More)\nhidden\n}}";
+        let mut view = MarkdownView::new();
+        view.update(20, markdown, &MarkdownImages::none());
+
+        assert!(view.toggle_at(2));
+        view.update(20, markdown, &MarkdownImages::none());
+        assert_eq!(lines(&view), vec!["before", "", "▼ More", "", "  hidden"]);
+
+        assert!(view.toggle_at(2));
+        view.update(20, markdown, &MarkdownImages::none());
+        assert_eq!(lines(&view), vec!["before", "", "▶ More"]);
+    }
+
+    #[test]
+    fn toggle_at_a_row_other_than_a_summary_changes_nothing() {
+        let markdown = "before\n\n{{collapse(More)\nhidden\n}}";
+        let mut view = MarkdownView::new();
+        view.update(20, markdown, &MarkdownImages::none());
+
+        assert!(!view.toggle_at(0));
+        assert!(!view.toggle_at(1));
+        view.update(20, markdown, &MarkdownImages::none());
+
+        assert_eq!(lines(&view), vec!["before", "", "▶ More"]);
+    }
+
+    #[test]
+    fn nested_collapse_indents_its_children_by_four() {
+        let mut view = MarkdownView::new();
+
+        view.update(
+            20,
+            "<details open>\n<summary>Outer</summary>\n\n\
+             <details open>\n<summary>Inner</summary>\n\nhidden\n\n</details>\n\n</details>",
+            &MarkdownImages::none(),
+        );
+
+        assert_eq!(
+            lines(&view),
+            vec!["▼ Outer", "", "  ▼ Inner", "", "    hidden"]
+        );
+    }
+
+    #[test]
+    fn toggled_state_resets_when_the_markdown_changes() {
+        let mut view = MarkdownView::new();
+        view.update(20, "{{collapse(More)\nhidden\n}}", &MarkdownImages::none());
+        assert!(view.toggle_at(0));
+        view.update(20, "{{collapse(More)\nhidden\n}}", &MarkdownImages::none());
+
+        view.update(20, "{{collapse(Other)\nhidden\n}}", &MarkdownImages::none());
+
+        assert_eq!(lines(&view), vec!["▶ Other"]);
+    }
+
+    #[test]
+    fn ready_image_in_an_open_collapse_is_placed_at_its_indent() {
+        let store = ready_store(40, 40);
+        let attachments = attachments();
+        let mut view = MarkdownView::new();
+
+        view.update(
+            20,
+            "<details open>\n<summary>More</summary>\n\n![](sample.png)\n\n</details>",
+            &MarkdownImages::new(&store, &attachments),
+        );
+
+        let [placement] = view.images() else {
+            panic!("expected one image");
+        };
+        assert_eq!(placement.position, Position::new(2, 2));
     }
 }

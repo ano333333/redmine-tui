@@ -29,20 +29,25 @@ impl BodyComponent {
     }
 
     pub fn process_event(&mut self, event: InputEvent) -> Option<EventProcessResult> {
-        self.focus_state
-            .process_event(event)
-            .map(|result| match result {
-                focus_state::EventProcessResult::CursorLeavedFromBelow => {
-                    EventProcessResult::CursorLeavedFromBelow
+        Some(match self.focus_state.process_event(event)? {
+            focus_state::EventProcessResult::CursorLeavedFromBelow => {
+                EventProcessResult::CursorLeavedFromBelow
+            }
+            focus_state::EventProcessResult::CursorLeavedFromAbove => {
+                EventProcessResult::CursorLeavedFromAbove
+            }
+            focus_state::EventProcessResult::Edit => EventProcessResult::EditRequested {
+                body: self.body.clone(),
+            },
+            // 見出しの行でなければ、割り当てのないキーと同じく処理しない
+            focus_state::EventProcessResult::Toggle { row } => {
+                if !self.widget_state.toggle_at(row) {
+                    return None;
                 }
-                focus_state::EventProcessResult::CursorLeavedFromAbove => {
-                    EventProcessResult::CursorLeavedFromAbove
-                }
-                focus_state::EventProcessResult::Edit => EventProcessResult::EditRequested {
-                    body: self.body.clone(),
-                },
-                focus_state::EventProcessResult::Handled => EventProcessResult::Handled,
-            })
+                EventProcessResult::Handled
+            }
+            focus_state::EventProcessResult::Handled => EventProcessResult::Handled,
+        })
     }
 
     pub fn focus_event(&mut self, event: super::FocusEvent) {
@@ -245,6 +250,109 @@ mod tests {
             component.line_count(WIDE_WIDTH),
             component.create_widget(),
         );
+    }
+
+    const COLLAPSE_BODY: &str = "{{collapse(More)\nhidden\n}}";
+
+    #[test]
+    fn process_event_enter_on_summary_row_opens_the_collapse() {
+        let mut component = updated_component(WIDE_WIDTH, COLLAPSE_BODY);
+        component.focus_event(FocusEvent::CursorEnteredFromAbove);
+
+        let result = component.process_event(key_event(KeyCode::Enter));
+        component.update(COLLAPSE_BODY, WIDE_WIDTH, &MarkdownImages::none());
+
+        assert!(matches!(result, Some(EventProcessResult::Handled)));
+        render_snapshot(
+            "body_component_enter_opens_collapse",
+            WIDE_WIDTH,
+            component.line_count(WIDE_WIDTH),
+            component.create_widget(),
+        );
+    }
+
+    #[test]
+    fn process_event_enter_on_open_summary_row_closes_the_collapse() {
+        let mut component = updated_component(WIDE_WIDTH, COLLAPSE_BODY);
+        component.focus_event(FocusEvent::CursorEnteredFromAbove);
+        component.process_event(key_event(KeyCode::Enter));
+        component.update(COLLAPSE_BODY, WIDE_WIDTH, &MarkdownImages::none());
+
+        let result = component.process_event(key_event(KeyCode::Enter));
+        component.update(COLLAPSE_BODY, WIDE_WIDTH, &MarkdownImages::none());
+
+        assert!(matches!(result, Some(EventProcessResult::Handled)));
+        render_snapshot(
+            "body_component_enter_closes_collapse",
+            WIDE_WIDTH,
+            component.line_count(WIDE_WIDTH),
+            component.create_widget(),
+        );
+    }
+
+    #[test]
+    fn process_event_enter_on_non_summary_row_is_not_handled() {
+        let mut component = updated_component(WIDE_WIDTH, COLLAPSE_BODY);
+        component.focus_event(FocusEvent::CursorEnteredFromAbove);
+        component.process_event(key_event(KeyCode::Enter));
+        component.update(COLLAPSE_BODY, WIDE_WIDTH, &MarkdownImages::none());
+        // 開いた後の2行目は見出しと中身の間の空行
+        component.process_event(key_event(KeyCode::Char('j')));
+
+        let result = component.process_event(key_event(KeyCode::Enter));
+
+        assert!(result.is_none());
+    }
+
+    /// 開くと見出しが2行に折り返し、閉じると1行になる本文。
+    const SHRINKING_COLLAPSE_WIDTH: u16 = 12;
+    const SHRINKING_COLLAPSE_BODY: &str = "{{collapse(x, 1 2 3 4 5 6 7 8)\na\n}}";
+
+    #[test]
+    fn closing_a_collapse_from_its_wrapped_summary_row_keeps_cursor_on_the_text() {
+        let mut component = updated_component(SHRINKING_COLLAPSE_WIDTH, SHRINKING_COLLAPSE_BODY);
+        component.focus_event(FocusEvent::CursorEnteredFromAbove);
+        component.process_event(key_event(KeyCode::Enter));
+        component.update(
+            SHRINKING_COLLAPSE_BODY,
+            SHRINKING_COLLAPSE_WIDTH,
+            &MarkdownImages::none(),
+        );
+        // 開いた見出しの折り返した2行目
+        component.process_event(key_event(KeyCode::Char('j')));
+        component.process_event(key_event(KeyCode::Enter));
+
+        component.update(
+            SHRINKING_COLLAPSE_BODY,
+            SHRINKING_COLLAPSE_WIDTH,
+            &MarkdownImages::none(),
+        );
+
+        // 閉じた本文は見出しの1行だけなので、カーソルはその行に戻る
+        assert_layout_contract(&component, SHRINKING_COLLAPSE_WIDTH, 1, Position::new(0, 0));
+    }
+
+    #[test]
+    fn enter_after_closing_from_a_wrapped_summary_row_opens_the_collapse_again() {
+        let mut component = updated_component(SHRINKING_COLLAPSE_WIDTH, SHRINKING_COLLAPSE_BODY);
+        component.focus_event(FocusEvent::CursorEnteredFromAbove);
+        component.process_event(key_event(KeyCode::Enter));
+        component.update(
+            SHRINKING_COLLAPSE_BODY,
+            SHRINKING_COLLAPSE_WIDTH,
+            &MarkdownImages::none(),
+        );
+        component.process_event(key_event(KeyCode::Char('j')));
+        component.process_event(key_event(KeyCode::Enter));
+        component.update(
+            SHRINKING_COLLAPSE_BODY,
+            SHRINKING_COLLAPSE_WIDTH,
+            &MarkdownImages::none(),
+        );
+
+        let result = component.process_event(key_event(KeyCode::Enter));
+
+        assert!(matches!(result, Some(EventProcessResult::Handled)));
     }
 
     #[test]

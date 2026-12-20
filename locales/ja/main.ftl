@@ -57,6 +57,9 @@ header-draft-badge = 新規
 
 markdown-image-loading = （読み込み中）
 markdown-image-failed = （読み込めませんでした）
+markdown-collapse-show = 表示
+markdown-collapse-hide = 隠す
+markdown-details = 詳細
 
 ## Attachments list
 

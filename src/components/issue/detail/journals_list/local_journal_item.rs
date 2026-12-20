@@ -74,6 +74,11 @@ impl LocalJournalItemComponent {
                     notes: self.notes.clone(),
                 })
             }
+            // 見出しの行でなければ、割り当てのないキーと同じく処理しない
+            focus_state::EventProcessResult::Toggle { row } => self
+                .widget_state
+                .toggle_at(row)
+                .then_some(EventProcessResult::Handled),
             focus_state::EventProcessResult::SaveRequested if self.editable => {
                 Some(EventProcessResult::SaveRequested)
             }
@@ -176,5 +181,26 @@ mod tests {
             component.process_event(key_event(KeyCode::Char('s'), KeyModifiers::control())),
             Some(EventProcessResult::Handled)
         ));
+    }
+
+    #[test]
+    fn process_event_enter_on_summary_row_is_handled() {
+        let entry = LocalJournalEntry {
+            journal: LocalJournal {
+                notes: "{{collapse(More)\nhidden\n}}".to_string(),
+            },
+            state: LocalJournalState::LocalOnly { failure: None },
+        };
+        let mut component = LocalJournalItemComponent::new();
+        component.update(&entry, 32);
+        component.focus_event(FocusEvent::CursorEnteredFromAbove { x: 0 });
+
+        assert!(matches!(
+            component.process_event(key_event(KeyCode::Enter, KeyModifiers::none())),
+            Some(EventProcessResult::Handled)
+        ));
+        component.update(&entry, 32);
+        // 1(header) + 1(空行) + 1(空行) + 3(見出し・空行・中身) + 1(末尾の余白)
+        assert_eq!(component.line_count(32), 7);
     }
 }
