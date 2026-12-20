@@ -61,6 +61,8 @@ pub struct MarkdownView {
     fitted: Vec<FittedImage>,
     /// 前回描いたときの入力。同じなら描き直さない。
     rendered: Option<RenderedInput>,
+    /// 前回解析したMarkdownと、その解析結果。`update`は毎フレーム呼ばれるため、同じMarkdownなら解析し直さない。
+    parsed: Option<(String, Vec<RedmineBlock>)>,
     /// 開閉を`parse`の`open`から切り替えた折りたたみ。折りたたみを前順に数えた番号で持つ。
     toggled: BTreeSet<usize>,
     /// 描いた見出しの行の範囲と、その折りたたみの番号。
@@ -119,6 +121,7 @@ impl MarkdownView {
             images: Vec::new(),
             fitted: Vec::new(),
             rendered: None,
+            parsed: None,
             toggled: BTreeSet::new(),
             summaries: Vec::new(),
         }
@@ -132,9 +135,16 @@ impl MarkdownView {
         {
             self.toggled.clear();
         }
-        let blocks = redmine_markdown::parse(markdown);
+        if self
+            .parsed
+            .as_ref()
+            .is_none_or(|(parsed, _)| parsed != markdown)
+        {
+            self.parsed = Some((markdown.to_string(), redmine_markdown::parse(markdown)));
+        }
+        let blocks = self.parsed.as_ref().map_or(&[][..], |(_, blocks)| blocks);
         let mut items = Vec::new();
-        layout(&blocks, 0, &self.toggled, &mut 0, images, &mut items);
+        layout(blocks, 0, &self.toggled, &mut 0, images, &mut items);
         let input = RenderedInput {
             width,
             markdown: markdown.to_string(),
