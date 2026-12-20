@@ -1,6 +1,5 @@
 import_guard::architecture! {
     outgoing {
-        default(local, deny);
         deny(
             ::{
                 crossterm, ratatui_crossterm, ratzilla, web_sys, js_sys, wasm_bindgen,

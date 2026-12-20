@@ -33,7 +33,7 @@
 - UI 表示の変更では、影響する snapshot を確認してください。snapshot の更新は意図した差分だと判断できる場合に限って行ってください。
 - `datas/`、`xtask/src/seed_redmine.rs`、`docker/redmine/fresh_test_data.sql`、`tests/redmine_seeder_files_test.sh` はローカル Redmine テストデータの整合性に関わります。fixture 追加・変更時はあわせて確認してください。
 - ドキュメントやコメントを書く・直すときは、置き場所と書き方を [.agents/skills/documentation-layers/SKILL.md](.agents/skills/documentation-layers/SKILL.md) に従って決めてください。
-- モジュールが依存してよい範囲はコメントに書かず、`import_guard::architecture!` 宣言で書いてください。層の規則はその層の `mod.rs` の冒頭に、それより下のモジュールだけの制限や例外はそのモジュールの冒頭に置いてください。
+- モジュールが依存してよい範囲はコメントに書かず、`import_guard::architecture!` 宣言で書いてください。層の規則はその層の `mod.rs` の冒頭に、それより下のモジュールだけの制限や例外はそのモジュールの冒頭に置いてください。モジュール間の依存は、使われる側の `incoming { allow_only(...) }` で利用元を並べる書き方を優先してください。
 - ディレクトリ固有の規則は、そのディレクトリの `AGENTS.md` にあります。
 
 ## Testing

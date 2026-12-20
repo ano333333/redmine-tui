@@ -1,5 +1,5 @@
 import_guard::architecture! {
-    outgoing { allow_only(crate::{libs, entities, vos}); }
+    incoming { allow_only(crate::{components, platform, i18n, usecases, entry, runner}); }
     // traitの引数・戻り値の型は、定義したmoduleがallowで見せる。
     incoming(inherent, fn, struct, enum, union, type, const, static, macro) {
         deny(

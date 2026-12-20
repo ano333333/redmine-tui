@@ -1,3 +1,7 @@
+import_guard::architecture! {
+    incoming { allow_only(crate::{entry, runner}); }
+}
+
 #[cfg(feature = "native")]
 use directories::ProjectDirs;
 #[cfg(feature = "native")]

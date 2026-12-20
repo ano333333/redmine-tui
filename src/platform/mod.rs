@@ -1,7 +1,5 @@
 import_guard::architecture! {
-    outgoing {
-        allow_only(crate::{i18n, usecases, stores, clients, entities, vos});
-    }
+    incoming { allow_only(crate::{components, entry, runner}); }
 }
 
 #[cfg(feature = "native")]
