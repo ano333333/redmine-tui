@@ -80,7 +80,7 @@ flowchart LR
 - Webデモとseederは`crates/fixture-data`でYAMLを共通のDTOに変換し、ファイル間の参照を検証する。Webデモはbuild時に`datas/`を走査して埋め込んだ文字列を渡し、DTOをdomain型に変換する。seederはファイルを読み、DTOからSQLを生成する。
 - Redmine clientテスト（`container-tests`）とE2E（`e2e-tests`）はfeatureで分け、xtaskが起動した一時的なRedmineに対してだけ実行する。テストごとにseedを入れ直す。
 - E2Eはnative版をPTY上で起動し、端末の画面とRedmine APIだけを観測するブラックボックスのテストである。`tests/e2e/support`がPTYとキーの割り当てを隠し、シナリオは画面に見える情報で要素を探すLocatorと、キーを表に出さない操作で書く。キーの割り当てや描画の細部が変わっても、直すのはsupportだけで済む。
-- CIは単体テストとbuild、メッセージカタログの検査（`cargo xtask check-locales`）、Redmine clientテスト、E2E、Web buildを別のjobで実行する。単体テストのjobでは`cargo xtask check-test-rules`でテスト規約を、`cargo xtask check-architecture`で層の依存方向も検査する。Pagesへの配信とmutation testingは別のworkflowで行う。
+- CIは単体テストとbuild、メッセージカタログの検査（`cargo xtask check-locales`）、Redmine clientテスト、E2E、Web buildを別のjobで実行する。単体テストのjobでは`cargo xtask check-test-rules`でテスト規約も検査する。層の依存方向は、どのjobでもbuildのたびに`build.rs`がguard-buildで検査する。Pagesへの配信とmutation testingは別のworkflowで行う。
 
 ## Component
 
@@ -126,7 +126,8 @@ flowchart TD
 
 - `usecases`は`components`に依存しない。ComponentはRedmineのUsecaseを直接呼ばず、`UsecaseRequest`でrunnerに起動を要求する。
 - `clients`は`stores`にも`usecases`にも依存しない。実装は起動処理が組み立て、`UsecaseClients`としてrunnerに渡す。
-- 共通層（components、widgets、stores、usecases、entities、vos）は、crossterm、Ratzilla、DOM、Tokio、filesystem、process、HTTP実装に直接依存しない。wasm32でbuildできない`ratatui-image`は`stores/terminal_image.rs`の型からだけ使う。
+- 共通層（components、widgets、stores、usecases、entities、vos）は、crossterm、Ratzilla、DOM、Tokio、filesystem、process、環境変数、HTTP実装に直接依存しない。wasm32でbuildできない`ratatui-image`は`stores/terminal_image.rs`の型からだけ使う。
+- これらの依存の規則は各層の`mod.rs`の`architecture!`宣言にあり、buildのたびに検査される。
 
 ### データの流れ
 

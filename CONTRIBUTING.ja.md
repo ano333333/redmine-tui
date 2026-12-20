@@ -90,17 +90,11 @@ cargo xtask check-docs
 
 `docs/assets/` を除く `docs/` の Markdown と HTML について、同名のもう一方があるか、見出しのレベルと文字列が同じ順序で並ぶか、ローカルリンクの参照先があるかを確認します。HTML には `docs/assets/doc.css` の読み込みを求め、`<style>` 要素があると失敗します。`<script>` を含むすべての要素の `href` と `src` を確かめます。HTML はスクリプト無効の HTML5 として読むため、`<template>` の中身は数えず、`<noscript>` の中身はほかの要素と同じく確かめます。`disabled` や `alternate` を付けた `<link>`、`type` が `text/css` 以外の `<link>`、`<noscript>` の中の `<link>` は CSS の読み込みとみなしません。リンクはファイルの場所を起点に確かめるため、`href` を持つ `<base>` 要素がある HTML は失敗します。Markdown は CommonMark として読み、見出しは表示される文字列で比べ、リンクは参照形式の定義も確かめます。Markdown にコメント以外の生の HTML を書くと失敗します。リポジトリの外を指すローカルリンクと `/` で始まるリンクは失敗します。外部 URL とページ内アンカーの参照先は確認しません。リンクのパスはパーセントエンコードをデコードしてから確かめ、`/` で終わるパスはディレクトリでなければ失敗します。`<link>` の `media` は見ません。`docs/` の書き方の規約は [AGENTS.md](AGENTS.md) にあります。
 
-CI と同じ層の依存方向の検査を実行します。
+層の依存方向は `cargo build` と `cargo test` のたびに `build.rs` が [guard-build](https://github.com/ano333333/guard-build) で検査し、`src/` の `architecture!` 宣言に反する依存があればファイル位置と宣言の位置を表示して失敗します。層の規則は各層の `mod.rs` の冒頭に、例外や個別の制限はそのモジュールの冒頭にあります。cfg は build の feature と target に従うので、Web 版の依存は Web 版の build で検査します。
 
 ```sh
-cargo xtask check-architecture
+cargo build --no-default-features --features web-demo --target wasm32-unknown-unknown
 ```
-
-検査は `src/` の Rust ファイルを読み、[docs/architecture.md](docs/architecture.md) の「層と依存」に反する依存と、`widget.rs`・`src/widgets/` と `focus_state.rs` に入れてはいけない依存（[src/components/AGENTS.md](src/components/AGENTS.md)）を、ファイル位置と規則つきで報告して失敗します。規則と例外は `xtask/src/check_architecture.rs` にあります。`#[test]`、`#[tokio::test]`、`#[cfg(test)]` を付けたか、`container-tests` と `e2e-tests` の feature に限った item、`impl` と trait のメンバー、field、variant、match の arm、文、式と、`#[cfg(test)]` で宣言したファイルは対象外です。その他の feature 条件のコードは検査します。
-
-共通層は client の実装（HTTP client、native のファイル client、デモの client）を使わず、`clients` の trait を使います。Widget は、`src/` のどこかで `Widget`・`StatefulWidget`・`WidgetRef`・`StatefulWidgetRef` を実装している型です。`focus_state.rs` では、Widget の struct literal と tuple constructor、`default` の呼び出し、receiver を取らずに `Self` かその型を返す関連関数の呼び出しを報告します。Widget と FocusState のファイルでは、receiver が何であっても `dispatch` という名前のメソッドと関連関数を呼べません。Widget のファイルは `clients` に依存できず、`std::io::stdin`・`stdout`・`stderr` とそれらの handle の型、`print!`・`println!`・`eprint!`・`eprintln!`・`dbg!` も使えません。`ratatui` が再 export した `crossterm` と、crossterm で端末を初期化する `ratatui` の関数は crossterm として、`std::os::*::net` の socket はネットワークとして、`std::env::set_current_dir`・`set_var`・`remove_var` は process として扱います。環境変数の読み取りは許します。例外は並べた path と完全に一致するものだけを許します。そのため `stores/terminal_image.rs` は画像の型とメモリ上で decode・encode する関数を使えますが、`image::open` や `Picker::from_query_stdio` は使えません。
-
-名前解決はしません。`use` の別名（`use crate as x`、`use std as x`、`extern crate x as y` を含む）・入れ子と `super`・`self` はファイルの位置から展開しますが、再 export は元の定義まで辿りません。そのため規則には `DefaultRedmineClient` のような再 export した名前も別に並べています。glob はどの名前を取り込むかが分かりません。2つ以上の segment からなる path はファイル内の各 glob の下でも試すので、`use crate::*;` のあとの `components::App` は報告しますが、glob で取り込んだ1語の名前は glob そのものでしか検査しません。Widget と FocusState のファイルでは、`Dispatcher` と `RequestSink` はどこから来たかによらず名前で判定します。Widget は型名の最後の segment で判定するので、同じ名前の別の型も Widget とみなします。`#[path]` で置いたファイルの `super` はファイルの位置で解決します。`use` で取り込んだ名前はファイル内の scope を区別しません。`r#components` のような raw identifier は `r#` を除いた名前として読みます。`format!` や `vec!` のように `,` か `;` で区切った式だけからなるマクロの本体は、マクロの外と同じく検査します。それ以外のマクロの本体は `a::b` の並びだけを拾い、展開はしません。`#[serde(...)]` では、`with`・`serialize_with`・`deserialize_with`・`default`・`skip_serializing_if`・`getter`・`from`・`try_from`・`into`・`remote` に文字列で書いた path を検査します。`use` を介さずに呼ぶマクロや、`Path` の値に対する `exists()` の呼び出し、`image::DynamicImage` の値に対する `save()` の呼び出し、Widget のファイルに型を書いていない値に対する client の trait のメソッド呼び出し、Widget を返す関数を FocusState から呼ぶことのように型推論で決まる依存は検出できないため、レビューで確認してください。
 
 Snapshot テストには `cargo-insta` を使います。
 

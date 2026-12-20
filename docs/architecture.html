@@ -195,7 +195,7 @@
 <li>Webデモとseederは<code>crates/fixture-data</code>でYAMLを共通のDTOに変換し、ファイル間の参照を検証する。Webデモはbuild時に<code>datas/</code>を走査して埋め込んだ文字列を渡し、DTOをdomain型に変換する。seederはファイルを読み、DTOからSQLを生成する。</li>
 <li>Redmine clientテスト（<code>container-tests</code>）とE2E（<code>e2e-tests</code>）はfeatureで分け、xtaskが起動した一時的なRedmineに対してだけ実行する。テストごとにseedを入れ直す。</li>
 <li>E2Eはnative版をPTY上で起動し、端末の画面とRedmine APIだけを観測するブラックボックスのテストである。<code>tests/e2e/support</code>がPTYとキーの割り当てを隠し、シナリオは画面に見える情報で要素を探すLocatorと、キーを表に出さない操作で書く。キーの割り当てや描画の細部が変わっても、直すのはsupportだけで済む。</li>
-<li>CIは単体テストとbuild、メッセージカタログの検査（<code>cargo xtask check-locales</code>）、Redmine clientテスト、E2E、Web buildを別のjobで実行する。単体テストのjobでは<code>cargo xtask check-test-rules</code>でテスト規約を、<code>cargo xtask check-architecture</code>で層の依存方向も検査する。Pagesへの配信とmutation testingは別のworkflowで行う。</li>
+<li>CIは単体テストとbuild、メッセージカタログの検査（<code>cargo xtask check-locales</code>）、Redmine clientテスト、E2E、Web buildを別のjobで実行する。単体テストのjobでは<code>cargo xtask check-test-rules</code>でテスト規約も検査する。層の依存方向は、どのjobでもbuildのたびに<code>build.rs</code>がguard-buildで検査する。Pagesへの配信とmutation testingは別のworkflowで行う。</li>
 </ul>
 <h2 id="component">Component</h2>
 <h3 id="layers">層と依存</h3>
@@ -236,7 +236,8 @@
 <ul>
 <li><code>usecases</code>は<code>components</code>に依存しない。ComponentはRedmineのUsecaseを直接呼ばず、<code>UsecaseRequest</code>でrunnerに起動を要求する。</li>
 <li><code>clients</code>は<code>stores</code>にも<code>usecases</code>にも依存しない。実装は起動処理が組み立て、<code>UsecaseClients</code>としてrunnerに渡す。</li>
-<li>共通層（components、widgets、stores、usecases、entities、vos）は、crossterm、Ratzilla、DOM、Tokio、filesystem、process、HTTP実装に直接依存しない。wasm32でbuildできない<code>ratatui-image</code>は<code>stores/terminal_image.rs</code>の型からだけ使う。</li>
+<li>共通層（components、widgets、stores、usecases、entities、vos）は、crossterm、Ratzilla、DOM、Tokio、filesystem、process、環境変数、HTTP実装に直接依存しない。wasm32でbuildできない<code>ratatui-image</code>は<code>stores/terminal_image.rs</code>の型からだけ使う。</li>
+<li>これらの依存の規則は各層の<code>mod.rs</code>の<code>architecture!</code>宣言にあり、buildのたびに検査される。</li>
 </ul>
 <h3 id="data-flow">データの流れ</h3>
 <p>Fluxを参考にした一方向のデータフローである。</p>
