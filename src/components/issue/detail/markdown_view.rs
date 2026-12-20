@@ -219,7 +219,6 @@ impl MarkdownView {
     }
 
     /// `row`が折りたたみの見出しの行なら、その折りたたみを開閉してtrueを返す。次の`update`から描き直す。
-    #[cfg_attr(not(test), allow(dead_code))] // FIXME: 本文とnotesのEnterから呼ぶまで未使用。
     pub fn toggle_at(&mut self, row: u16) -> bool {
         let Some(&(_, index)) = self.summaries.iter().find(|(rows, _)| rows.contains(&row)) else {
             return false;

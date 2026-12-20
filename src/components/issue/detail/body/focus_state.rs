@@ -13,6 +13,10 @@ pub enum EventProcessResult {
     CursorLeavedFromBelow,
     CursorLeavedFromAbove,
     Edit,
+    /// カーソルの行(本文の座標)の折りたたみを開閉する。
+    Toggle {
+        row: u16,
+    },
     Handled,
 }
 
@@ -22,6 +26,7 @@ enum Action {
     MoveDown,
     MoveUp,
     Edit,
+    Toggle,
 }
 
 pub struct FocusState {
@@ -70,7 +75,7 @@ impl FocusState {
 
         if let Some(cursor_position) = &mut self.cursor_position {
             cursor_position.x = cursor_position.x.min(self.width);
-            cursor_position.y = cursor_position.y.min(self.height);
+            cursor_position.y = cursor_position.y.min(self.height.saturating_sub(1));
         }
     }
 
@@ -97,6 +102,7 @@ impl FocusState {
             KeyCode::Char('j') => Some(Action::MoveDown),
             KeyCode::Char('k') => Some(Action::MoveUp),
             KeyCode::Char('e') => Some(Action::Edit),
+            KeyCode::Enter => Some(Action::Toggle),
             _ => None,
         }
     }
@@ -142,6 +148,7 @@ impl FocusState {
                 Some(EventProcessResult::Handled)
             }
             Action::Edit => Some(EventProcessResult::Edit),
+            Action::Toggle => Some(EventProcessResult::Toggle { row: cursor.y }),
         }
     }
 }
@@ -272,6 +279,31 @@ mod tests {
     }
 
     #[test]
+    fn process_event_enter_returns_toggle_with_cursor_row() {
+        let mut state = FocusState::new();
+        state.update(10, 5);
+        focus_at(&mut state, 3, 2);
+
+        let result = state.process_event(key_event(KeyCode::Enter));
+
+        assert!(matches!(
+            result,
+            Some(EventProcessResult::Toggle { row: 2 })
+        ));
+        assert_eq!(state.get_cursor_position(), gutter_indented_position(3, 2));
+    }
+
+    #[test]
+    fn process_event_enter_is_ignored_when_unfocused() {
+        let mut state = FocusState::new();
+        state.update(10, 5);
+
+        let result = state.process_event(key_event(KeyCode::Enter));
+
+        assert!(result.is_none());
+    }
+
+    #[test]
     fn update_clamps_existing_cursor_to_new_size() {
         let mut state = FocusState::new();
         state.update(10, 5);
@@ -279,7 +311,7 @@ mod tests {
 
         state.update(4, 3);
 
-        assert_eq!(state.get_cursor_position(), gutter_indented_position(4, 3));
+        assert_eq!(state.get_cursor_position(), gutter_indented_position(4, 2));
     }
 
     #[test]

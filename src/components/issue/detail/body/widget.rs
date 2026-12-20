@@ -73,6 +73,11 @@ impl BodyWidgetState {
             .update(width.saturating_sub(GUTTER_WIDTH), body, images);
     }
 
+    /// `row`(本文の座標)が折りたたみの見出しの行なら開閉してtrueを返す。次の`update`から描き直す。
+    pub fn toggle_at(&mut self, row: u16) -> bool {
+        self.view.toggle_at(row)
+    }
+
     /// Widgetの左上から見た画像の位置。
     pub fn images(&self) -> Vec<MarkdownImagePlacement> {
         self.view
