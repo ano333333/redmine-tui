@@ -61,6 +61,8 @@ impl Locator for SelectOption {
 }
 
 /// popup の中の入れ子の箱で、タイトルが `.0` と完全に一致するもの。`text` は箱の内側の文字列から前後の空白を除いたもの。
+///
+/// `focused` は枠線が `FOCUS_BORDER` か。popup の中のどの箱の枠線も `FOCUS_BORDER` でないときは、内側に反転表示の文字カーソルがあるか。添付の入力欄は枠線を `FOCUS_BORDER` にせず、フォーカスを文字カーソルで示す。日付選択の入力欄はフォーカスがなくても文字カーソルを出すので、枠線を優先する。
 pub struct TextField(pub &'static str);
 
 impl Locator for TextField {
@@ -69,13 +71,26 @@ impl Locator for TextField {
     }
 
     fn resolve(&self, screen: &Screen) -> Vec<Element> {
-        boxes_in_popups(screen)
+        screen
+            .frames()
             .into_iter()
-            .filter(|frame| frame.title.as_deref() == Some(self.0))
-            .map(|frame| Element {
-                text: screen.text_in_region(&frame.inner()).trim().to_string(),
-                focused: frame.has_focus_border(screen),
-                region: frame.region,
+            .filter(|frame| frame.is_popup())
+            .flat_map(|popup| {
+                let boxes = screen.nested_frames(&popup);
+                let border_shows_focus = boxes.iter().any(|frame| frame.has_focus_border(screen));
+                boxes
+                    .into_iter()
+                    .filter(|frame| frame.title.as_deref() == Some(self.0))
+                    .map(|frame| Element {
+                        text: screen.text_in_region(&frame.inner()).trim().to_string(),
+                        focused: if border_shows_focus {
+                            frame.has_focus_border(screen)
+                        } else {
+                            has_caret(screen, &frame.inner())
+                        },
+                        region: frame.region,
+                    })
+                    .collect::<Vec<_>>()
             })
             .collect()
     }
@@ -100,6 +115,11 @@ impl Locator for Button {
             })
             .collect()
     }
+}
+
+fn has_caret(screen: &Screen, region: &Region) -> bool {
+    (region.row..region.bottom())
+        .any(|row| (region.col..region.right()).any(|col| screen.is_inverse(row, col)))
 }
 
 fn boxes_in_popups(screen: &Screen) -> Vec<Frame> {

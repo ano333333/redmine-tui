@@ -12,9 +12,7 @@ const NONE_CHOICE: &str = "No selection (None)";
 fn open_issue(id: u32) -> Ui {
     reseed_redmine();
     let mut ui = Ui::new(spawn_app());
-    ui.expect(IssueRow::id(2)).to_be_visible();
-    ui.step(Move::Right);
-    ui.open_issue(IssueRow::id(id), Move::Down);
+    ui.open_issue_at_startup(IssueRow::id(id), Move::Down);
     ui
 }
 

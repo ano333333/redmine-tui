@@ -4,10 +4,12 @@ use std::time::Instant;
 
 use super::locator::{Locator, Screen};
 use super::ui::Ui;
-use super::{DetailHeader, IssueRow, IssueSelectPopup, WAIT_TIMEOUT};
+use super::{DetailHeader, FakeEditor, IssueRow, IssueSelectPopup, WAIT_TIMEOUT};
 
 /// `focus` が目的の要素を探して押すキーの上限。
 const MAX_FOCUS_STEPS: usize = 200;
+/// 端末がカーソル位置の問い合わせ（DSR）に返す応答。位置は使われないので左上にする。
+const CURSOR_POSITION_REPORT: &str = "\x1b[1;1R";
 
 pub enum Move {
     Up,
@@ -67,6 +69,12 @@ pub trait UiOperations {
     fn type_text(&mut self, text: &str);
     /// フォーカス中の Issue 列で `row` まで `direction` に進んで開き、popup が閉じて詳細の題名に `row` の番号が出るまで待つ。
     fn open_issue(&mut self, row: IssueRow, direction: Move);
+    /// 起動直後の Issue 選択 popup で `row` が出るのを待ち、Issue 列へ移ってから `open_issue` で開く。
+    fn open_issue_at_startup(&mut self, row: IssueRow, direction: Move);
+    /// `FakeEditor` の終了を待ち、アプリが端末を戻すときのカーソル位置の問い合わせに答える。editor に渡された編集前の内容を返す。
+    ///
+    /// testty の仮想端末はカーソル位置の問い合わせに応答しないため、ratatui の `Terminal::clear` が timeout して editor での編集の失敗になる。crossterm は先に届いた応答も保持するため、editor の終了直後に応答を書き込めば問い合わせに間に合う。
+    fn finish_editing(&mut self, editor: &FakeEditor) -> String;
 }
 
 impl UiOperations for Ui {
@@ -106,6 +114,18 @@ impl UiOperations for Ui {
         self.perform(Activate);
         self.expect(IssueSelectPopup).to_be_hidden();
         self.expect(DetailHeader::issue(id)).to_be_visible();
+    }
+
+    fn open_issue_at_startup(&mut self, row: IssueRow, direction: Move) {
+        self.expect(IssueRow::id(row.number())).to_be_visible();
+        self.step(Move::Right);
+        self.open_issue(row, direction);
+    }
+
+    fn finish_editing(&mut self, editor: &FakeEditor) -> String {
+        let initial_text = editor.take_initial_text();
+        self.write_text(CURSOR_POSITION_REPORT);
+        initial_text
     }
 }
 

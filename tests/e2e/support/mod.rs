@@ -13,7 +13,10 @@ mod popup;
 mod toast;
 mod ui;
 
-pub use detail::{DetailHeader, PropertyField};
+pub use detail::{
+    AddCommentButton, AddRow, AttachmentRow, Body, BodyLine, ChildRow, DetailHeader, Journal,
+    ParentRow, PropertyField, Section,
+};
 pub use issue_select::{IssueRow, IssueSelectPopup, Preview};
 pub use operations::{Activate, Close, Edit, Move, OpenIssueSelect, UiOperations};
 pub use popup::{Button, Popup, SelectOption, TextField};
@@ -115,6 +118,15 @@ impl FakeEditor {
     ///
     /// editorに渡された編集前の内容を返す。
     pub fn finish_editing(&self, session: &mut PtySession) -> String {
+        let initial_text = self.take_initial_text();
+        session
+            .write_bytes(b"\x1b[1;1R")
+            .expect("failed to answer the cursor position query");
+        initial_text
+    }
+
+    /// editorが起動して編集前の内容を記録するのを待ち、その内容を返して記録を消す。
+    fn take_initial_text(&self) -> String {
         let deadline = Instant::now() + WAIT_TIMEOUT;
         while !self.capture.exists() {
             assert!(Instant::now() < deadline, "the fake editor was not started");
@@ -123,9 +135,6 @@ impl FakeEditor {
         let initial_text =
             std::fs::read_to_string(&self.capture).expect("failed to read the captured text");
         let _ = std::fs::remove_file(&self.capture);
-        session
-            .write_bytes(b"\x1b[1;1R")
-            .expect("failed to answer the cursor position query");
         initial_text
     }
 

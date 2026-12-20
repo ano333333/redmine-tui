@@ -17,6 +17,11 @@ pub const FOCUS_BORDER: CellColor = CellColor {
     blue: 0,
 };
 
+/// カーソルを隠す制御シーケンス。testty が画面を再現する出力は、カーソルが隠れているときこれで始まる。
+const HIDE_CURSOR: &[u8] = b"\x1b[?25l";
+/// カーソルの位置を調べるために書く文字。アプリが表示しない私用領域の文字にする。
+const CURSOR_PROBE: &str = "\u{E000}";
+
 /// 1回取得した画面。セルの文字・背景色・前景色・装飾を読む。
 pub struct Screen {
     frame: TerminalFrame,
@@ -55,6 +60,28 @@ impl Screen {
         self.frame.fg_color(row, col)
     }
 
+    /// 文字を反転して表示しているか。入力欄の文字カーソルはこの表示になる。
+    pub fn is_inverse(&self, row: u16, col: u16) -> bool {
+        self.frame
+            .cell_style(row, col)
+            .is_some_and(|style| style.inverse())
+    }
+
+    /// 端末のカーソルの位置（行, 列）。隠れているときは `None`。
+    ///
+    /// testty は位置を返さないので、画面を再現する出力の末尾に `CURSOR_PROBE` を足して解釈し直し、それが書かれたセルをカーソルの位置とみなす。
+    pub fn cursor(&self) -> Option<(u16, u16)> {
+        let mut output = self.frame.contents_formatted();
+        if output.starts_with(HIDE_CURSOR) {
+            return None;
+        }
+        output.extend_from_slice(CURSOR_PROBE.as_bytes());
+        let probe = TerminalFrame::new(self.cols(), self.rows(), &output);
+        (0..self.rows())
+            .flat_map(|row| (0..self.cols()).map(move |col| (row, col)))
+            .find(|&(row, col)| probe.cell_text(row, col) == CURSOR_PROBE)
+    }
+
     pub fn text_in_region(&self, region: &Region) -> String {
         self.frame.text_in_region(region)
     }
@@ -68,9 +95,11 @@ impl Screen {
             .collect()
     }
 
-    /// 背景色を持つセルと前景が `FOCUS_BORDER` のセルの位置と、それを含む行の文字列。フォーカスの表示が変わったかを比べるためだけに使う。
+    /// 背景色を持つセル・前景が `FOCUS_BORDER` のセル・反転表示のセルの位置と、それを含む行の文字列、端末のカーソルの位置。フォーカスの表示が変わったかを比べるためだけに使う。
     ///
     /// 背景は `FOCUS_BG` に限らない。日付選択のカレンダーは選んだ日を独自の背景色で示すので、色の値ではなく背景色を持つセルの位置の変化で移動を検出する。
+    ///
+    /// 詳細画面の本文と Journal は、全体を強調したまま中の行を移るので、背景色が変わらない移動を端末のカーソルで検出する。添付の入力欄は枠線を `FOCUS_BORDER` にしないので、入力欄の移動を反転表示の文字カーソルで検出する。
     pub fn focus_signature(&self) -> FocusSignature {
         let rows = (0..self.rows())
             .filter_map(|row| {
@@ -78,6 +107,7 @@ impl Screen {
                     .filter(|&col| {
                         self.bg_color(row, col).is_some()
                             || self.fg_color(row, col) == Some(FOCUS_BORDER)
+                            || self.is_inverse(row, col)
                     })
                     .collect();
                 (!cols.is_empty()).then(|| FocusedRow {
@@ -87,7 +117,10 @@ impl Screen {
                 })
             })
             .collect();
-        FocusSignature { rows }
+        FocusSignature {
+            rows,
+            cursor: self.cursor(),
+        }
     }
 
     /// 閉じた罫線の箱のうち、ほかの箱の内側にない外側の箱。入力欄やボタンの箱は、それを囲む箱があるので含まない。
@@ -167,6 +200,7 @@ impl Screen {
 #[derive(PartialEq, Eq)]
 pub struct FocusSignature {
     rows: Vec<FocusedRow>,
+    cursor: Option<(u16, u16)>,
 }
 
 #[derive(PartialEq, Eq)]
@@ -179,14 +213,16 @@ struct FocusedRow {
 impl FocusSignature {
     /// 失敗メッセージ用に、フォーカスの表示がある行を並べる。
     pub fn describe(&self) -> String {
-        if self.rows.is_empty() {
-            return "(none)".to_string();
-        }
-        self.rows
-            .iter()
-            .map(|focused| format!("- row {}: {:?}", focused.row, focused.text))
-            .collect::<Vec<_>>()
-            .join("\n")
+        let rows = if self.rows.is_empty() {
+            "(none)".to_string()
+        } else {
+            self.rows
+                .iter()
+                .map(|focused| format!("- row {}: {:?}", focused.row, focused.text))
+                .collect::<Vec<_>>()
+                .join("\n")
+        };
+        format!("{rows}\ncursor: {:?}", self.cursor)
     }
 }
 
