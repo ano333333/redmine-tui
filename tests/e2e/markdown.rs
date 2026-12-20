@@ -6,7 +6,7 @@ use crate::support::{
     spawn_app, wait_for_text, wait_until,
 };
 
-/// Issue 4の詳細の先頭から、最後の行（追加したJournalのnotes）までのcursor移動の回数より多い回数。
+/// Issue 4の詳細の先頭から、最後の行（Local Journalの作成ボタン）までのcursor移動の回数より多い回数。
 const J_PRESSES_TO_LAST_JOURNAL: usize = 40;
 
 /// `text`を含む行を返す。
