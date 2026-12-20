@@ -1,4 +1,4 @@
-//! Redmine式のMarkdownを、単独の画像の段落と、それ以外の文章に分ける。
+//! Redmine式のMarkdownを、単独の画像の段落と、`{{collapse}}`の折りたたみと、それ以外の文章に分ける。
 
 use std::ops::Range;
 
@@ -15,13 +15,74 @@ pub enum RedmineBlock {
         dest: String,
         source: String,
     },
+    /// Redmineの折りたたみ。
+    Collapsible {
+        closed: Label,
+        opened: Label,
+        open: bool,
+        children: Vec<RedmineBlock>,
+    },
 }
 
-/// `markdown`を解析し、最上位の段落のうち画像1つだけからなるものを画像のブロックにする。
+/// 見出し。既定の見出しは表示する言語で決まるので、種類だけ持つ。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Label {
+    Text(String),
+    Show,
+    Hide,
+    #[expect(dead_code, reason = "`<summary>`のない`<details>`の解析で作る予定")]
+    Details,
+}
+
+/// `markdown`を解析し、最上位の段落のうち画像1つだけからなるものを画像のブロックに、
+/// `{{collapse}}`を閉じた折りたたみのブロックにする。
 ///
-/// 文中の画像、リストや引用の中の画像、コードブロックの中の記法は文章に残す。空白だけの文章は返さない。
+/// `{{collapse}}`は、コードの外で行頭から始まり、前後が文章の端か空行のときだけ折りたたみにする。
+/// Redmineは見出しやリストの直後のものも折りたたむが、ここでは文章に残す。
+/// 文中の画像やマクロ、リストや引用の中の画像、コードブロックの中の記法は文章に残す。
+/// エスケープした`!{{collapse}}`はコードの外では`!`を除いた文章にする。空白だけの文章は返さない。
 /// 文章と画像の`source`は、`\r`を除き、段落の中の1つだけの改行をhard breakに、コードの外の`$`を`\$`に書き換えた後のMarkdown。
 pub fn parse(markdown: &str) -> Vec<RedmineBlock> {
+    // Redmineは解析の前に`\r`を除く。
+    let markdown = markdown.replace('\r', "");
+    let markdown = markdown.as_str();
+    let code = code_ranges(markdown);
+    let mut blocks = Vec::new();
+    // 折りたたみの間の文章。エスケープの`!`を除いて集める。
+    let mut text = String::new();
+    let mut text_start = 0;
+    // マクロもコードの範囲も前から順に並び、コードの範囲は重ならないので、見る位置を進めながら比べる。
+    let mut code = code.iter().peekable();
+    // Redmineはマクロを、Markdownの解析の前に元の文章から探す。
+    for found in find_macros(markdown) {
+        while code.next_if(|code| code.end <= found.range.start).is_some() {}
+        if !markdown[found.name.clone()].eq_ignore_ascii_case("collapse")
+            || code
+                .peek()
+                .is_some_and(|code| code.contains(&found.range.start))
+        {
+            continue;
+        }
+        text.push_str(&markdown[text_start..found.range.start]);
+        if found.escaped {
+            text_start = found.range.start + 1;
+            continue;
+        }
+        if !stands_alone(markdown, &found.range) {
+            text_start = found.range.start;
+            continue;
+        }
+        blocks.extend(parse_text(&std::mem::take(&mut text)));
+        blocks.push(Collapse::from_match(markdown, &found).to_block());
+        text_start = found.range.end;
+    }
+    text.push_str(&markdown[text_start..]);
+    blocks.extend(parse_text(&text));
+    blocks
+}
+
+/// 最上位の段落のうち画像1つだけからなるものを画像のブロックにし、残りを文章にする。
+fn parse_text(markdown: &str) -> Vec<RedmineBlock> {
     let markdown = with_hard_breaks(markdown);
     let markdown = markdown.as_str();
     let mut blocks = Vec::new();
@@ -39,12 +100,230 @@ pub fn parse(markdown: &str) -> Vec<RedmineBlock> {
     blocks
 }
 
+/// コードブロックとコードスパンの範囲。
+fn code_ranges(markdown: &str) -> Vec<Range<usize>> {
+    let options = parse_options().difference(Options::ENABLE_MATH);
+    Parser::new_ext(markdown, options)
+        .into_offset_iter()
+        .filter_map(|(event, range)| match event {
+            Event::Start(Tag::CodeBlock(_)) | Event::Code(_) => Some(range),
+            _ => None,
+        })
+        .collect()
+}
+
+/// `range`が行頭から行末までを占め、前後の行が文章の端か空行か。
+fn stands_alone(markdown: &str, range: &Range<usize>) -> bool {
+    let before = &markdown[..range.start];
+    let after = &markdown[range.end..];
+    let blank_before = match before.strip_suffix('\n') {
+        Some(before) => before.rsplit('\n').next().is_some_and(is_blank),
+        None => before.is_empty(),
+    };
+    let blank_after = match after.strip_prefix('\n') {
+        Some(after) => after.split('\n').next().is_some_and(is_blank),
+        None => after.is_empty(),
+    };
+    blank_before && blank_after
+}
+
+fn is_blank(line: &str) -> bool {
+    line.trim_ascii().is_empty()
+}
+
+/// `{{collapse}}`マクロの引数と本文。
+struct Collapse {
+    args: Option<String>,
+    block: Option<String>,
+}
+
+impl Collapse {
+    fn from_match(markdown: &str, found: &MacroMatch) -> Self {
+        Self {
+            args: found.args.clone().map(|args| markdown[args].to_string()),
+            block: found.block.clone().map(|block| markdown[block].to_string()),
+        }
+    }
+
+    /// Redmineの`collapse`マクロと同じく、引数がなければ既定の見出しにし、本文を別の文書として解析する。
+    fn to_block(&self) -> RedmineBlock {
+        let args = self.args.as_deref().map(split_args).unwrap_or_default();
+        let label =
+            |arg: Option<&String>, default| arg.map_or(default, |arg| Label::Text(arg.clone()));
+        RedmineBlock::Collapsible {
+            closed: label(args.first(), Label::Show),
+            opened: label(args.get(1).or(args.first()), Label::Hide),
+            open: false,
+            children: parse(self.block.as_deref().unwrap_or_default().trim_ascii()),
+        }
+    }
+}
+
+/// Redmineの`MACROS_RE`に一致したマクロの範囲。`range`はエスケープの`!`を含む。
+struct MacroMatch {
+    range: Range<usize>,
+    escaped: bool,
+    name: Range<usize>,
+    args: Option<Range<usize>>,
+    block: Option<Range<usize>>,
+}
+
+/// Redmineの`MACROS_RE`で`gsub`するのと同じく、前から重ならないようにマクロを探す。
+fn find_macros(markdown: &str) -> Vec<MacroMatch> {
+    let closes = MacroCloses::new(markdown);
+    let mut found = Vec::new();
+    let mut position = 0;
+    while let Some(offset) = markdown[position..].find(['!', '{']) {
+        let start = position + offset;
+        match closes.macro_at(start) {
+            Some(matched) => {
+                position = matched.range.end;
+                found.push(matched);
+            }
+            None => position = start + 1,
+        }
+    }
+    found
+}
+
+/// マクロの閉じになりうる位置。候補ごとに残りの文章を読み直さないよう、最初に一度だけ集める。
+struct MacroCloses<'a> {
+    markdown: &'a str,
+    /// `\n}}`の`\n`の位置。
+    blocks: Vec<usize>,
+    /// `)}}`の`)`の位置。
+    args: Vec<usize>,
+    newlines: Vec<usize>,
+}
+
+impl<'a> MacroCloses<'a> {
+    fn new(markdown: &'a str) -> Self {
+        let positions = |pattern: &str| {
+            markdown
+                .match_indices(pattern)
+                .map(|(index, _)| index)
+                .collect::<Vec<_>>()
+        };
+        Self {
+            markdown,
+            blocks: positions("\n}}"),
+            args: positions(")}}"),
+            newlines: positions("\n"),
+        }
+    }
+
+    /// `!?{{name(args)?(\n block \n)?}}`の形で、引数は改行を含まない最短の`)`まで、本文は最短の`\n}}`までを読む。
+    fn macro_at(&self, start: usize) -> Option<MacroMatch> {
+        let bytes = self.markdown.as_bytes();
+        let escaped = bytes[start] == b'!';
+        let open = start + usize::from(escaped);
+        if !bytes[open..].starts_with(b"{{") {
+            return None;
+        }
+        let name_start = open + 2;
+        let name_end = name_start
+            + bytes[name_start..]
+                .iter()
+                .take_while(|byte| byte.is_ascii_alphanumeric() || **byte == b'_')
+                .count();
+        if name_end == name_start {
+            return None;
+        }
+        let (args, (block, end)) = match self.args_close(name_end) {
+            Some(close) => (Some(name_end + 1..close), self.macro_end(close + 1)?),
+            None => (None, self.macro_end(name_end)?),
+        };
+        Some(MacroMatch {
+            range: start..end,
+            escaped,
+            name: name_start..name_end,
+            args,
+            block,
+        })
+    }
+
+    /// `(`と同じ行の`)`のうち、後ろに本文と閉じが続く最初のものの位置。
+    fn args_close(&self, name_end: usize) -> Option<usize> {
+        if self.markdown.as_bytes().get(name_end) != Some(&b'(') {
+            return None;
+        }
+        let args_start = name_end + 1;
+        let line_end = first_at(&self.newlines, args_start).unwrap_or(self.markdown.len());
+        // `)`の後ろが`}}`でも`\n`でもなければ閉じられない。`\n`が続く`)`は行末のひとつだけ。
+        first_at(&self.args, args_start)
+            .filter(|close| *close < line_end)
+            .or_else(|| {
+                let close = line_end.checked_sub(1)?;
+                (close >= args_start
+                    && self.markdown.as_bytes()[close] == b')'
+                    && self.macro_end(line_end).is_some())
+                .then_some(close)
+            })
+    }
+
+    /// `position`から本文と閉じの`}}`を読み、本文の範囲とマクロの終わりを返す。
+    fn macro_end(&self, position: usize) -> Option<(Option<Range<usize>>, usize)> {
+        let rest = &self.markdown[position..];
+        if rest.starts_with("}}") {
+            return Some((None, position + 2));
+        }
+        if !rest.starts_with('\n') {
+            return None;
+        }
+        let newline = first_at(&self.blocks, position + 1)?;
+        Some((Some(position..newline + 1), newline + 3))
+    }
+}
+
+/// 昇順の`positions`のうち、`position`以降で最初のもの。
+fn first_at(positions: &[usize], position: usize) -> Option<usize> {
+    positions
+        .get(positions.partition_point(|found| *found < position))
+        .copied()
+}
+
+/// Redmineのマクロの引数と同じく、引用符の外のカンマで分け、末尾の空の引数を除き、囲む引用符を外す。
+fn split_args(args: &str) -> Vec<String> {
+    let mut pieces = Vec::new();
+    let mut start = 0;
+    // カンマは後ろに続く`"`が偶数個のときだけ区切りになる。カンマごとに数え直さないよう、前から数えた個数を全体から引く。
+    let mut quotes_after = args.matches('"').count();
+    let mut counted = 0;
+    for (comma, _) in args.match_indices(',') {
+        quotes_after -= args[counted..comma].matches('"').count();
+        counted = comma;
+        if !quotes_after.is_multiple_of(2) {
+            continue;
+        }
+        pieces.push(args[start..comma].trim_end_matches(|c: char| c.is_ascii_whitespace()));
+        start = args.len()
+            - args[comma + 1..]
+                .trim_start_matches(|c: char| c.is_ascii_whitespace())
+                .len();
+    }
+    pieces.push(&args[start..]);
+    while pieces.last().is_some_and(|piece| piece.is_empty()) {
+        pieces.pop();
+    }
+    pieces
+        .into_iter()
+        .map(|piece| {
+            let piece = match piece
+                .strip_prefix('"')
+                .and_then(|piece| piece.strip_suffix('"'))
+            {
+                Some(inner) => inner,
+                None => piece,
+            };
+            piece.replace("\"\"", "\"")
+        })
+        .collect()
+}
+
 /// soft breakの改行の前に空白2つを足してhard breakにし、コードの外の`$`をエスケープする。
 fn with_hard_breaks(markdown: &str) -> String {
     // Redmineは`common_mark_enable_hardbreaks`が既定でtrueのため、段落の中の1つだけの改行を`<br>`で描く。
     // tui-markdownはsoft breakを空白で描くので、Redmineと同じ行の分け方になるようMarkdownの側で書き換える。
-    // Redmineは解析の前に`\r`を除く。
-    let markdown = markdown.replace('\r', "");
     let mut rewritten = String::with_capacity(markdown.len());
     let mut copied = 0;
     // コードブロックと自動リンクの中では`\`がエスケープにならないため、`$`を書き換えない。
@@ -52,7 +331,7 @@ fn with_hard_breaks(markdown: &str) -> String {
     // Redmineは数式の拡張を使わないため、`$`を文字として解析する。
     // tui-markdownは`$…$`を数式として描き、間の改行を落とすので、`$`をエスケープして文字のまま渡す。
     let options = parse_options().difference(Options::ENABLE_MATH);
-    for (event, range) in Parser::new_ext(&markdown, options).into_offset_iter() {
+    for (event, range) in Parser::new_ext(markdown, options).into_offset_iter() {
         match event {
             Event::Start(Tag::CodeBlock(_))
             | Event::Start(Tag::Link {
@@ -212,6 +491,19 @@ mod tests {
         RedmineBlock::Text(text.to_string())
     }
 
+    fn collapsible(closed: Label, opened: Label, children: Vec<RedmineBlock>) -> RedmineBlock {
+        RedmineBlock::Collapsible {
+            closed,
+            opened,
+            open: false,
+            children,
+        }
+    }
+
+    fn label(text: &str) -> Label {
+        Label::Text(text.to_string())
+    }
+
     #[test]
     fn single_newline_in_a_paragraph_becomes_a_hard_break() {
         assert_eq!(parse("line1\nline2"), vec![text("line1  \nline2")]);
@@ -362,5 +654,181 @@ mod tests {
         let markdown = "[![](a.png)](https://example.com)";
 
         assert_eq!(parse(markdown), vec![text(markdown)]);
+    }
+
+    #[test]
+    fn collapse_without_arguments_uses_the_default_labels() {
+        assert_eq!(
+            parse("{{collapse\nhidden\n}}"),
+            vec![collapsible(Label::Show, Label::Hide, vec![text("hidden")])]
+        );
+    }
+
+    #[test]
+    fn collapse_with_one_argument_uses_it_for_both_labels() {
+        assert_eq!(
+            parse("{{collapse(More)\nhidden\n}}"),
+            vec![collapsible(
+                label("More"),
+                label("More"),
+                vec![text("hidden")]
+            )]
+        );
+    }
+
+    #[test]
+    fn collapse_with_two_arguments_uses_them_for_closed_and_opened() {
+        assert_eq!(
+            parse("{{collapse(More, Less)\nhidden\n}}"),
+            vec![collapsible(
+                label("More"),
+                label("Less"),
+                vec![text("hidden")]
+            )]
+        );
+    }
+
+    #[test]
+    fn comma_inside_quotes_does_not_split_the_arguments() {
+        assert_eq!(
+            parse("{{collapse(\"a, b\",\"say \"\"c\"\"\")\nhidden\n}}"),
+            vec![collapsible(
+                label("a, b"),
+                label("say \"c\""),
+                vec![text("hidden")]
+            )]
+        );
+    }
+
+    #[test]
+    fn collapse_name_is_case_insensitive() {
+        assert_eq!(
+            parse("{{Collapse\nhidden\n}}"),
+            vec![collapsible(Label::Show, Label::Hide, vec![text("hidden")])]
+        );
+    }
+
+    #[test]
+    fn collapse_body_is_parsed_as_its_own_document() {
+        assert_eq!(
+            parse("{{collapse\n![](a.png)\n\nline1\nline2\n}}"),
+            vec![collapsible(
+                Label::Show,
+                Label::Hide,
+                vec![image("", "a.png", "![](a.png)\n"), text("\nline1  \nline2"),]
+            )]
+        );
+    }
+
+    #[test]
+    fn text_around_a_collapse_is_kept_in_order() {
+        assert_eq!(
+            parse("before\n\n{{collapse\nhidden\n}}\n\nafter"),
+            vec![
+                text("before\n\n"),
+                collapsible(Label::Show, Label::Hide, vec![text("hidden")]),
+                text("\n\nafter"),
+            ]
+        );
+    }
+
+    #[test]
+    fn collapse_inside_a_fenced_code_block_stays_text() {
+        let markdown = "```\n\n{{collapse\nhidden\n}}\n\n```";
+
+        assert_eq!(parse(markdown), vec![text(markdown)]);
+    }
+
+    #[test]
+    fn collapse_right_after_a_paragraph_line_stays_text() {
+        assert_eq!(
+            parse("before\n{{collapse\nhidden\n}}"),
+            vec![text("before  \n{{collapse  \nhidden  \n}}")]
+        );
+    }
+
+    #[test]
+    fn collapse_followed_by_a_line_of_text_stays_text() {
+        assert_eq!(
+            parse("{{collapse\nhidden\n}}\nafter"),
+            vec![text("{{collapse  \nhidden  \n}}  \nafter")]
+        );
+    }
+
+    #[test]
+    fn escaped_collapse_inside_code_keeps_the_exclamation_mark() {
+        let markdown = "`!{{collapse}}`";
+
+        assert_eq!(parse(markdown), vec![text(markdown)]);
+    }
+
+    #[test]
+    fn collapse_inside_a_sentence_stays_text() {
+        assert_eq!(
+            parse("see {{collapse\nhidden\n}} here"),
+            vec![text("see {{collapse  \nhidden  \n}} here")]
+        );
+    }
+
+    #[test]
+    fn escaped_collapse_becomes_text_without_the_exclamation_mark() {
+        assert_eq!(
+            parse("!{{collapse\nhidden\n}}"),
+            vec![text("{{collapse  \nhidden  \n}}")]
+        );
+    }
+
+    #[test]
+    fn nested_collapse_closes_the_outer_one_at_the_first_closing_braces() {
+        // Redmineのマクロの本文は最短の`\n}}`で終わるため、内側の閉じで外側が閉じる。
+        assert_eq!(
+            parse("{{collapse\nouter\n\n{{collapse\ninner\n}}\n\n}}"),
+            vec![
+                collapsible(
+                    Label::Show,
+                    Label::Hide,
+                    vec![text("outer\n\n{{collapse  \ninner")]
+                ),
+                text("\n\n}}"),
+            ]
+        );
+    }
+
+    #[test]
+    fn collapse_without_a_body_can_be_nested() {
+        assert_eq!(
+            parse("{{collapse\nouter\n\n{{collapse(x)}}\n}}"),
+            vec![collapsible(
+                Label::Show,
+                Label::Hide,
+                vec![
+                    text("outer\n\n"),
+                    collapsible(label("x"), label("x"), vec![]),
+                ]
+            )]
+        );
+    }
+
+    #[test]
+    fn closing_braces_not_right_after_a_newline_do_not_close_a_collapse() {
+        let markdown = "{{collapse\nhidden\n  }}";
+
+        assert_eq!(parse(markdown), vec![text("{{collapse  \nhidden  \n  }}")]);
+    }
+
+    #[test]
+    fn collapse_with_crlf_line_endings_is_recognized() {
+        assert_eq!(
+            parse("{{collapse\r\nhidden\r\n}}"),
+            vec![collapsible(Label::Show, Label::Hide, vec![text("hidden")])]
+        );
+    }
+
+    #[test]
+    fn collapse_inside_the_block_of_another_macro_stays_text() {
+        assert_eq!(
+            parse("{{other\n{{collapse\nhidden\n}}"),
+            vec![text("{{other  \n{{collapse  \nhidden  \n}}")]
+        );
     }
 }

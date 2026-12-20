@@ -6,6 +6,7 @@ use ratatui::text::{Span, Text};
 use ratatui::widgets::{Paragraph, Widget, Wrap};
 
 use super::attachment_image::{AttachmentImageView, resolve_attachment_image};
+use crate::components::popup_markdown::open_collapsibles;
 use crate::entities::Attachment;
 use crate::i18n::tr;
 use crate::libs::redmine_markdown::{self, RedmineBlock};
@@ -115,12 +116,12 @@ impl MarkdownView {
     }
 
     pub fn update(&mut self, width: u16, markdown: &str, images: &MarkdownImages) {
-        let blocks = redmine_markdown::parse(markdown);
+        let blocks = open_collapsibles(redmine_markdown::parse(markdown));
         let views: Vec<Option<AttachmentImageView>> = blocks
             .iter()
             .map(|block| match block {
                 RedmineBlock::Image { dest, .. } => Some(images.resolve(dest)),
-                RedmineBlock::Text(_) => None,
+                RedmineBlock::Text(_) | RedmineBlock::Collapsible { .. } => None,
             })
             .collect();
         let input = RenderedInput {
@@ -142,6 +143,8 @@ impl MarkdownView {
         for (block, view) in blocks.iter().zip(views) {
             let part = match (block, view) {
                 (RedmineBlock::Text(text), _) => Part::Text(tui_markdown::from_str(text)),
+                // `open_collapsibles`が折りたたみを見出しと中身に置き換え済み。
+                (RedmineBlock::Collapsible { .. }, _) => continue,
                 (RedmineBlock::Image { source, .. }, view) => {
                     match view.unwrap_or(AttachmentImageView::Unavailable) {
                         AttachmentImageView::Ready(image) => {

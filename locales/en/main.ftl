@@ -57,6 +57,9 @@ header-draft-badge = New
 
 markdown-image-loading = {" "}(loading)
 markdown-image-failed = {" "}(could not be loaded)
+markdown-collapse-show = Show
+markdown-collapse-hide = Hide
+markdown-details = Details
 
 ## Attachments list
 
