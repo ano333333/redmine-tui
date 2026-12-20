@@ -1,5 +1,12 @@
 //! native版とWeb版でapplication lifecycleを共有するrunner。
 
+import_guard::architecture! {
+    outgoing {
+        deny(crate::platform::host, reason = "native版とWeb版のhostの実装はentryが選ぶ");
+        allow(direct(crate::platform::host));
+    }
+}
+
 use std::{cell::RefCell, io, rc::Rc, time::Duration};
 
 use crate::{

@@ -1,3 +1,7 @@
+import_guard::architecture! {
+    outgoing { deny(crate::stores); }
+}
+
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use ratatui::style::Style;
