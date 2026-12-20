@@ -1,3 +1,22 @@
+import_guard::architecture! {
+    outgoing {
+        allow_only(crate::{vos});
+        deny(
+            ::{
+                crossterm, ratatui_crossterm, ratzilla, web_sys, js_sys, wasm_bindgen,
+                wasm_bindgen_futures, tokio, reqwest, directories,
+            },
+            ::ratatui,
+            ::std::{env, fs, net, os, process},
+            reason = "共通層はplatformの実装に直接依存しない",
+        );
+        deny(
+            ::{ratatui_image, image},
+            reason = "wasm32でbuildできない画像crate。stores::terminal_imageだけが例外を持つ",
+        );
+    }
+}
+
 pub mod attachment;
 pub mod category;
 pub mod custom_field;

@@ -8,6 +8,50 @@
 //! `IssueComponent`と`IssueDetailComponent`は、`EventProcessResult`の代わりに`AppComponent`が
 //! 解釈する`ComponentRequest`を同じ規則で返す。
 
+import_guard::architecture! {
+    outgoing {
+        allow_only(
+            crate::{widgets, platform, i18n, usecases, stores, clients, libs, entities, vos},
+        );
+        deny(
+            ::{
+                crossterm, ratatui_crossterm, ratzilla, web_sys, js_sys, wasm_bindgen,
+                wasm_bindgen_futures, tokio, reqwest, directories,
+            },
+            ::ratatui::{crossterm, backend},
+            ::std::{env, fs, net, os, process},
+            reason = "共通層はplatformの実装に直接依存しない",
+        );
+        deny(
+            ::{ratatui_image, image},
+            reason = "wasm32でbuildできない画像crate。stores::terminal_imageだけが例外を持つ",
+        );
+    }
+    for(**::widget) {
+        outgoing {
+            deny(
+                crate::{platform, usecases, clients, stores::store, components::request_sink},
+                reason = "Widgetの責務はsrc/components/AGENTS.mdに従う",
+            );
+            deny(
+                ::std::{io, print, println, eprint, eprintln, dbg},
+                reason = "Widgetは端末へ直接読み書きしない",
+            );
+        }
+    }
+    for(**::focus_state) {
+        outgoing {
+            deny(
+                crate::{stores, entities, usecases, clients, i18n, components::request_sink},
+                reason = "FocusStateの責務はsrc/components/AGENTS.mdに従う",
+            );
+        }
+        outgoing(inherent) {
+            deny(crate::{widgets, components::**::widget}, reason = "FocusStateはWidgetを作らない");
+        }
+    }
+}
+
 pub mod app;
 pub mod attachment_input_popup;
 pub mod component_request;

@@ -1,5 +1,11 @@
 //! 画面に表示する文言を、起動時に選んだ言語のメッセージカタログから引く。
 
+import_guard::architecture! {
+    outgoing {
+        allow_only(crate::{usecases, stores, clients, entities, vos});
+    }
+}
+
 use std::sync::OnceLock;
 
 use fluent_bundle::concurrent::FluentBundle;
