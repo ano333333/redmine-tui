@@ -5,7 +5,7 @@ use std::{env, fmt::Write, fs, path::Path};
 const NUMBERED_DIRS: [&str; 3] = ["issues", "journals", "attachments"];
 
 fn main() {
-    import_guard_build::check("src/main.rs");
+    import_guard_build::check_strict("src/main.rs");
     let datas = Path::new(&env::var("CARGO_MANIFEST_DIR").unwrap()).join("datas");
     // demo moduleは`cfg(test)`でもcompileされ、build scriptからはそれを判別できないため、
     // web-demo featureの有無にかかわらず生成する。
