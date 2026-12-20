@@ -10,6 +10,13 @@ pub const FOCUS_BG: CellColor = CellColor {
     blue: 0x55,
 };
 
+/// フォーカス中の入力欄とボタンの枠線の色。端末の標準色の LightGreen で、testty はこの RGB で返す。
+pub const FOCUS_BORDER: CellColor = CellColor {
+    red: 0,
+    green: 255,
+    blue: 0,
+};
+
 /// 1回取得した画面。セルの文字・背景色・前景色・装飾を読む。
 pub struct Screen {
     frame: TerminalFrame,
@@ -44,6 +51,10 @@ impl Screen {
         self.frame.bg_color(row, col)
     }
 
+    pub fn fg_color(&self, row: u16, col: u16) -> Option<CellColor> {
+        self.frame.fg_color(row, col)
+    }
+
     pub fn text_in_region(&self, region: &Region) -> String {
         self.frame.text_in_region(region)
     }
@@ -57,12 +68,17 @@ impl Screen {
             .collect()
     }
 
-    /// 背景が `FOCUS_BG` のセルの位置と、それを含む行の文字列。popup の背後の行も含むので、フォーカスの表示が変わったかを比べるためだけに使う。
+    /// 背景色を持つセルと前景が `FOCUS_BORDER` のセルの位置と、それを含む行の文字列。フォーカスの表示が変わったかを比べるためだけに使う。
+    ///
+    /// 背景は `FOCUS_BG` に限らない。日付選択のカレンダーは選んだ日を独自の背景色で示すので、色の値ではなく背景色を持つセルの位置の変化で移動を検出する。
     pub fn focus_signature(&self) -> FocusSignature {
         let rows = (0..self.rows())
             .filter_map(|row| {
                 let cols: Vec<u16> = (0..self.cols())
-                    .filter(|&col| self.bg_color(row, col) == Some(FOCUS_BG))
+                    .filter(|&col| {
+                        self.bg_color(row, col).is_some()
+                            || self.fg_color(row, col) == Some(FOCUS_BORDER)
+                    })
                     .collect();
                 (!cols.is_empty()).then(|| FocusedRow {
                     row,
@@ -80,20 +96,38 @@ impl Screen {
     ///
     /// 背後の全角文字が popup の左右の辺にまたがる行では辺が描かれず、同じく枠として見つからない。E2E は英語で動かすので、日本語表示のテストを足すまでは起きない。
     pub fn frames(&self) -> Vec<Frame> {
-        let boxes: Vec<Region> = (0..self.rows())
+        let boxes = self.boxes();
+        self.outermost(&boxes, |_| true)
+    }
+
+    /// `parent` の内側にある箱のうち、`parent` の中のほかの箱の内側にないもの。popup の中の入力欄やボタンの箱を返す。
+    pub fn nested_frames(&self, parent: &Frame) -> Vec<Frame> {
+        let boxes = self.boxes();
+        self.outermost(&boxes, |region| {
+            *region != parent.region && parent.region.encloses(region)
+        })
+    }
+
+    fn boxes(&self) -> Vec<Region> {
+        (0..self.rows())
             .flat_map(|row| (0..self.cols()).map(move |col| (row, col)))
             .filter_map(|(row, col)| self.box_at(row, col))
-            .collect();
-        boxes
+            .collect()
+    }
+
+    /// `boxes` のうち `within` を満たすものから、同じく `within` を満たすほかの箱の内側にないものを返す。
+    fn outermost(&self, boxes: &[Region], within: impl Fn(&Region) -> bool) -> Vec<Frame> {
+        let candidates: Vec<&Region> = boxes.iter().filter(|region| within(region)).collect();
+        candidates
             .iter()
             .filter(|inner| {
-                !boxes
+                !candidates
                     .iter()
                     .any(|outer| outer != *inner && outer.encloses(inner))
             })
             .map(|region| Frame {
                 title: self.frame_title(region),
-                region: *region,
+                region: **region,
             })
             .collect()
     }
@@ -177,6 +211,11 @@ impl Frame {
 
     pub fn is_popup(&self) -> bool {
         self.title.is_some()
+    }
+
+    /// 左上の角の前景が `FOCUS_BORDER` か。
+    pub fn has_focus_border(&self, screen: &Screen) -> bool {
+        screen.fg_color(self.region.row, self.region.col) == Some(FOCUS_BORDER)
     }
 }
 

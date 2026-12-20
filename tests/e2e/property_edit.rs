@@ -1,9 +1,6 @@
-use testty::session::PtySession;
-
 use crate::support::{
-    Activate, Edit, IssueRow, Move, Popup, PropertyField, SelectOption, Toast, Ui, UiOperations,
-    open_issue_from_initial_popup, press_keys, property_value, reseed_redmine, spawn_app,
-    wait_until,
+    Activate, Button, Edit, IssueRow, Move, Popup, PropertyField, SelectOption, TextField, Toast,
+    Ui, UiOperations, reseed_redmine, spawn_app,
 };
 
 /// 選択なしの選択肢。正は `locales/en/main.ftl` の `select-box-none-choice`。
@@ -138,68 +135,43 @@ fn category_popup_includes_none_and_clears_the_category() {
     ui.expect(PropertyField("Category")).to_have_value("-");
 }
 
-// 以下は日付選択のテストだけが使う。日付選択のLocatorを入れるときに移す。
-
-/// 詳細画面のproperty行。左列が0〜7行、右列が8〜14行で、右列へは同じ段の左列からlで移る。
-const RIGHT_COLUMN_FIRST_LINE: usize = 8;
-const START_DATE_LINE: usize = 9;
-
-/// 初期popupの`position`番目のIssueの詳細を開き、`line`のpropertyでeを押す。
-///
-/// 最初のjでheaderからpropertyへ移り、以降のjで1行ずつ下がる。親Issueを持つIssueでは、
-/// 最初のjでheaderの親の行へ移るため、1回多く押す。
-fn press_e_on_property(position: usize, has_parent: bool, line: usize) -> PtySession {
-    reseed_redmine();
-    let mut session = spawn_app();
-    open_issue_from_initial_popup(&mut session, position);
-    let (row, move_right) = if line < RIGHT_COLUMN_FIRST_LINE {
-        (line, false)
-    } else {
-        (line - RIGHT_COLUMN_FIRST_LINE, true)
-    };
-    let presses = row + 1 + usize::from(has_parent);
-    for _ in 0..presses {
-        session.press_key("j").expect("failed to press j");
-    }
-    if move_right {
-        session.press_key("l").expect("failed to press l");
-    }
-    session.press_key("e").expect("failed to press e");
-    session
-}
-
-/// 子Issueを持たず、Issue 3を親に持つIssue 2で`line`のpropertyの編集popupを開く。
-///
-/// 子Issueを持つIssueの優先度・開始日・期日・進捗率は子から計算され、編集できないため、Issue 2を使う。
-fn open_property_popup_of_issue_2(line: usize) -> PtySession {
-    press_e_on_property(2, true, line)
-}
-
-fn wait_for_property(session: &mut PtySession, label: &str, expected: &str) {
-    wait_until(session, &format!("{label} becoming {expected}"), |frame| {
-        frame.lines().any(|line| line.contains(label)) && property_value(frame, label) == expected
-    });
-}
-
 // Scenario: 開始日と期日を日付選択popupで変更できる
 #[test]
 fn date_picker_changes_the_start_date_and_the_due_date() {
     // Given Issue 2（開始日: 2025/12/09）の開始日popupを開いている
-    let mut session = open_property_popup_of_issue_2(START_DATE_LINE);
+    // 開始日は右列で、左列のcreatedと同じ段にある。
+    let mut ui = open_issue(2);
+    ui.focus(PropertyField("Created"), Move::Down);
+    ui.focus(PropertyField("Start date"), Move::Right);
+    ui.perform(Edit);
+    ui.expect(Popup("Select date")).to_be_visible();
 
     // When カレンダーで翌日を選び、入力欄で確定する
-    // Tabで年・月・日の欄を越えてカレンダーボタンへ移り、Enterでカレンダーを開く。
-    // lで1日進めてEnterで入力欄へ反映し、kで年の欄へ戻ってEnterで確定する。
-    let pick_next_day = ["Tab", "Tab", "Tab", "Enter", "l", "Enter", "k", "Enter"];
-    press_keys(&mut session, &pick_next_day);
+    ui.focus(Button("Calendar"), Move::NextField);
+    ui.perform(Activate);
+    ui.step(Move::Right);
+    ui.perform(Activate);
+    ui.expect(TextField("DD")).to_have_value("10");
+    ui.focus(TextField("YYYY"), Move::Up);
+    ui.perform(Activate);
 
     // Then 開始日が翌日になる
-    wait_for_property(&mut session, "Start date", "2025/12/10");
+    ui.expect(PropertyField("Start date"))
+        .to_have_value("2025/12/10");
 
-    // When 期日（2025/12/19）のpopupを開き、翌日を選ぶ
-    press_keys(&mut session, &["j", "e"]);
-    press_keys(&mut session, &pick_next_day);
+    // When 期日（2025/12/19）のpopupを開き、翌日を選んで確定する
+    ui.focus(PropertyField("Due date"), Move::Down);
+    ui.perform(Edit);
+    ui.expect(Popup("Select date")).to_be_visible();
+    ui.focus(Button("Calendar"), Move::NextField);
+    ui.perform(Activate);
+    ui.step(Move::Right);
+    ui.perform(Activate);
+    ui.expect(TextField("DD")).to_have_value("20");
+    ui.focus(TextField("YYYY"), Move::Up);
+    ui.perform(Activate);
 
     // Then 期日が翌日になる
-    wait_for_property(&mut session, "Due date", "2025/12/20");
+    ui.expect(PropertyField("Due date"))
+        .to_have_value("2025/12/20");
 }

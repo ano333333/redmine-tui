@@ -15,6 +15,8 @@ pub enum Move {
     #[expect(dead_code, reason = "左へ進むシナリオはまだ移していない")]
     Left,
     Right,
+    /// 入力欄とボタンを Tab の順に次へ進む。
+    NextField,
 }
 
 impl Move {
@@ -24,6 +26,7 @@ impl Move {
             Move::Down => "j",
             Move::Left => "h",
             Move::Right => "l",
+            Move::NextField => "Tab",
         }
     }
 }

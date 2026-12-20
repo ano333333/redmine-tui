@@ -16,7 +16,7 @@ mod ui;
 pub use detail::{DetailHeader, PropertyField};
 pub use issue_select::{IssueRow, IssueSelectPopup, Preview};
 pub use operations::{Activate, Close, Edit, Move, OpenIssueSelect, UiOperations};
-pub use popup::{Popup, SelectOption};
+pub use popup::{Button, Popup, SelectOption, TextField};
 pub use toast::Toast;
 pub use ui::Ui;
 
