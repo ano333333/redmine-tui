@@ -19,7 +19,7 @@ pub fn popup_markdown(markdown: &str) -> String {
 
 /// 折りたたみを、見出しの行と中身のブロックに置き換える。
 /// 閉じた見出しだけが違う変更も見えるよう、書かれた閉じた見出しが開いた見出しと違えば、その行も置く。
-pub fn open_collapsibles(blocks: Vec<RedmineBlock>) -> Vec<RedmineBlock> {
+fn open_collapsibles(blocks: Vec<RedmineBlock>) -> Vec<RedmineBlock> {
     let mut opened = Vec::new();
     for block in blocks {
         match block {
@@ -51,7 +51,8 @@ pub fn open_collapsibles(blocks: Vec<RedmineBlock>) -> Vec<RedmineBlock> {
     opened
 }
 
-fn label_text(label: &Label) -> String {
+/// 見出しの文字。既定の見出しは表示する言語の文字にする。
+pub fn label_text(label: &Label) -> String {
     match label {
         Label::Text(text) => text.clone(),
         Label::Show => tr!("markdown-collapse-show"),
