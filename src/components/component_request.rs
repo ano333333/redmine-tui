@@ -2,7 +2,10 @@
 //! toast、`RequestSink`への書き込みで実現するものだけを表す。
 //!
 //! 要求を作る側がStoreを読んで判断と組み立てを済ませ、`AppComponent`は要求の種類だけを見て実行する。
-//! このmoduleは`app`や子Componentのmoduleに依存しない。
+
+import_guard::architecture! {
+    outgoing { deny(crate::components); }
+}
 
 use std::fmt;
 
