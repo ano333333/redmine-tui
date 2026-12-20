@@ -1,4 +1,6 @@
-//! fixtureの参照元と、単体テストのassertの期待値を検査する。
+//! fixtureの参照元と、単体テストのassertの期待値と、E2Eのシナリオの書き方を検査する。
+
+mod e2e;
 
 use std::{fs, path::Path};
 
@@ -44,19 +46,32 @@ pub(crate) fn check_test_rules(args: Vec<String>) -> Result<(), String> {
         if path.extension().is_none_or(|ext| ext != "rs") {
             continue;
         }
-        let source =
-            fs::read_to_string(path).map_err(|err| format!("{}: {err}", path.display()))?;
-        let findings = inspect(path, &source)?;
-        for warning in findings.warnings {
-            eprintln!("{warning}");
+        report(inspect(path, &read(path)?)?, &mut errors);
+    }
+    let operations = e2e::operations(&read(Path::new(e2e::OPERATIONS))?)?;
+    for entry in WalkDir::new("tests/e2e").max_depth(1).sort_by_file_name() {
+        let entry = entry.map_err(|err| err.to_string())?;
+        let path = entry.path();
+        if e2e::in_scope(path) {
+            report(e2e::inspect(path, &read(path)?, &operations)?, &mut errors);
         }
-        errors.extend(findings.errors);
     }
     if errors.is_empty() {
         Ok(())
     } else {
         Err(errors.join("\n"))
     }
+}
+
+fn read(path: &Path) -> Result<String, String> {
+    fs::read_to_string(path).map_err(|err| format!("{}: {err}", path.display()))
+}
+
+fn report(findings: Findings, errors: &mut Vec<String>) {
+    for warning in findings.warnings {
+        eprintln!("{warning}");
+    }
+    errors.extend(findings.errors);
 }
 
 #[derive(Default)]
@@ -153,23 +168,18 @@ impl Visit<'_> for Checker<'_> {
         {
             self.findings.warnings.push(format!(
                 "{}: warning: expected value may depend on runtime data",
-                self.location(expected.span())
+                location(self.path, expected.span())
             ));
         }
     }
 }
 
-impl Checker<'_> {
-    fn location(&self, span: Span) -> String {
-        let start = span.start();
-        format!(
-            "{}:{}:{}",
-            self.path.display(),
-            start.line,
-            start.column + 1
-        )
-    }
+fn location(path: &Path, span: Span) -> String {
+    let start = span.start();
+    format!("{}:{}:{}", path.display(), start.line, start.column + 1)
+}
 
+impl Checker<'_> {
     fn check_literal(&mut self, literal: &LitStr) {
         const READERS: [&str; 2] = [
             "src/clients/local_file/demo.rs",
@@ -186,7 +196,7 @@ impl Checker<'_> {
         {
             self.findings.errors.push(format!(
                 "{}: error: unexpected reference to datas/ ({value})",
-                self.location(literal.span())
+                location(self.path, literal.span())
             ));
         }
     }

@@ -69,7 +69,8 @@ fn creating_a_local_journal_opens_the_editor_and_keeps_the_notes() {
     // When 作成ボタンの上にある、作成したLocal Journalのnotesをeで開き直す
     ui.focus(Journal::local().notes(), Move::Up);
     ui.perform(Edit);
+    let initial_text = ui.finish_editing(&editor);
 
     // Then editorには保存済みのnotesが渡される
-    assert_eq!(ui.finish_editing(&editor), "local journal notes");
+    assert_eq!(initial_text, "local journal notes");
 }
