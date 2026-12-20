@@ -1,6 +1,6 @@
 import_guard::architecture! {
+    incoming { allow_only(crate::{components, widgets, platform, i18n, usecases, entry, runner}); }
     outgoing {
-        allow_only(crate::{entities, vos});
         deny(
             ::{
                 crossterm, ratatui_crossterm, ratzilla, web_sys, js_sys, wasm_bindgen,

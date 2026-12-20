@@ -1,6 +1,7 @@
 //! native版とWeb版でapplication lifecycleを共有するrunner。
 
 import_guard::architecture! {
+    incoming { allow_only(crate::entry); }
     outgoing {
         deny(crate::platform::host, reason = "native版とWeb版のhostの実装はentryが選ぶ");
         allow(direct(crate::platform::host));

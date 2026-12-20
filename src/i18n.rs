@@ -1,9 +1,7 @@
 //! 画面に表示する文言を、起動時に選んだ言語のメッセージカタログから引く。
 
 import_guard::architecture! {
-    outgoing {
-        allow_only(crate::{usecases, stores, clients, entities, vos});
-    }
+    incoming { allow_only(crate::{components, widgets, platform, entry}); }
 }
 
 use std::sync::OnceLock;

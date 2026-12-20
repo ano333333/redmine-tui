@@ -9,10 +9,8 @@
 //! 解釈する`ComponentRequest`を同じ規則で返す。
 
 import_guard::architecture! {
+    incoming { allow_only(crate::runner); }
     outgoing {
-        allow_only(
-            crate::{widgets, platform, i18n, usecases, stores, clients, libs, entities, vos},
-        );
         deny(
             ::{
                 crossterm, ratatui_crossterm, ratzilla, web_sys, js_sys, wasm_bindgen,
