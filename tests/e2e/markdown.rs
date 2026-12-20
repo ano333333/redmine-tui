@@ -2,19 +2,13 @@ use reqwest::{Method, StatusCode};
 use serde_json::json;
 
 use crate::support::{
-    open_issue_from_initial_popup, press_keys, redmine_api, redmine_get_json, reseed_redmine,
-    spawn_app, wait_for_text, wait_until,
+    Activate, AddCommentButton, Body, BodyLine, IssueRow, Journal, Move, Ui, UiOperations,
+    redmine_api, redmine_get_json, reseed_redmine, spawn_app,
 };
 
-/// Issue 4の詳細の先頭から、最後の行（Local Journalの作成ボタン）までのcursor移動の回数より多い回数。
-const J_PRESSES_TO_LAST_JOURNAL: usize = 40;
-
-/// `text`を含む行を返す。
-fn line_containing<'a>(frame: &'a str, text: &str) -> &'a str {
-    frame
-        .lines()
-        .find(|line| line.contains(text))
-        .unwrap_or_else(|| panic!("{text:?} is not displayed\nterminal frame:\n{frame}"))
+/// Givenで追加したJournalの見出しの行。追加したIssue 4のJournalはこの1件だけである。
+fn added_journal() -> Journal {
+    Journal::by_user("Redmine Admin")
 }
 
 // Scenario: 本文とnotesの段落の中の1つだけの改行は、Redmineと同じく改行として表示される
@@ -35,21 +29,22 @@ fn a_single_newline_inside_a_paragraph_is_shown_as_a_line_break() {
         ),
         StatusCode::NO_CONTENT
     );
-    let mut session = spawn_app();
+    let mut ui = Ui::new(spawn_app());
 
-    // When 一覧の1番目にあるIssue 4を開く
-    open_issue_from_initial_popup(&mut session, 0);
+    // When Issue 4を開く
+    ui.open_issue_at_startup(IssueRow::id(4), Move::Down);
 
     // Then 本文の改行の前後は、別の行に表示される
-    let frame = wait_for_text(&mut session, "body second line");
-    assert!(!line_containing(&frame, "body first line").contains("body second line"));
+    ui.expect(BodyLine("body second line")).to_be_visible();
+    ui.expect(BodyLine("body first line"))
+        .not_to_contain_text("body second line");
 
-    // When 末尾のJournalまでcursorを下げる
-    press_keys(&mut session, &["j"; J_PRESSES_TO_LAST_JOURNAL]);
+    // When 画面の下に隠れたnotesが見えるよう、末尾のLocal Journal作成ボタンまでcursorを下げる
+    ui.focus(AddCommentButton, Move::Down);
 
     // Then notesの改行の前後も、別の行に表示される
-    let frame = wait_for_text(&mut session, "note second line");
-    assert!(!line_containing(&frame, "note first line").contains("note second line"));
+    ui.expect(added_journal().notes())
+        .to_have_value("note first line\nnote second line");
     // And RedmineのIssue 4は、本文とnotesに1つだけの改行を持っている
     // Redmineは本文の改行を保存時に`\r\n`へそろえ、notesの改行はそのまま保存する。
     let issue = redmine_get_json("/issues/4.json?include=journals");
@@ -62,11 +57,6 @@ fn a_single_newline_inside_a_paragraph_is_shown_as_a_line_break() {
         json!("note first line\nnote second line")
     );
 }
-
-// Issue 4の詳細で本文の先頭の行へ移るjの回数。画面の文字列からはcursorの行を判別できないため、
-// editing.rsと同じく数えた回数を使う。Issue 4は親Issueを持つため、親の行とpropertyの左列8行を越えた
-// 10回目で本文の先頭に入る。
-const J_PRESSES_TO_ISSUE_4_BODY: usize = 10;
 
 const COLLAPSE_BODY: &str = "{{collapse(More details)\nhidden body text\n}}\n\n<details open><summary>Open part</summary>\n\nshown text\n\n</details>";
 
@@ -83,32 +73,31 @@ fn enter_on_a_collapse_summary_in_the_body_toggles_the_collapse() {
         ),
         StatusCode::NO_CONTENT
     );
-    let mut session = spawn_app();
+    let mut ui = Ui::new(spawn_app());
 
-    // When 一覧の1番目にあるIssue 4を開く
-    open_issue_from_initial_popup(&mut session, 0);
+    // When Issue 4を開く
+    ui.open_issue_at_startup(IssueRow::id(4), Move::Down);
 
     // Then {{collapse}}は見出しだけ、<details open>は見出しと中身が表示される
-    let frame = wait_for_text(&mut session, "▶ More details");
-    assert!(!frame.contains("hidden body text"));
-    assert!(frame.contains("▼ Open part"));
-    assert!(frame.contains("shown text"));
+    ui.expect(BodyLine("▶ More details")).to_be_visible();
+    ui.expect(Body).not_to_contain_text("hidden body text");
+    ui.expect(BodyLine("▼ Open part")).to_be_visible();
+    ui.expect(BodyLine("shown text")).to_be_visible();
 
     // When {{collapse}}の見出しの行へcursorを移し、Enterを押す
-    press_keys(&mut session, &["j"; J_PRESSES_TO_ISSUE_4_BODY]);
-    press_keys(&mut session, &["Enter"]);
+    ui.focus(BodyLine("▶ More details"), Move::Down);
+    ui.perform(Activate);
 
     // Then {{collapse}}が開き、中身が表示される
-    let frame = wait_for_text(&mut session, "▼ More details");
-    assert!(frame.contains("hidden body text"));
+    ui.expect(BodyLine("▼ More details")).to_be_visible();
+    ui.expect(BodyLine("hidden body text")).to_be_visible();
 
     // When もう一度Enterを押す
-    press_keys(&mut session, &["Enter"]);
+    ui.perform(Activate);
 
     // Then {{collapse}}が閉じ、中身が隠れる
-    wait_until(&mut session, "closing the collapse in the body", |frame| {
-        frame.contains("▶ More details") && !frame.contains("hidden body text")
-    });
+    ui.expect(BodyLine("▶ More details")).to_be_visible();
+    ui.expect(Body).not_to_contain_text("hidden body text");
     // And RedmineのIssue 4の本文は、改行が`\r\n`にそろった同じ記法のままである
     let issue = redmine_get_json("/issues/4.json");
     assert_eq!(
@@ -134,28 +123,32 @@ fn enter_on_a_collapse_summary_in_notes_toggles_the_collapse() {
         ),
         StatusCode::NO_CONTENT
     );
-    let mut session = spawn_app();
+    let mut ui = Ui::new(spawn_app());
 
-    // When Issue 4を開き、notesの{{collapse}}の見出しの行へcursorを移してEnterを押す
-    // cursorは末尾のLocal Journal作成ボタンで止まり、その1つ上がnotesの最後の行になる。
-    // 閉じた{{collapse}}は見出しの1行だけなので、その行が見出しの行である。
-    open_issue_from_initial_popup(&mut session, 0);
-    let frame = wait_for_text(&mut session, "▶ Note details");
-    assert!(!frame.contains("hidden note text"));
-    press_keys(&mut session, &["j"; J_PRESSES_TO_LAST_JOURNAL]);
-    press_keys(&mut session, &["k", "Enter"]);
+    // When Issue 4を開く
+    ui.open_issue_at_startup(IssueRow::id(4), Move::Down);
+
+    // Then notesの{{collapse}}は見出しの行だけが表示される
+    ui.expect(added_journal().notes())
+        .to_have_value("▶ Note details");
+
+    // When notesの{{collapse}}の見出しの行へcursorを移し、Enterを押す
+    // 閉じた{{collapse}}は見出しの1行だけなので、notesの行はその見出しの行である。
+    ui.focus(added_journal().notes(), Move::Down);
+    ui.perform(Activate);
 
     // Then notesの{{collapse}}が開き、中身が表示される
-    let frame = wait_for_text(&mut session, "▼ Note details");
-    assert!(frame.contains("hidden note text"));
+    ui.expect(added_journal().notes())
+        .to_contain_text("▼ Note details");
+    ui.expect(added_journal().notes())
+        .to_contain_text("hidden note text");
 
     // When もう一度Enterを押す
-    press_keys(&mut session, &["Enter"]);
+    ui.perform(Activate);
 
     // Then notesの{{collapse}}が閉じ、中身が隠れる
-    wait_until(&mut session, "closing the collapse in notes", |frame| {
-        frame.contains("▶ Note details") && !frame.contains("hidden note text")
-    });
+    ui.expect(added_journal().notes())
+        .to_have_value("▶ Note details");
     // And RedmineのJournalのnotesは、追加した記法のままである
     let issue = redmine_get_json("/issues/4.json?include=journals");
     assert_eq!(

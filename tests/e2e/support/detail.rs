@@ -163,7 +163,7 @@ impl Locator for Section {
 
 /// 本文の節の中身の行のうち、`.0` を含むもの。`text` は左端の線を除いた行の文字列。
 ///
-/// 本文は全体をまとめて強調するので、`focused` は行が `FOCUS_BG` を持つか、つまり本文にフォーカスがあるかを表す。
+/// 本文は全体をまとめて強調するので、`focused` は行が `FOCUS_BG` を持ち、端末のカーソルがその行にあるか。
 pub struct BodyLine(pub &'static str);
 
 impl Locator for BodyLine {
@@ -175,7 +175,13 @@ impl Locator for BodyLine {
         content_rows(screen, DESCRIPTION)
             .into_iter()
             .filter(|&row| content_text(screen, row).contains(self.0))
-            .map(|row| row_element(screen, row, content_text(screen, row)))
+            .map(|row| {
+                let element = row_element(screen, row, content_text(screen, row));
+                Element {
+                    focused: element.focused && screen.has_cursor_in(&element.region),
+                    ..element
+                }
+            })
             .collect()
     }
 }
