@@ -4,40 +4,8 @@ use ratatui_textarea::TextArea;
 use crate::components::{ComponentRequest, PopupResponse};
 use crate::platform::input::{InputEvent, KeyCode, KeyEvent};
 
+use super::focus_state::{DateField, EventProcessResult, FocusField, FocusState};
 use super::widget::{DatePickerPopupFocus, DatePickerPopupWidget};
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum FocusField {
-    Date(DateField),
-    CalendarButton,
-    Cancel,
-    /// 開いている間はhjklなどの操作を閉じるまでカレンダー内に留める
-    Calendar,
-}
-
-/// 文字を入力できる日付の欄。
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum DateField {
-    Year,
-    Month,
-    Day,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Action {
-    FocusNext,
-    FocusPrevious,
-    FocusLeft,
-    FocusRight,
-    FocusDown,
-    FocusUp,
-    MoveFocusedDate(i64),
-    MoveFocusedMonth(i32),
-    Confirm,
-    Cancel,
-    CloseCalendar,
-    InputKey(DateField, KeyEvent),
-}
 
 pub struct DatePickerPopupComponent<'a> {
     year_textarea: TextArea<'a>,
@@ -46,7 +14,7 @@ pub struct DatePickerPopupComponent<'a> {
     display_start: DateTime<Local>,
     focused_date: DateTime<Local>,
     selected_date: Option<DateTime<Local>>,
-    focused_field: FocusField,
+    focus_state: FocusState,
     observer: Box<dyn FnMut(DateTime<Local>) + 'a>,
 }
 
@@ -69,15 +37,14 @@ impl<'a> DatePickerPopupComponent<'a> {
             display_start: recent_sunday(input_date),
             focused_date,
             selected_date,
-            focused_field: FocusField::Date(DateField::Year),
+            focus_state: FocusState::new(),
             observer,
         }
     }
 
     pub fn process_event(&mut self, event: InputEvent) -> Option<PopupResponse> {
-        let InputEvent::Key(key) = event;
-        let action = self.interpret_key_event(key)?;
-        self.process_action(action)
+        let result = self.focus_state.process_event(event)?;
+        Some(self.process_result(result))
     }
 
     pub fn create_widget<'b>(&'b self) -> DatePickerPopupWidget<'b> {
@@ -85,7 +52,7 @@ impl<'a> DatePickerPopupComponent<'a> {
             &self.year_textarea,
             &self.month_textarea,
             &self.day_textarea,
-            match self.focused_field {
+            match self.focus_state.field() {
                 FocusField::Date(DateField::Year) => DatePickerPopupFocus::Year,
                 FocusField::Date(DateField::Month) => DatePickerPopupFocus::Month,
                 FocusField::Date(DateField::Day) => DatePickerPopupFocus::Day,
@@ -100,91 +67,38 @@ impl<'a> DatePickerPopupComponent<'a> {
         )
     }
 
-    fn interpret_key_event(&self, key: KeyEvent) -> Option<Action> {
-        if self.focused_field == FocusField::Calendar {
-            return Self::interpret_calendar_key_event(key);
-        }
-        match key.code {
-            KeyCode::Tab => Some(Action::FocusNext),
-            KeyCode::BackTab => Some(Action::FocusPrevious),
-            KeyCode::Enter => Some(Action::Confirm),
-            KeyCode::Char('h') => Some(Action::FocusLeft),
-            KeyCode::Char('l') => Some(Action::FocusRight),
-            KeyCode::Char('j') => Some(Action::FocusDown),
-            KeyCode::Char('k') => Some(Action::FocusUp),
-            KeyCode::Char('q')
-                if matches!(
-                    self.focused_field,
-                    FocusField::CalendarButton | FocusField::Cancel
-                ) =>
-            {
-                Some(Action::Cancel)
+    fn process_result(&mut self, result: EventProcessResult) -> PopupResponse {
+        match result {
+            EventProcessResult::ConfirmInput => {
+                let Some(date) = self.input_date() else {
+                    return PopupResponse::keep(ComponentRequest::Handled);
+                };
+                self.selected_date = Some(date);
+                (self.observer)(date);
+                PopupResponse::close(ComponentRequest::Handled)
             }
-            _ => match self.focused_field {
-                FocusField::Date(field) => Some(Action::InputKey(field, key)),
-                FocusField::CalendarButton | FocusField::Cancel | FocusField::Calendar => None,
-            },
-        }
-    }
-
-    fn interpret_calendar_key_event(key: KeyEvent) -> Option<Action> {
-        match key.code {
-            KeyCode::Enter => Some(Action::Confirm),
-            KeyCode::Esc | KeyCode::Char('q') => Some(Action::CloseCalendar),
-            KeyCode::Char('h') => Some(Action::MoveFocusedDate(-1)),
-            KeyCode::Char('l') => Some(Action::MoveFocusedDate(1)),
-            KeyCode::Char('j') => Some(Action::MoveFocusedDate(7)),
-            KeyCode::Char('k') => Some(Action::MoveFocusedDate(-7)),
-            KeyCode::Char('D') if key.modifiers.is_shift() => Some(Action::MoveFocusedMonth(1)),
-            KeyCode::Char('U') if key.modifiers.is_shift() => Some(Action::MoveFocusedMonth(-1)),
-            _ => None,
-        }
-    }
-
-    fn process_action(&mut self, action: Action) -> Option<PopupResponse> {
-        match action {
-            Action::FocusNext => {
-                self.focus_next();
-                Some(PopupResponse::keep(ComponentRequest::Handled))
+            EventProcessResult::CalendarOpened => {
+                self.open_calendar();
+                PopupResponse::keep(ComponentRequest::Handled)
             }
-            Action::FocusPrevious => {
-                self.focus_previous();
-                Some(PopupResponse::keep(ComponentRequest::Handled))
+            EventProcessResult::CalendarDateApplied => {
+                self.apply_calendar_date();
+                PopupResponse::keep(ComponentRequest::Handled)
             }
-            Action::FocusLeft => {
-                self.focus_left();
-                Some(PopupResponse::keep(ComponentRequest::Handled))
-            }
-            Action::FocusRight => {
-                self.focus_right();
-                Some(PopupResponse::keep(ComponentRequest::Handled))
-            }
-            Action::FocusDown => {
-                self.focus_down();
-                Some(PopupResponse::keep(ComponentRequest::Handled))
-            }
-            Action::FocusUp => {
-                self.focus_up();
-                Some(PopupResponse::keep(ComponentRequest::Handled))
-            }
-            Action::MoveFocusedDate(days) => {
+            EventProcessResult::MoveFocusedDate(days) => {
                 self.move_focused_date(days);
-                Some(PopupResponse::keep(ComponentRequest::Handled))
+                PopupResponse::keep(ComponentRequest::Handled)
             }
-            Action::MoveFocusedMonth(months) => {
+            EventProcessResult::MoveFocusedMonth(months) => {
                 self.move_focused_month(months);
-                Some(PopupResponse::keep(ComponentRequest::Handled))
+                PopupResponse::keep(ComponentRequest::Handled)
             }
-            Action::Confirm => self.confirm(),
-            Action::Cancel => Some(PopupResponse::close(ComponentRequest::Handled)),
-            Action::CloseCalendar => {
-                self.focused_field = FocusField::CalendarButton;
-                Some(PopupResponse::keep(ComponentRequest::Handled))
-            }
-            Action::InputKey(field, key) => {
+            EventProcessResult::Canceled => PopupResponse::close(ComponentRequest::Handled),
+            EventProcessResult::InputKey(field, key) => {
                 self.textarea_mut(field).input(Self::textarea_input(key));
-                Some(PopupResponse::keep(ComponentRequest::Handled))
+                PopupResponse::keep(ComponentRequest::Handled)
             }
+            EventProcessResult::Handled => PopupResponse::keep(ComponentRequest::Handled),
         }
     }
 
@@ -210,61 +124,7 @@ impl<'a> DatePickerPopupComponent<'a> {
         }
     }
 
-    // Calendarは開閉で出入りするため、Tab順に含めない
-    fn focus_next(&mut self) {
-        self.focused_field = match self.focused_field {
-            FocusField::Date(DateField::Year) => FocusField::Date(DateField::Month),
-            FocusField::Date(DateField::Month) => FocusField::Date(DateField::Day),
-            FocusField::Date(DateField::Day) => FocusField::CalendarButton,
-            FocusField::CalendarButton => FocusField::Cancel,
-            field => field,
-        };
-    }
-
-    fn focus_previous(&mut self) {
-        self.focused_field = match self.focused_field {
-            FocusField::Date(DateField::Month) => FocusField::Date(DateField::Year),
-            FocusField::Date(DateField::Day) => FocusField::Date(DateField::Month),
-            FocusField::CalendarButton => FocusField::Date(DateField::Day),
-            FocusField::Cancel => FocusField::CalendarButton,
-            field => field,
-        };
-    }
-
-    fn focus_left(&mut self) {
-        self.focused_field = match self.focused_field {
-            FocusField::Date(DateField::Month) => FocusField::Date(DateField::Year),
-            FocusField::Date(DateField::Day) => FocusField::Date(DateField::Month),
-            FocusField::Cancel => FocusField::CalendarButton,
-            field => field,
-        };
-    }
-
-    fn focus_right(&mut self) {
-        self.focused_field = match self.focused_field {
-            FocusField::Date(DateField::Year) => FocusField::Date(DateField::Month),
-            FocusField::Date(DateField::Month) => FocusField::Date(DateField::Day),
-            FocusField::CalendarButton => FocusField::Cancel,
-            field => field,
-        };
-    }
-
-    fn focus_down(&mut self) {
-        self.focused_field = match self.focused_field {
-            FocusField::Date(_) => FocusField::CalendarButton,
-            field => field,
-        };
-    }
-
-    fn focus_up(&mut self) {
-        self.focused_field = match self.focused_field {
-            FocusField::CalendarButton | FocusField::Cancel => FocusField::Date(DateField::Year),
-            field => field,
-        };
-    }
-
     fn open_calendar(&mut self) {
-        self.focused_field = FocusField::Calendar;
         // 入力欄が日付として不正な場合は、前回カレンダーで見ていた日付から始める
         if let Some(input_date) = self.input_date() {
             self.focused_date = input_date;
@@ -277,7 +137,6 @@ impl<'a> DatePickerPopupComponent<'a> {
         self.year_textarea = textarea_with_value(&format!("{:04}", date.year()));
         self.month_textarea = textarea_with_value(&format!("{:02}", date.month()));
         self.day_textarea = textarea_with_value(&format!("{:02}", date.day()));
-        self.focused_field = FocusField::CalendarButton;
     }
 
     fn move_focused_date(&mut self, days: i64) {
@@ -305,28 +164,6 @@ impl<'a> DatePickerPopupComponent<'a> {
         if let Some(moved) = moved {
             self.focused_date = moved;
             self.display_start = recent_sunday(moved);
-        }
-    }
-
-    fn confirm(&mut self) -> Option<PopupResponse> {
-        match self.focused_field {
-            FocusField::Date(_) => {
-                let Some(date) = self.input_date() else {
-                    return Some(PopupResponse::keep(ComponentRequest::Handled));
-                };
-                self.selected_date = Some(date);
-                (self.observer)(date);
-                Some(PopupResponse::close(ComponentRequest::Handled))
-            }
-            FocusField::CalendarButton => {
-                self.open_calendar();
-                Some(PopupResponse::keep(ComponentRequest::Handled))
-            }
-            FocusField::Calendar => {
-                self.apply_calendar_date();
-                Some(PopupResponse::keep(ComponentRequest::Handled))
-            }
-            FocusField::Cancel => Some(PopupResponse::close(ComponentRequest::Handled)),
         }
     }
 
@@ -399,6 +236,23 @@ mod tests {
         )
     }
 
+    fn focus_calendar_button(component: &mut DatePickerPopupComponent<'_>) {
+        for _ in 0..3 {
+            component.process_event(key_event(KeyCode::Tab));
+        }
+    }
+
+    fn focus_cancel(component: &mut DatePickerPopupComponent<'_>) {
+        for _ in 0..4 {
+            component.process_event(key_event(KeyCode::Tab));
+        }
+    }
+
+    fn open_calendar(component: &mut DatePickerPopupComponent<'_>) {
+        focus_calendar_button(component);
+        component.process_event(key_event(KeyCode::Enter));
+    }
+
     #[test]
     fn new_sets_display_start_to_selected_dates_recent_sunday() {
         let selected = Rc::new(RefCell::new(None));
@@ -440,96 +294,12 @@ mod tests {
     }
 
     #[test]
-    fn tab_and_shift_tab_move_focus_in_widget_order_without_calendar() {
-        let selected = Rc::new(RefCell::new(None));
-        let mut component = component_with_observer(selected);
-
-        assert_eq!(component.focused_field, FocusField::Date(DateField::Year));
-        component.process_event(key_event(KeyCode::Tab));
-        assert_eq!(component.focused_field, FocusField::Date(DateField::Month));
-        component.process_event(key_event(KeyCode::Tab));
-        assert_eq!(component.focused_field, FocusField::Date(DateField::Day));
-        component.process_event(key_event(KeyCode::Tab));
-        assert_eq!(component.focused_field, FocusField::CalendarButton);
-        component.process_event(key_event(KeyCode::Tab));
-        assert_eq!(component.focused_field, FocusField::Cancel);
-        component.process_event(key_event(KeyCode::Tab));
-        assert_eq!(component.focused_field, FocusField::Cancel);
-
-        component.process_event(key_event(KeyCode::BackTab));
-        assert_eq!(component.focused_field, FocusField::CalendarButton);
-        component.process_event(key_event(KeyCode::BackTab));
-        assert_eq!(component.focused_field, FocusField::Date(DateField::Day));
-        component.process_event(key_event(KeyCode::BackTab));
-        assert_eq!(component.focused_field, FocusField::Date(DateField::Month));
-        component.process_event(key_event(KeyCode::BackTab));
-        assert_eq!(component.focused_field, FocusField::Date(DateField::Year));
-    }
-
-    #[test]
-    fn h_and_l_move_focus_between_date_inputs() {
-        let selected = Rc::new(RefCell::new(None));
-        let mut component = component_with_observer(selected);
-
-        component.process_event(key_event(KeyCode::Char('l')));
-        assert_eq!(component.focused_field, FocusField::Date(DateField::Month));
-        component.process_event(key_event(KeyCode::Char('l')));
-        assert_eq!(component.focused_field, FocusField::Date(DateField::Day));
-        component.process_event(key_event(KeyCode::Char('h')));
-        assert_eq!(component.focused_field, FocusField::Date(DateField::Month));
-        component.process_event(key_event(KeyCode::Char('h')));
-        assert_eq!(component.focused_field, FocusField::Date(DateField::Year));
-    }
-
-    #[test]
-    fn h_and_l_move_focus_between_buttons() {
-        let selected = Rc::new(RefCell::new(None));
-        let mut component = component_with_observer(selected);
-        component.focused_field = FocusField::CalendarButton;
-
-        component.process_event(key_event(KeyCode::Char('l')));
-        assert_eq!(component.focused_field, FocusField::Cancel);
-        component.process_event(key_event(KeyCode::Char('h')));
-        assert_eq!(component.focused_field, FocusField::CalendarButton);
-    }
-
-    #[test]
-    fn j_moves_from_each_date_input_to_calendar_button() {
-        for field in [
-            FocusField::Date(DateField::Year),
-            FocusField::Date(DateField::Month),
-            FocusField::Date(DateField::Day),
-        ] {
-            let selected = Rc::new(RefCell::new(None));
-            let mut component = component_with_observer(selected);
-            component.focused_field = field;
-
-            component.process_event(key_event(KeyCode::Char('j')));
-
-            assert_eq!(component.focused_field, FocusField::CalendarButton);
-        }
-    }
-
-    #[test]
-    fn k_moves_from_each_button_to_year_input() {
-        for field in [FocusField::CalendarButton, FocusField::Cancel] {
-            let selected = Rc::new(RefCell::new(None));
-            let mut component = component_with_observer(selected);
-            component.focused_field = field;
-
-            component.process_event(key_event(KeyCode::Char('k')));
-
-            assert_eq!(component.focused_field, FocusField::Date(DateField::Year));
-        }
-    }
-
-    #[test]
     fn enter_on_calendar_button_opens_calendar_at_input_date() {
         let selected = Rc::new(RefCell::new(None));
         let mut component = component_with_observer(selected.clone());
         component.day_textarea.delete_line_by_head();
         component.day_textarea.insert_str("25");
-        component.focused_field = FocusField::CalendarButton;
+        focus_calendar_button(&mut component);
 
         let result = component.process_event(key_event(KeyCode::Enter));
 
@@ -540,7 +310,7 @@ mod tests {
                 keep: true
             })
         ));
-        assert_eq!(component.focused_field, FocusField::Calendar);
+        assert_eq!(component.focus_state.field(), FocusField::Calendar);
         assert_eq!(
             component.focused_date,
             local_datetime("2026-02-25T00:00:00+09:00")
@@ -553,22 +323,10 @@ mod tests {
     }
 
     #[test]
-    fn calendar_keeps_focus_on_tab_and_shift_tab() {
-        let selected = Rc::new(RefCell::new(None));
-        let mut component = component_with_observer(selected);
-        component.focused_field = FocusField::Calendar;
-
-        component.process_event(key_event(KeyCode::Tab));
-        assert_eq!(component.focused_field, FocusField::Calendar);
-        component.process_event(key_event(KeyCode::BackTab));
-        assert_eq!(component.focused_field, FocusField::Calendar);
-    }
-
-    #[test]
     fn calendar_h_l_j_k_move_focused_date() {
         let selected = Rc::new(RefCell::new(None));
         let mut component = component_with_observer(selected);
-        component.focused_field = FocusField::Calendar;
+        open_calendar(&mut component);
 
         component.process_event(key_event(KeyCode::Char('l')));
         assert_eq!(
@@ -612,7 +370,7 @@ mod tests {
     fn calendar_shift_d_and_shift_u_move_display_month() {
         let selected = Rc::new(RefCell::new(None));
         let mut component = component_with_observer(selected);
-        component.focused_field = FocusField::Calendar;
+        open_calendar(&mut component);
 
         component.process_event(key_event_with_modifiers(
             KeyCode::Char('D'),
@@ -645,7 +403,7 @@ mod tests {
     fn enter_on_calendar_writes_focused_date_to_inputs_and_closes_calendar() {
         let selected = Rc::new(RefCell::new(None));
         let mut component = component_with_observer(selected.clone());
-        component.focused_field = FocusField::Calendar;
+        open_calendar(&mut component);
         component.process_event(key_event_with_modifiers(
             KeyCode::Char('D'),
             KeyModifiers::shift(),
@@ -661,7 +419,7 @@ mod tests {
                 keep: true
             })
         ));
-        assert_eq!(component.focused_field, FocusField::CalendarButton);
+        assert_eq!(component.focus_state.field(), FocusField::CalendarButton);
         assert_eq!(textarea_text(&component.year_textarea), "2026");
         assert_eq!(textarea_text(&component.month_textarea), "03");
         assert_eq!(textarea_text(&component.day_textarea), "17");
@@ -673,7 +431,7 @@ mod tests {
         for code in [KeyCode::Char('q'), KeyCode::Esc] {
             let selected = Rc::new(RefCell::new(None));
             let mut component = component_with_observer(selected.clone());
-            component.focused_field = FocusField::Calendar;
+            open_calendar(&mut component);
             component.process_event(key_event(KeyCode::Char('l')));
 
             let result = component.process_event(key_event(code));
@@ -685,7 +443,7 @@ mod tests {
                     keep: true
                 })
             ));
-            assert_eq!(component.focused_field, FocusField::CalendarButton);
+            assert_eq!(component.focus_state.field(), FocusField::CalendarButton);
             assert_eq!(textarea_text(&component.year_textarea), "2026");
             assert_eq!(textarea_text(&component.month_textarea), "02");
             assert_eq!(textarea_text(&component.day_textarea), "16");
@@ -744,7 +502,7 @@ mod tests {
     fn enter_on_cancel_does_not_notify_observer() {
         let selected = Rc::new(RefCell::new(None));
         let mut component = component_with_observer(selected.clone());
-        component.focused_field = FocusField::Cancel;
+        focus_cancel(&mut component);
 
         let result = component.process_event(key_event(KeyCode::Enter));
 
@@ -777,9 +535,7 @@ mod tests {
     #[test]
     fn q_on_cancel_button_returns_canceled() {
         let mut component = DatePickerPopupComponent::new(None, Box::new(|_| {}));
-        for _ in 0..4 {
-            component.process_event(key_event(KeyCode::Tab));
-        }
+        focus_cancel(&mut component);
 
         let result = component.process_event(key_event(KeyCode::Char('q')));
 
@@ -811,7 +567,7 @@ mod tests {
     fn create_widget_reflects_cancel_focus() {
         let selected = Rc::new(RefCell::new(None));
         let mut component = component_with_observer(selected);
-        component.focused_field = FocusField::Cancel;
+        focus_cancel(&mut component);
         let mut terminal =
             ratatui::Terminal::new(ratatui::backend::TestBackend::new(60, 24)).unwrap();
 
