@@ -2,6 +2,8 @@
 
 use std::time::Instant;
 
+use testty::region::Region;
+
 use super::locator::{Locator, Screen};
 use super::ui::Ui;
 use super::{DetailHeader, FakeEditor, IssueRow, IssueSelectPopup, WAIT_TIMEOUT};
@@ -14,7 +16,6 @@ const CURSOR_POSITION_REPORT: &str = "\x1b[1;1R";
 pub enum Move {
     Up,
     Down,
-    #[expect(dead_code, reason = "左へ進むシナリオはまだ移していない")]
     Left,
     Right,
     /// 入力欄とボタンを Tab の順に次へ進む。
@@ -40,8 +41,12 @@ pub trait Operation {
 
 pub struct Activate;
 pub struct Close;
+/// Esc で popup を閉じる。
+pub struct Dismiss;
 pub struct Edit;
 pub struct OpenIssueSelect;
+/// 手元の変更を Redmine へ送る。
+pub struct Upload;
 
 impl Operation for Activate {
     const KEY: &'static str = "Enter";
@@ -51,12 +56,20 @@ impl Operation for Close {
     const KEY: &'static str = "q";
 }
 
+impl Operation for Dismiss {
+    const KEY: &'static str = "Esc";
+}
+
 impl Operation for Edit {
     const KEY: &'static str = "e";
 }
 
 impl Operation for OpenIssueSelect {
     const KEY: &'static str = "y";
+}
+
+impl Operation for Upload {
+    const KEY: &'static str = "ctrl+s";
 }
 
 pub trait UiOperations {
@@ -71,7 +84,9 @@ pub trait UiOperations {
     fn open_issue(&mut self, row: IssueRow, direction: Move);
     /// 起動直後の Issue 選択 popup で `row` が出るのを待ち、Issue 列へ移ってから `open_issue` で開く。
     fn open_issue_at_startup(&mut self, row: IssueRow, direction: Move);
-    /// `FakeEditor` の終了を待ち、アプリが端末を戻すときのカーソル位置の問い合わせに答える。editor に渡された編集前の内容を返す。
+    /// `FakeEditor` の終了を待ち、アプリが端末を戻すときのカーソル位置の問い合わせに答えて、詳細画面が描き直されるまで待つ。editor に渡された編集前の内容を返す。
+    ///
+    /// editor の間はアプリの画面が消えていて、戻って最初に描く画面は編集の結果を反映している。描き直す前に押したキーは届かないことがあるので、ここで待つ。
     ///
     /// testty の仮想端末はカーソル位置の問い合わせに応答しないため、ratatui の `Terminal::clear` が timeout して editor での編集の失敗になる。crossterm は先に届いた応答も保持するため、editor の終了直後に応答を書き込めば問い合わせに間に合う。
     fn finish_editing(&mut self, editor: &FakeEditor) -> String;
@@ -125,6 +140,7 @@ impl UiOperations for Ui {
     fn finish_editing(&mut self, editor: &FakeEditor) -> String {
         let initial_text = editor.take_initial_text();
         self.write_text(CURSOR_POSITION_REPORT);
+        self.expect(DetailHeader::any()).to_be_visible();
         initial_text
     }
 }
@@ -137,18 +153,30 @@ fn press_and_wait_for_focus_change(
     key: &str,
     context: &str,
 ) -> Screen {
-    let signature = before.focus_signature();
+    let before_toasts = before.toast_regions();
     ui.press_key(key);
     let deadline = Instant::now() + WAIT_TIMEOUT;
     loop {
         let screen = ui.capture();
-        if screen.focus_signature() != signature {
+        // 待つ間に出入りした通知の枠は、押す前と後の両方で比べない。続けて出ている通知は、中身が変わらないので比べてよい。
+        let after_toasts = screen.toast_regions();
+        let ignored: Vec<Region> = before_toasts
+            .iter()
+            .filter(|region| !after_toasts.contains(region))
+            .chain(
+                after_toasts
+                    .iter()
+                    .filter(|region| !before_toasts.contains(region)),
+            )
+            .copied()
+            .collect();
+        if screen.focus_signature(&ignored) != before.focus_signature(&ignored) {
             return screen;
         }
         if Instant::now() >= deadline {
             panic!(
                 "the focus did not move after pressing {key} while {context}\nfocused rows before the key:\n{}\nterminal frame:\n{}",
-                signature.describe(),
+                before.focus_signature(&[]).describe(),
                 screen.all_text()
             );
         }

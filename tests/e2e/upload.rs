@@ -1,28 +1,63 @@
-use testty::session::PtySession;
-
 use crate::support::{
-    FakeEditor, open_issue_from_initial_popup, press_keys, property_value, redmine_api,
-    reseed_redmine, spawn_app, wait_for_redmine, wait_for_text, wait_until,
+    Activate, AddCommentButton, Body, DetailHeader, Edit, FakeEditor, IssueRow, Journal, Move,
+    PropertyField, SelectOption, Toast, Ui, UiOperations, Upload, redmine_api, reseed_redmine,
+    spawn_app, wait_for_redmine,
 };
-
-// headerから下へ移るjの回数。editing.rsと同じく、幅120の端末でseedのIssueを表示した状態で数えた。
-// 優先度はIssue 2で数えた。Issue 2には親Issueがあるため、最初のjでheaderの親の行へ移り、
-// 次のjでpropertyへ入る。propertyの優先度はその5行下にある。
-const J_PRESSES_TO_PRIORITY: usize = 7;
-// propertyの左列8行を越える9回目で本文の先頭に入る。
-const J_PRESSES_TO_BODY: usize = 9;
-const J_PRESSES_TO_FIRST_JOURNAL_NOTES: usize = 52;
-const J_PRESSES_TO_CREATE_LOCAL_JOURNAL_BUTTON: usize = 90;
-// Issue 4は子IssueもJournalも持たないため、子Issueの追加行の次が作成ボタンになる。
-const J_PRESSES_TO_ISSUE_4_CREATE_LOCAL_JOURNAL_BUTTON: usize = 13;
 
 const ISSUE_3_WITH_JOURNALS: &str = "/issues/3.json?include=journals";
 const ISSUE_4_WITH_JOURNALS: &str = "/issues/4.json?include=journals";
+const JOURNAL_USER: &str = "user1 Fixture";
 
-fn press_j(session: &mut PtySession, presses: usize) {
-    for _ in 0..presses {
-        session.press_key("j").expect("failed to press j");
-    }
+/// seedのIssue 3のJournal 1。
+fn journal_1() -> Journal {
+    Journal::by(JOURNAL_USER, "2026/02/10")
+}
+
+/// seedのIssue 3のJournal 3。Journal 2と同じ見出しなので、並んだうちの2つ目で選ぶ。
+fn journal_3() -> Journal {
+    Journal::by(JOURNAL_USER, "2026/02/16").nth(1)
+}
+
+/// 起動直後のIssue選択popupから`id`のIssueの詳細を開く。
+fn open_issue(id: u32) -> Ui {
+    reseed_redmine();
+    let mut ui = Ui::new(spawn_app());
+    ui.open_issue_at_startup(IssueRow::id(id), Move::Down);
+    ui
+}
+
+/// `editor` が書き込む文字列を `edited_text` にして起動し、`id` のIssueの詳細を開く。
+fn open_issue_with_editor(editor: &FakeEditor, edited_text: &str, id: u32) -> Ui {
+    reseed_redmine();
+    let mut ui = Ui::new(editor.spawn_app(edited_text));
+    ui.open_issue_at_startup(IssueRow::id(id), Move::Down);
+    ui
+}
+
+/// Issue 2（priority: major）の優先度を、majorの次のminorに変える。
+fn change_priority_to_minor(ui: &mut Ui) {
+    ui.focus(PropertyField("Priority"), Move::Down);
+    ui.perform(Edit);
+    ui.focus(SelectOption("minor"), Move::Down);
+    ui.perform(Activate);
+    ui.expect(PropertyField("Priority")).to_have_value("minor");
+}
+
+/// Issue 3のJournal 3のnotesをeditorで書き換えた後、Redmine上でJournal 3を削除する。
+///
+/// detailを持たないJournalはnotesを空にすると削除される。
+fn edit_journal_3_deleted_on_the_server(ui: &mut Ui, editor: &FakeEditor) {
+    ui.focus(journal_3().notes(), Move::Down);
+    ui.perform(Edit);
+    ui.finish_editing(editor);
+    assert_eq!(
+        redmine_api(
+            reqwest::Method::PUT,
+            "/journals/3.json",
+            Some(serde_json::json!({ "journal": { "notes": "" } })),
+        ),
+        reqwest::StatusCode::NO_CONTENT
+    );
 }
 
 fn journal_notes(issue: &serde_json::Value, journal_id: u64) -> Option<String> {
@@ -39,17 +74,11 @@ fn journal_notes(issue: &serde_json::Value, journal_id: u64) -> Option<String> {
 fn ctrl_s_uploads_the_edited_issue() {
     // Given Issue 2（priority: major）の優先度をminorに変えている
     // 子Issueを持つIssue 3の優先度は子から計算され、Redmineが更新を無視するため、Issue 2を使う。
-    reseed_redmine();
-    let mut session = spawn_app();
-    open_issue_from_initial_popup(&mut session, 2);
-    press_j(&mut session, J_PRESSES_TO_PRIORITY);
-    press_keys(&mut session, &["e", "j", "Enter"]);
-    wait_until(&mut session, "changing the priority to minor", |frame| {
-        property_value(frame, "Priority") == "minor"
-    });
+    let mut ui = open_issue(2);
+    change_priority_to_minor(&mut ui);
 
-    // When journal一覧の外でctrl+sを押す
-    session.press_key("ctrl+s").expect("failed to press ctrl+s");
+    // When journal一覧の外でuploadする
+    ui.perform(Upload);
 
     // Then RedmineのIssue 2の優先度がminor（ID 2）になる
     wait_for_redmine("/issues/2.json", "uploading the priority", |issue| {
@@ -61,25 +90,19 @@ fn ctrl_s_uploads_the_edited_issue() {
 #[test]
 fn issue_upload_failure_shows_a_toast() {
     // Given Issue 2の優先度をminorに変えている
-    reseed_redmine();
-    let mut session = spawn_app();
-    open_issue_from_initial_popup(&mut session, 2);
-    press_j(&mut session, J_PRESSES_TO_PRIORITY);
-    press_keys(&mut session, &["e", "j", "Enter"]);
-    wait_until(&mut session, "changing the priority to minor", |frame| {
-        property_value(frame, "Priority") == "minor"
-    });
+    let mut ui = open_issue(2);
+    change_priority_to_minor(&mut ui);
     // And 編集後に、Issue 2がRedmineから削除されている
     assert_eq!(
         redmine_api(reqwest::Method::DELETE, "/issues/2.json", None),
         reqwest::StatusCode::NO_CONTENT
     );
 
-    // When journal一覧の外でctrl+sを押す
-    session.press_key("ctrl+s").expect("failed to press ctrl+s");
+    // When journal一覧の外でuploadする
+    ui.perform(Upload);
 
     // Then 保存前の取得が404で失敗し、Issue 2の保存に失敗したtoastが表示される
-    wait_for_text(&mut session, "Failed to save issue #2");
+    ui.expect(Toast("Failed to save issue #2")).to_be_visible();
 }
 
 // Scenario: 編集したRemote Journalのnotesをctrl+sでuploadすると、Redmineに反映される
@@ -87,17 +110,15 @@ fn issue_upload_failure_shows_a_toast() {
 fn ctrl_s_uploads_the_edited_remote_journal_notes() {
     // Given Issue 3のJournal 1のnotesを編集している
     let editor = FakeEditor::new("upload_remote_journal");
-    reseed_redmine();
-    let mut session = editor.spawn_app("uploaded journal notes");
-    open_issue_from_initial_popup(&mut session, 1);
-    press_j(&mut session, J_PRESSES_TO_FIRST_JOURNAL_NOTES);
-    session.press_key("e").expect("failed to press e");
-    editor.finish_editing(&mut session);
-    // editorの結果を反映するまでは編集中として入力が無視されるため、表示を待つ。
-    wait_for_text(&mut session, "uploaded journal notes");
+    let mut ui = open_issue_with_editor(&editor, "uploaded journal notes", 3);
+    ui.focus(journal_1().notes(), Move::Down);
+    ui.perform(Edit);
+    ui.finish_editing(&editor);
+    ui.expect(journal_1().notes())
+        .to_have_value("uploaded journal notes");
 
-    // When そのJournalでctrl+sを押す
-    session.press_key("ctrl+s").expect("failed to press ctrl+s");
+    // When そのJournalでuploadする
+    ui.perform(Upload);
 
     // Then RedmineのJournal 1のnotesが編集後の内容になる
     wait_for_redmine(ISSUE_3_WITH_JOURNALS, "uploading journal 1", |issue| {
@@ -110,20 +131,16 @@ fn ctrl_s_uploads_the_edited_remote_journal_notes() {
 fn ctrl_s_uploads_the_local_journal_as_a_new_journal() {
     // Given 子IssueもJournalもないIssue 4にLocal Journalを作成してnotesを書いている
     let editor = FakeEditor::new("upload_local_journal");
-    reseed_redmine();
-    let mut session = editor.spawn_app("uploaded local notes");
-    open_issue_from_initial_popup(&mut session, 0);
-    press_j(
-        &mut session,
-        J_PRESSES_TO_ISSUE_4_CREATE_LOCAL_JOURNAL_BUTTON,
-    );
-    session.press_key("Enter").expect("failed to press Enter");
-    editor.finish_editing(&mut session);
-    wait_for_text(&mut session, "uploaded local notes");
+    let mut ui = open_issue_with_editor(&editor, "uploaded local notes", 4);
+    ui.focus(AddCommentButton, Move::Down);
+    ui.perform(Activate);
+    ui.finish_editing(&editor);
+    ui.expect(Journal::local().notes())
+        .to_have_value("uploaded local notes");
 
-    // When Local Journalのnotesでctrl+sを押す
-    // 最下段は作成ボタンのままなので、1つ上のnotesへ移る。
-    press_keys(&mut session, &["j", "k", "ctrl+s"]);
+    // When 作成ボタンの上にあるLocal Journalのnotesでuploadする
+    ui.focus(Journal::local().notes(), Move::Up);
+    ui.perform(Upload);
 
     // Then RedmineのIssue 4に、seedのJournal 1〜4に続くJournal 5として作成される
     wait_for_redmine(
@@ -137,34 +154,20 @@ fn ctrl_s_uploads_the_local_journal_as_a_new_journal() {
 #[test]
 fn ctrl_s_posts_an_evacuated_journal_as_a_new_journal() {
     // Given Issue 3のJournal 3のnotesを編集した後、Redmine上でJournal 3が削除されている
-    // detailを持たないJournalはnotesを空にすると削除される。
     let editor = FakeEditor::new("post_evacuated_journal");
-    reseed_redmine();
-    let mut session = editor.spawn_app("rescued notes");
-    open_issue_from_initial_popup(&mut session, 1);
-    // 作成ボタンの1つ上がJournal 3のnotesの最終行。
-    press_j(&mut session, J_PRESSES_TO_CREATE_LOCAL_JOURNAL_BUTTON);
-    press_keys(&mut session, &["k", "e"]);
-    editor.finish_editing(&mut session);
-    wait_for_text(&mut session, "rescued notes");
-    assert_eq!(
-        redmine_api(
-            reqwest::Method::PUT,
-            "/journals/3.json",
-            Some(serde_json::json!({ "journal": { "notes": "" } })),
-        ),
-        reqwest::StatusCode::NO_CONTENT
-    );
+    let mut ui = open_issue_with_editor(&editor, "rescued notes", 3);
+    edit_journal_3_deleted_on_the_server(&mut ui, &editor);
 
-    // When Local Journalを投稿して取得結果を取り込み、退避された項目でctrl+sを押す
-    press_keys(&mut session, &["j", "Enter"]);
-    editor.finish_editing(&mut session);
-    // editorの結果を反映するまでは編集中として入力が無視されるため、表示を待つ。
-    wait_for_text(&mut session, "(local)");
-    press_keys(&mut session, &["j", "k", "ctrl+s"]);
+    // When Local Journalを投稿して取得結果を取り込み、退避された項目でuploadする
+    ui.focus(AddCommentButton, Move::Down);
+    ui.perform(Activate);
+    ui.finish_editing(&editor);
+    ui.focus(Journal::local().notes(), Move::Up);
+    ui.perform(Upload);
     // Local Journalが消えると、同じ位置にある退避の項目へfocusが移る。
-    wait_for_text(&mut session, "(deleted #3)");
-    session.press_key("ctrl+s").expect("failed to press ctrl+s");
+    ui.expect(Journal::local()).to_contain_text("(deleted #3)");
+    ui.expect(Journal::local().notes()).to_be_focused();
+    ui.perform(Upload);
 
     // Then seedのJournal 1〜4に続き、Local JournalがJournal 5、退避したnotesがJournal 6として作成される
     wait_for_redmine(
@@ -182,28 +185,22 @@ fn ctrl_s_posts_an_evacuated_journal_as_a_new_journal() {
 fn saving_a_journal_deleted_on_the_server_evacuates_it_without_posting() {
     // Given Issue 3のJournal 3のnotesを編集した後、Redmine上でJournal 3が削除されている
     let editor = FakeEditor::new("evacuate_saved_journal");
-    reseed_redmine();
-    let mut session = editor.spawn_app("rescued notes");
-    open_issue_from_initial_popup(&mut session, 1);
-    press_j(&mut session, J_PRESSES_TO_CREATE_LOCAL_JOURNAL_BUTTON);
-    press_keys(&mut session, &["k", "e"]);
-    editor.finish_editing(&mut session);
-    wait_for_text(&mut session, "rescued notes");
-    assert_eq!(
-        redmine_api(
-            reqwest::Method::PUT,
-            "/journals/3.json",
-            Some(serde_json::json!({ "journal": { "notes": "" } })),
-        ),
-        reqwest::StatusCode::NO_CONTENT
-    );
+    let mut ui = open_issue_with_editor(&editor, "rescued notes", 3);
+    edit_journal_3_deleted_on_the_server(&mut ui, &editor);
 
-    // When そのJournalでctrl+sを押す
-    // 見出しの状態表示を画面に入れるため、1つ上のJournalへ移ってから戻る。
-    press_keys(&mut session, &["k", "j", "ctrl+s"]);
+    // When そのJournalでuploadする
+    // notesが短くなり見出しが画面の上に隠れるため、1つ上のJournalへ移ってから、見出しの見えた編集済みのJournal 3へ戻る。
+    ui.step(Move::Up);
+    ui.focus(
+        Journal::by(JOURNAL_USER, "2026/02/16")
+            .with_status("(edited)")
+            .notes(),
+        Move::Down,
+    );
+    ui.perform(Upload);
 
     // Then 編集したnotesが退避の項目として表示され、RedmineにはseedのJournal 1と2だけが残る
-    wait_for_text(&mut session, "(deleted #3)");
+    ui.expect(Journal::local()).to_contain_text("(deleted #3)");
     wait_for_redmine(
         ISSUE_3_WITH_JOURNALS,
         "keeping the deleted journal unposted",
@@ -216,19 +213,17 @@ fn saving_a_journal_deleted_on_the_server_evacuates_it_without_posting() {
 fn issue_upload_continues_and_keeps_an_edited_journal_changed_on_the_server() {
     // Given Issue 3のJournal 1のnotesと本文を編集した後、Redmine上でJournal 1のnotesが書き換えられている
     let editor = FakeEditor::new("issue_upload_with_journal_conflict");
-    reseed_redmine();
-    let mut session = editor.spawn_app("local text");
-    open_issue_from_initial_popup(&mut session, 1);
-    press_j(&mut session, J_PRESSES_TO_FIRST_JOURNAL_NOTES);
-    session.press_key("e").expect("failed to press e");
-    editor.finish_editing(&mut session);
-    wait_for_text(&mut session, "(edited)");
-    for _ in 0..J_PRESSES_TO_FIRST_JOURNAL_NOTES - J_PRESSES_TO_BODY {
-        session.press_key("k").expect("failed to press k");
-    }
-    session.press_key("e").expect("failed to press e");
-    editor.finish_editing(&mut session);
-    wait_for_text(&mut session, "(edited)");
+    let mut ui = open_issue_with_editor(&editor, "local text", 3);
+    ui.focus(journal_1().notes(), Move::Down);
+    ui.perform(Edit);
+    ui.finish_editing(&editor);
+    ui.expect(journal_1()).to_contain_text("(edited)");
+    ui.focus(Body, Move::Up);
+    ui.perform(Edit);
+    ui.finish_editing(&editor);
+    // 本文の最終行から編集すると、短くなった本文が画面の上に隠れるため、見出しの未保存の印で確かめる。
+    ui.expect(DetailHeader::issue(3))
+        .to_contain_text("*Unsaved");
     assert_eq!(
         redmine_api(
             reqwest::Method::PUT,
@@ -238,13 +233,15 @@ fn issue_upload_continues_and_keeps_an_edited_journal_changed_on_the_server() {
         reqwest::StatusCode::NO_CONTENT
     );
 
-    // When 本文でctrl+sを押してIssueを保存する
-    session.press_key("ctrl+s").expect("failed to press ctrl+s");
+    // When 本文でuploadしてIssueを保存する
+    ui.perform(Upload);
 
     // Then 本文は保存され、Journal 1はサーバーの値のまま、画面では編集中として残る
     wait_for_redmine(ISSUE_3_WITH_JOURNALS, "uploading the issue body", |issue| {
         issue["issue"]["description"] == "local text"
             && journal_notes(issue, 1).as_deref() == Some("server text")
     });
-    wait_for_text(&mut session, "(edited)");
+    // サーバーで書き換えたJournal 1の見出しの日付は、書き換えた日に変わる。
+    ui.expect(Journal::by_user(JOURNAL_USER).with_status("(edited)"))
+        .to_be_visible();
 }

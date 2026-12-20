@@ -4,6 +4,7 @@ use std::time::{Duration, Instant};
 
 use testty::session::{PtySession, PtySessionBuilder};
 
+mod conflict;
 mod detail;
 mod expect;
 mod issue_select;
@@ -13,12 +14,13 @@ mod popup;
 mod toast;
 mod ui;
 
+pub use conflict::{ConflictChoice, ConflictRow, Side};
 pub use detail::{
     AddCommentButton, AddRow, AttachmentRow, Body, BodyLine, ChildRow, DetailHeader, Journal,
     ParentRow, PropertyField, Section,
 };
 pub use issue_select::{IssueRow, IssueSelectPopup, Preview};
-pub use operations::{Activate, Close, Edit, Move, OpenIssueSelect, UiOperations};
+pub use operations::{Activate, Close, Dismiss, Edit, Move, OpenIssueSelect, UiOperations, Upload};
 pub use popup::{Button, Popup, SelectOption, TextField};
 pub use toast::Toast;
 pub use ui::Ui;

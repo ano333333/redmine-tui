@@ -71,7 +71,7 @@ impl Locator for DetailHeader {
 
 /// 属性の行で、ラベルが完全に一致する項目の値。`text` は値だけで、`region` と `focused` はラベルのセルで決める。
 ///
-/// 詳細画面に重なる popup や通知の箱の中の一致は除く。
+/// 属性は本文の節の見出しより上に並ぶので、その見出しが見えていないときは見つからない。Journal の変更の行（`・ Priority changed from …`）のような、見出しより下の一致を除く。詳細画面に重なる popup や通知の箱の中の一致も除く。
 pub struct PropertyField(pub &'static str);
 
 impl Locator for PropertyField {
@@ -80,10 +80,17 @@ impl Locator for PropertyField {
     }
 
     fn resolve(&self, screen: &Screen) -> Vec<Element> {
+        let Some(description) = headings(screen)
+            .into_iter()
+            .find(|heading| heading.name == DESCRIPTION)
+        else {
+            return Vec::new();
+        };
         let frames = screen.frames();
         screen
             .find_text(self.0)
             .into_iter()
+            .filter(|label| label.row < description.row)
             .filter(|label| !frames.iter().any(|frame| frame.region.encloses(label)))
             .filter(|label| is_property_label(screen, label))
             .map(|label| {
@@ -280,20 +287,39 @@ impl Locator for ChildRow {
 /// 画面に Journal の ID は出ていないので、見出しの文字列で探す。
 pub struct Journal {
     heading: String,
+    status: Option<&'static str>,
+    index: Option<usize>,
 }
 
 impl Journal {
     /// 見出しが `{user} updated on {date}` の Remote Journal。
     pub fn by(user: &str, date: &str) -> Self {
-        Self {
-            heading: format!("{user} updated on {date}"),
-        }
+        Self::headed(format!("{user} updated on {date}"))
+    }
+
+    /// 見出しが `{user} updated on` で始まる Remote Journal。サーバーで更新した Journal は日付が更新した日に変わるので、日付を問わずに探す。
+    pub fn by_user(user: &str) -> Self {
+        Self::headed(format!("{user} updated on"))
     }
 
     /// 見出しが `Local comment` の Local Journal。
     pub fn local() -> Self {
+        Self::headed(LOCAL_JOURNAL_HEADING.to_string())
+    }
+
+    /// 見出しが状態の表示 `status`（`(edited)` など）で終わるものに絞る。
+    pub fn with_status(self, status: &'static str) -> Self {
         Self {
-            heading: LOCAL_JOURNAL_HEADING.to_string(),
+            status: Some(status),
+            ..self
+        }
+    }
+
+    /// 同じ見出しの Journal が並ぶときに、画面に見えているうち上から `index` 番目（0始まり）を選ぶ。
+    pub fn nth(self, index: usize) -> Self {
+        Self {
+            index: Some(index),
+            ..self
         }
     }
 
@@ -301,21 +327,44 @@ impl Journal {
         JournalNotes { journal: self }
     }
 
+    fn headed(heading: String) -> Self {
+        Self {
+            heading,
+            status: None,
+            index: None,
+        }
+    }
+
     fn heading_rows(&self, screen: &Screen) -> Vec<u16> {
-        (0..screen.rows())
-            .filter(|&row| {
-                screen
-                    .row_text(row)
-                    .strip_prefix(JOURNAL_MARK)
-                    .is_some_and(|text| starts_with_word(text, &self.heading))
-            })
-            .collect()
+        let rows = (0..screen.rows()).filter(|&row| {
+            screen
+                .row_text(row)
+                .strip_prefix(JOURNAL_MARK)
+                .is_some_and(|text| {
+                    starts_with_word(text, &self.heading)
+                        && self
+                            .status
+                            .is_none_or(|status| text.trim_end().ends_with(status))
+                })
+        });
+        match self.index {
+            Some(index) => rows.skip(index).take(1).collect(),
+            None => rows.collect(),
+        }
     }
 }
 
 impl Locator for Journal {
     fn describe(&self) -> String {
-        format!("the journal headed {:?}", self.heading)
+        let status = self
+            .status
+            .map(|status| format!(" with the status {status:?}"))
+            .unwrap_or_default();
+        let index = self
+            .index
+            .map(|index| format!(" (the visible one at index {index})"))
+            .unwrap_or_default();
+        format!("the journal headed {:?}{status}{index}", self.heading)
     }
 
     fn resolve(&self, screen: &Screen) -> Vec<Element> {

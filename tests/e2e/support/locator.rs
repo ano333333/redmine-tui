@@ -22,6 +22,30 @@ const HIDE_CURSOR: &[u8] = b"\x1b[?25l";
 /// カーソルの位置を調べるために書く文字。アプリが表示しない私用領域の文字にする。
 const CURSOR_PROBE: &str = "\u{E000}";
 
+/// 罫線の箱の四隅。
+struct BoxCorners {
+    top_left: &'static str,
+    top_right: &'static str,
+    bottom_left: &'static str,
+    bottom_right: &'static str,
+}
+
+/// 箱とみなす四隅の形。角張った箱と、丸い角の箱（Journal の競合 popup のボタン）。
+const BOX_CORNERS: [BoxCorners; 2] = [
+    BoxCorners {
+        top_left: "┌",
+        top_right: "┐",
+        bottom_left: "└",
+        bottom_right: "┘",
+    },
+    BoxCorners {
+        top_left: "╭",
+        top_right: "╮",
+        bottom_left: "╰",
+        bottom_right: "╯",
+    },
+];
+
 /// 1回取得した画面。セルの文字・背景色・前景色・装飾を読む。
 pub struct Screen {
     frame: TerminalFrame,
@@ -95,30 +119,40 @@ impl Screen {
             .collect()
     }
 
-    /// 背景色を持つセル・前景が `FOCUS_BORDER` のセル・反転表示のセルの位置と、それを含む行の文字列、端末のカーソルの位置。フォーカスの表示が変わったかを比べるためだけに使う。
+    /// 背景色を持つセル・前景が `FOCUS_BORDER` のセル・反転表示のセルの位置と文字と背景色、端末のカーソルの位置。フォーカスの表示が変わったかを比べるためだけに使う。
     ///
-    /// 背景は `FOCUS_BG` に限らない。日付選択のカレンダーは選んだ日を独自の背景色で示すので、色の値ではなく背景色を持つセルの位置の変化で移動を検出する。
+    /// 強調されたセルの外は比べない。同じ行のプレビューや通知の更新をフォーカスの移動と取り違えないため。位置が同じでも文字が変わればスクロールとして検出する。
+    ///
+    /// 背景は `FOCUS_BG` に限らない。日付選択のカレンダーは選んだ日を独自の背景色で示すので、背景色を持つセルの位置と色の変化で移動を検出する。
     ///
     /// 詳細画面の本文と Journal は、全体を強調したまま中の行を移るので、背景色が変わらない移動を端末のカーソルで検出する。添付の入力欄は枠線を `FOCUS_BORDER` にしないので、入力欄の移動を反転表示の文字カーソルで検出する。
-    pub fn focus_signature(&self) -> FocusSignature {
-        let rows = (0..self.rows())
-            .filter_map(|row| {
-                let cols: Vec<u16> = (0..self.cols())
-                    .filter(|&col| {
-                        self.bg_color(row, col).is_some()
-                            || self.fg_color(row, col) == Some(FOCUS_BORDER)
-                            || self.is_inverse(row, col)
-                    })
-                    .collect();
-                (!cols.is_empty()).then(|| FocusedRow {
-                    row,
-                    cols,
-                    text: self.row_text(row),
+    ///
+    /// `ignored` の中のセルは比べない。通知のように、キーと関係なく出入りする枠を外すために使う。
+    pub fn focus_signature(&self, ignored: &[Region]) -> FocusSignature {
+        let cells = (0..self.rows())
+            .flat_map(|row| (0..self.cols()).map(move |col| (row, col)))
+            .filter(|&(row, col)| {
+                !ignored.iter().any(|region| {
+                    region.row <= row
+                        && row < region.bottom()
+                        && region.col <= col
+                        && col < region.right()
                 })
+            })
+            .filter(|&(row, col)| {
+                self.bg_color(row, col).is_some()
+                    || self.fg_color(row, col) == Some(FOCUS_BORDER)
+                    || self.is_inverse(row, col)
+            })
+            .map(|(row, col)| FocusedCell {
+                row,
+                col,
+                text: self.cell_text(row, col).to_string(),
+                bg: self.bg_color(row, col),
             })
             .collect();
         FocusSignature {
-            rows,
+            cells,
             cursor: self.cursor(),
         }
     }
@@ -131,6 +165,15 @@ impl Screen {
     pub fn frames(&self) -> Vec<Frame> {
         let boxes = self.boxes();
         self.outermost(&boxes, |_| true)
+    }
+
+    /// タイトルのない外側の箱、つまり通知の枠。
+    pub fn toast_regions(&self) -> Vec<Region> {
+        self.frames()
+            .into_iter()
+            .filter(|frame| !frame.is_popup())
+            .map(|frame| frame.region)
+            .collect()
     }
 
     /// `parent` の内側にある箱のうち、`parent` の中のほかの箱の内側にないもの。popup の中の入力欄やボタンの箱を返す。
@@ -165,14 +208,16 @@ impl Screen {
             .collect()
     }
 
-    /// 左上の角 `┌` が `top` 行 `left` 列にある罫線の箱を、枠線を含めて返す。四隅がそろい、左右の辺が途切れていないものだけを箱とみなす。
+    /// 左上の角が `top` 行 `left` 列にある罫線の箱を、枠線を含めて返す。四隅が同じ形（角張った `┌` か丸い `╭`）でそろい、左右の辺が途切れていないものだけを箱とみなす。
     fn box_at(&self, top: u16, left: u16) -> Option<Region> {
-        if self.cell_text(top, left) != "┌" {
-            return None;
-        }
-        let right = (left + 1..self.cols()).find(|&col| self.cell_text(top, col) == "┐")?;
-        let bottom = (top + 1..self.rows()).find(|&row| self.cell_text(row, left) == "└")?;
-        let sides_are_closed = self.cell_text(bottom, right) == "┘"
+        let corners = BOX_CORNERS
+            .iter()
+            .find(|corners| self.cell_text(top, left) == corners.top_left)?;
+        let right =
+            (left + 1..self.cols()).find(|&col| self.cell_text(top, col) == corners.top_right)?;
+        let bottom =
+            (top + 1..self.rows()).find(|&row| self.cell_text(row, left) == corners.bottom_left)?;
+        let sides_are_closed = self.cell_text(bottom, right) == corners.bottom_right
             && (top + 1..bottom)
                 .all(|row| self.cell_text(row, left) == "│" && self.cell_text(row, right) == "│");
         sides_are_closed.then(|| Region::new(left, top, right - left + 1, bottom - top + 1))
@@ -189,36 +234,52 @@ impl Screen {
     }
 
     pub fn has_bg_in(&self, region: &Region, color: CellColor) -> bool {
-        (region.row..region.bottom().min(self.rows())).any(|row| {
-            (region.col..region.right().min(self.cols()))
-                .any(|col| self.bg_color(row, col) == Some(color))
+        self.any_cell_in(region, |row, col| self.bg_color(row, col) == Some(color))
+    }
+
+    /// `region` の中に、端末のカーソルがあるか。
+    pub fn has_cursor_in(&self, region: &Region) -> bool {
+        self.cursor().is_some_and(|(row, col)| {
+            region.row <= row && row < region.bottom() && region.col <= col && col < region.right()
         })
+    }
+
+    fn any_cell_in(&self, region: &Region, matches: impl Fn(u16, u16) -> bool) -> bool {
+        (region.row..region.bottom().min(self.rows()))
+            .any(|row| (region.col..region.right().min(self.cols())).any(|col| matches(row, col)))
     }
 }
 
 /// `Screen::focus_signature` の結果。
 #[derive(PartialEq, Eq)]
 pub struct FocusSignature {
-    rows: Vec<FocusedRow>,
+    cells: Vec<FocusedCell>,
     cursor: Option<(u16, u16)>,
 }
 
 #[derive(PartialEq, Eq)]
-struct FocusedRow {
+struct FocusedCell {
     row: u16,
-    cols: Vec<u16>,
+    col: u16,
     text: String,
+    bg: Option<CellColor>,
 }
 
 impl FocusSignature {
-    /// 失敗メッセージ用に、フォーカスの表示がある行を並べる。
+    /// 失敗メッセージ用に、強調されたセルの文字を行ごとに並べる。
     pub fn describe(&self) -> String {
-        let rows = if self.rows.is_empty() {
+        let mut rows: Vec<(u16, String)> = Vec::new();
+        for cell in &self.cells {
+            match rows.last_mut() {
+                Some((row, text)) if *row == cell.row => text.push_str(&cell.text),
+                _ => rows.push((cell.row, cell.text.clone())),
+            }
+        }
+        let rows = if rows.is_empty() {
             "(none)".to_string()
         } else {
-            self.rows
-                .iter()
-                .map(|focused| format!("- row {}: {:?}", focused.row, focused.text))
+            rows.iter()
+                .map(|(row, text)| format!("- row {row}: {text:?}"))
                 .collect::<Vec<_>>()
                 .join("\n")
         };
