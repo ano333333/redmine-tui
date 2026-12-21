@@ -738,7 +738,7 @@ mod tests {
     }
 
     #[test]
-    fn long_subject_keeps_the_focused_property_on_a_short_screen() {
+    fn snapshot_long_subject_keeps_the_focused_property_on_a_short_screen() {
         // 40x7の画面。最下行はヒントなので、下書きを描くのは6行。
         const SHORT_AREA: Rect = Rect::new(0, 0, 40, 7);
         let dispatcher = loaded_dispatcher();
@@ -754,16 +754,12 @@ mod tests {
         // Statusの行を下書きの最下行に入れ、カーソルは値の先頭に乗る。
         let cursor = component.calc_cursor_position(store, SHORT_AREA);
         assert_eq!(cursor, Position::new(16, 5));
-        let mut terminal =
-            ratatui::Terminal::new(ratatui::backend::TestBackend::new(40, 7)).unwrap();
-        terminal
-            .draw(|frame| component.render(store, frame, SHORT_AREA))
-            .unwrap();
-        let buffer = terminal.backend().buffer();
-        let row: String = (0..SHORT_AREA.width)
-            .map(|x| buffer[(x, cursor.y)].symbol())
-            .collect();
-        assert_eq!(row, "│ Status        (default)               ");
+        render_frame_snapshot(
+            "new_issue_component_long_subject_keeps_focused_property",
+            SHORT_AREA.width,
+            SHORT_AREA.height,
+            |frame| component.render(store, frame, frame.area()),
+        );
     }
 
     #[test]
