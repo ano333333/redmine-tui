@@ -246,7 +246,6 @@ fn esc_cancels_a_journal_conflict() {
 
 // Scenario: 続行する前にサーバーのnotesが再び変わると、新しいnotesで競合popupが開き直す
 #[test]
-#[ignore = "FIXME: 続行後に古いサーバーnotesのままpopupが開き直す不具合を修正するまで失敗する"]
 fn a_second_server_change_reopens_the_journal_conflict_with_the_new_notes() {
     // Given Issue 3のJournal 1のnotesをローカルとサーバーで別々に変え、uploadしてJournal競合popupを開いている
     let editor = FakeEditor::new("re_journal_conflict");
