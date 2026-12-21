@@ -17,7 +17,7 @@ use super::journals_list::JournalsListWidget;
 use super::property::widget::PropertyWidget;
 
 pub struct IssueDetailWidgetState {
-    /// HeaderWidget以外の全てのWidgetのスクロール状態
+    /// 固定したHeaderの下に積むWidgetのスクロール状態。Headerを固定しないときはHeaderも含む。
     vertical_scroll_state: VerticalScrollWidgetState,
 }
 
@@ -32,13 +32,26 @@ impl IssueDetailWidgetState {
         &self.vertical_scroll_state
     }
 
+    /// 上に固定するHeaderの行数。Headerが表示行数の半分を超えるときは0を返す。
+    /// 0のとき、Headerは本文と一緒にスクロールする。
+    ///
+    /// 長い題名のHeaderを固定すると、本文を描く行が残らないためである。
+    pub fn pinned_header_height(header_height: u16, height: u16) -> u16 {
+        if u32::from(header_height) * 2 <= u32::from(height) {
+            header_height
+        } else {
+            0
+        }
+    }
+
     /// # Arguments
     ///
     /// * `cursor_global_position` - **HeaderWidgetを含む**全てのWidgetの仮想バッファから見たカーソル位置
     /// * `height` - IssueDetailWidgetの表示行数
     /// * `header_height` - HeaderWidgetの高さ・行数
     pub fn update(&mut self, cursor_global_position: Position, height: u16, header_height: u16) {
-        if cursor_global_position.y < header_height {
+        let pinned_height = Self::pinned_header_height(header_height, height);
+        if cursor_global_position.y < pinned_height {
             self.vertical_scroll_state.update(
                 Position {
                     x: cursor_global_position.x,
@@ -49,10 +62,10 @@ impl IssueDetailWidgetState {
             return;
         }
 
-        let content_height = height.saturating_sub(header_height);
+        let content_height = height - pinned_height;
         let content_cursor_position = Position {
             x: cursor_global_position.x,
-            y: cursor_global_position.y - header_height,
+            y: cursor_global_position.y - pinned_height,
         };
 
         self.vertical_scroll_state
@@ -73,7 +86,8 @@ impl IssueDetailWidgetState {
         area: Rect,
         header_height: u16,
     ) -> Position {
-        if cursor_global_position.y < header_height {
+        let pinned_height = Self::pinned_header_height(header_height, area.height);
+        if cursor_global_position.y < pinned_height {
             return Position {
                 x: area.x + cursor_global_position.x,
                 y: area.y + cursor_global_position.y,
@@ -82,13 +96,13 @@ impl IssueDetailWidgetState {
 
         let content_area = Rect::new(
             area.x,
-            area.y + header_height,
+            area.y + pinned_height,
             area.width,
-            area.height.saturating_sub(header_height),
+            area.height - pinned_height,
         );
         let content_cursor_position = Position {
             x: cursor_global_position.x,
-            y: cursor_global_position.y - header_height,
+            y: cursor_global_position.y - pinned_height,
         };
 
         self.vertical_scroll_state
@@ -111,20 +125,25 @@ impl<'a> Widget for IssueDetailWidget<'a> {
     fn render(self, area: Rect, buf: &mut Buffer) {
         let width = area.width;
         let header_height = self.header.line_count(width) as u16;
-
-        let header_area = Rect::new(area.x, area.y, area.width, area.height.min(header_height));
-        self.header.render(header_area, buf);
+        let pinned_height =
+            IssueDetailWidgetState::pinned_header_height(header_height, area.height);
 
         let scroll_area = Rect::new(
             area.x,
-            area.y + area.height.min(header_height),
+            area.y + pinned_height,
             area.width,
-            area.height.saturating_sub(header_height),
+            area.height - pinned_height,
         );
         let mut scroll_widget = VerticalScrollWidget::new(
             &self.state.vertical_scroll_state,
             Size::new(width, scroll_area.height),
         );
+        if pinned_height > 0 {
+            self.header
+                .render(Rect::new(area.x, area.y, area.width, pinned_height), buf);
+        } else {
+            scroll_widget.render_widget(self.header, header_height);
+        }
 
         let property_line_count = self.property.line_count(width) as u16;
         let custom_fields_line_count = self.custom_fields.line_count(width) as u16;
@@ -544,27 +563,102 @@ mod tests {
     }
 
     #[test]
-    fn snapshot_issue_detail_height_shorter_than_header_does_not_panic() {
+    fn snapshot_issue_detail_header_over_half_height_scrolls_with_content() {
+        // Header 2行・表示3行なので、Headerは半分を超えて固定されない。
         let fixture = IssueDetailWidgetFixture::new(WIDTH);
         let mut state = IssueDetailWidgetState::new();
         let height = 3;
-        let header_height = fixture.header_height(WIDTH);
-        let cursor = Position {
-            x: 0,
-            y: header_height + 1,
-        };
+        // Header 2行 + Propertyの2行目(Created)
+        let cursor = Position { x: 0, y: 3 };
 
-        state.update(cursor, height, header_height);
-        assert_eq!(
-            state.calc_cursor_area_position(cursor, Rect::new(0, 0, WIDTH, height), header_height),
-            Position {
-                x: 0,
-                y: header_height
-            }
+        assert_cursor_position_after_update(
+            &mut state,
+            cursor,
+            height,
+            fixture.header_height(WIDTH),
+            Position { x: 0, y: 2 },
         );
 
         render_snapshot(
-            "issue_detail_height_shorter_than_header",
+            "issue_detail_header_over_half_height_scrolls_with_content",
+            WIDTH,
+            height,
+            fixture.widget(&state),
+        );
+    }
+
+    #[test]
+    fn snapshot_issue_detail_long_title_keeps_focused_property_visible() {
+        let mut fixture = IssueDetailWidgetFixture::new(WIDTH);
+        fixture.title = "long ".repeat(40);
+        let mut state = IssueDetailWidgetState::new();
+        let height = 6;
+        // Header 7行(題名6行 + 空行) + Status(Propertyの4行目)
+        let cursor = Position { x: 16, y: 10 };
+
+        assert_cursor_position_after_update(
+            &mut state,
+            cursor,
+            height,
+            fixture.header_height(WIDTH),
+            Position { x: 16, y: 5 },
+        );
+
+        render_snapshot(
+            "issue_detail_long_title_keeps_focused_property_visible",
+            WIDTH,
+            height,
+            fixture.widget(&state),
+        );
+    }
+
+    #[test]
+    fn snapshot_issue_detail_long_title_returns_into_view_when_cursor_moves_to_header() {
+        let mut fixture = IssueDetailWidgetFixture::new(WIDTH);
+        fixture.title = "long ".repeat(40);
+        let mut state = IssueDetailWidgetState::new();
+        let height = 6;
+        let header_height = fixture.header_height(WIDTH);
+        state.update(Position { x: 16, y: 10 }, height, header_height);
+
+        assert_cursor_position_after_update(
+            &mut state,
+            Position { x: 5, y: 0 },
+            height,
+            header_height,
+            Position { x: 5, y: 0 },
+        );
+
+        render_snapshot(
+            "issue_detail_long_title_returns_into_view",
+            WIDTH,
+            height,
+            fixture.widget(&state),
+        );
+    }
+
+    #[test]
+    fn snapshot_issue_detail_header_of_half_height_stays_pinned() {
+        // Header 3行(題名2行 + 空行)・表示6行なので、Headerはちょうど半分で固定される。
+        let mut fixture = IssueDetailWidgetFixture::new(WIDTH);
+        fixture.title = "long ".repeat(10);
+        let mut state = IssueDetailWidgetState::new();
+        let height = 6;
+        // Header 3行 + Status(Propertyの4行目)
+        let cursor = Position { x: 16, y: 6 };
+
+        // 固定したHeader 3行の下に、Propertyの1行目から3行目までが入る。
+        // Statusを入れるため本文だけを1行スクロールする。
+        assert_cursor_position_after_update(
+            &mut state,
+            cursor,
+            height,
+            fixture.header_height(WIDTH),
+            Position { x: 16, y: 5 },
+        );
+
+        render_snapshot(
+            "issue_detail_header_of_half_height_stays_pinned",
             WIDTH,
             height,
             fixture.widget(&state),
