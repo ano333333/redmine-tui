@@ -51,11 +51,20 @@ impl Widget for MonthlyCalendarWidget {
             events.add(focused_date, focused_style);
         }
 
+        // Monthlyはareaの下端ではなくBufferの下端まで週を描くため、areaと同じ大きさのBufferに描いてから写す
+        let mut calendar_buf = Buffer::empty(Rect::new(0, 0, area.width, area.height));
         Monthly::new(focused_date, events)
             .show_month_header(Style::default().fg(ACCENT).add_modifier(Modifier::BOLD))
             .show_weekdays_header(Style::default().fg(MUTED))
             .show_surrounding(Style::default().fg(TIMELINE_FG))
-            .render(area, buf);
+            .render(calendar_buf.area, &mut calendar_buf);
+        for y in 0..area.height {
+            for x in 0..area.width {
+                if let Some(cell) = buf.cell_mut((area.x + x, area.y + y)) {
+                    *cell = calendar_buf[(x, y)].clone();
+                }
+            }
+        }
     }
 }
 
@@ -120,6 +129,19 @@ mod tests {
 
         assert_eq!(find_text(&buffer, "April 2026").map(|(_, y)| y), Some(0));
         assert_eq!(find_text(&buffer, "March"), None);
+    }
+
+    #[test]
+    fn render_does_not_draw_weeks_below_its_area() {
+        // 2026-08-01 は土曜日。月・曜日の見出しの下に 7/26〜8/1、8/2〜8/8、8/9〜8/15 の3週だけ入る
+        let focused_date = local_datetime("2026-08-01T00:00:00+09:00");
+        let mut buffer = Buffer::empty(Rect::new(0, 0, 25, 8));
+
+        MonthlyCalendarWidget::new(focused_date, None, false)
+            .render(Rect::new(0, 0, 25, 5), &mut buffer);
+
+        assert!(find_text(&buffer, "15").is_some());
+        assert_eq!(find_text(&buffer, "16"), None);
     }
 
     #[test]

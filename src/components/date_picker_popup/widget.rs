@@ -1,7 +1,7 @@
 use chrono::{DateTime, Local};
 use ratatui::buffer::Buffer;
 use ratatui::layout::{Constraint, Direction, Flex, Layout, Rect};
-use ratatui::style::{Modifier, Style};
+use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::Line;
 use ratatui::widgets::{Block, BorderType, Borders, Clear, Paragraph, Widget, Wrap};
 use ratatui_textarea::TextArea;
@@ -36,10 +36,12 @@ pub struct DatePickerPopupWidget<'a> {
     focus: DatePickerPopupFocus,
     focused_date: DateTime<Local>,
     selected_date: Option<DateTime<Local>>,
+    is_invalid: bool,
 }
 
 impl<'a> DatePickerPopupWidget<'a> {
     /// カレンダーは `focused_date` の月を表示し、`selected_date` に印を付ける。
+    /// `is_invalid` のときは案内の代わりに入力欄の日付が不正だと表示する。
     pub fn new(
         year_textarea: &'a TextArea<'a>,
         month_textarea: &'a TextArea<'a>,
@@ -47,6 +49,7 @@ impl<'a> DatePickerPopupWidget<'a> {
         focus: DatePickerPopupFocus,
         focused_date: DateTime<Local>,
         selected_date: Option<DateTime<Local>>,
+        is_invalid: bool,
     ) -> Self {
         Self {
             year_textarea,
@@ -55,6 +58,7 @@ impl<'a> DatePickerPopupWidget<'a> {
             focus,
             focused_date,
             selected_date,
+            is_invalid,
         }
     }
 
@@ -102,11 +106,12 @@ impl Widget for DatePickerPopupWidget<'_> {
 
         let rows = Layout::default()
             .direction(Direction::Vertical)
+            // 画面がpopupより低いときは、カレンダーを先に縮めてボタンと案内・エラーの行を残す
             .constraints([
                 Constraint::Length(INPUT_HEIGHT),
-                Constraint::Length(CALENDAR_BOX_HEIGHT),
-                Constraint::Length(BUTTON_HEIGHT),
                 Constraint::Fill(1),
+                Constraint::Length(BUTTON_HEIGHT),
+                Constraint::Length(hint_height(inner.width)),
             ])
             .split(inner);
         let input_cols = Layout::default()
@@ -151,30 +156,43 @@ impl Widget for DatePickerPopupWidget<'_> {
             ),
         );
         render_buttons(rows[2], buf, self.focus);
-        hint_paragraph(match self.focus {
-            DatePickerPopupFocus::Calendar => tr!("date-picker-calendar-whole-hint"),
-            DatePickerPopupFocus::CalendarDay => tr!("date-picker-calendar-hint"),
-            _ => tr!("date-picker-hint"),
-        })
-        .render(rows[3], buf);
+        if self.is_invalid {
+            error_paragraph(tr!("date-picker-invalid-date")).render(rows[3], buf);
+        } else {
+            hint_paragraph(match self.focus {
+                DatePickerPopupFocus::Calendar => tr!("date-picker-calendar-whole-hint"),
+                DatePickerPopupFocus::CalendarDay => tr!("date-picker-calendar-hint"),
+                _ => tr!("date-picker-hint"),
+            })
+            .render(rows[3], buf);
+        }
     }
 }
 
-/// focusによって案内が変わってもpopupの高さを変えないよう、いちばん長い案内に合わせる。
+/// focusやエラーで案内の行が変わってもpopupの高さを変えないよう、いちばん長い文に合わせる。
 fn hint_height(width: u16) -> u16 {
     [
-        tr!("date-picker-hint"),
-        tr!("date-picker-calendar-whole-hint"),
-        tr!("date-picker-calendar-hint"),
+        hint_paragraph(tr!("date-picker-hint")),
+        hint_paragraph(tr!("date-picker-calendar-whole-hint")),
+        hint_paragraph(tr!("date-picker-calendar-hint")),
+        error_paragraph(tr!("date-picker-invalid-date")),
     ]
     .into_iter()
-    .map(|hint| hint_paragraph(hint).line_count(width))
+    .map(|paragraph| paragraph.line_count(width))
     .max()
     .unwrap_or(0) as u16
 }
 
 fn hint_paragraph(hint: String) -> Paragraph<'static> {
-    Paragraph::new(Line::styled(hint, Style::default().fg(MUTED))).wrap(Wrap { trim: true })
+    wrapped_paragraph(hint, Style::default().fg(MUTED))
+}
+
+fn error_paragraph(message: String) -> Paragraph<'static> {
+    wrapped_paragraph(message, Style::default().fg(Color::Red))
+}
+
+fn wrapped_paragraph(text: String, style: Style) -> Paragraph<'static> {
+    Paragraph::new(Line::styled(text, style)).wrap(Wrap { trim: true })
 }
 
 fn render_textarea(
@@ -267,7 +285,7 @@ fn render_button(label: String, area: Rect, buf: &mut Buffer, focused: bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_support::{local_datetime, render_snapshot};
+    use crate::test_support::{find_text, local_datetime, render_snapshot};
     use ratatui::{Terminal, backend::TestBackend};
 
     fn textarea_with_value(value: &str) -> TextArea<'static> {
@@ -301,6 +319,7 @@ mod tests {
                 focus,
                 local_datetime(focused_date),
                 Some(selected_date),
+                false,
             ),
         );
     }
@@ -367,6 +386,84 @@ mod tests {
     }
 
     #[test]
+    fn snapshot_date_picker_popup_shows_invalid_date_error_in_place_of_hint() {
+        let year_textarea = textarea_with_value("2026");
+        let month_textarea = textarea_with_value("13");
+        let day_textarea = textarea_with_value("01");
+
+        render_snapshot(
+            "date_picker_popup_invalid_date_60x24",
+            60,
+            24,
+            DatePickerPopupWidget::new(
+                &year_textarea,
+                &month_textarea,
+                &day_textarea,
+                DatePickerPopupFocus::Month,
+                local_datetime("2026-02-16T00:00:00+09:00"),
+                None,
+                true,
+            ),
+        );
+    }
+
+    fn invalid_date_widget<'a>(
+        year_textarea: &'a TextArea<'a>,
+        month_textarea: &'a TextArea<'a>,
+        day_textarea: &'a TextArea<'a>,
+    ) -> DatePickerPopupWidget<'a> {
+        DatePickerPopupWidget::new(
+            year_textarea,
+            month_textarea,
+            day_textarea,
+            DatePickerPopupFocus::Day,
+            local_datetime("2026-02-28T00:00:00+09:00"),
+            None,
+            true,
+        )
+    }
+
+    #[test]
+    fn render_keeps_invalid_date_error_when_terminal_is_shorter_than_popup() {
+        let year_textarea = textarea_with_value("2026");
+        let month_textarea = textarea_with_value("02");
+        let day_textarea = textarea_with_value("30");
+
+        // popupの高さ20より低い画面
+        for height in [18, 17] {
+            let mut terminal = Terminal::new(TestBackend::new(80, height)).unwrap();
+            terminal
+                .draw(|frame| {
+                    frame.render_widget(
+                        invalid_date_widget(&year_textarea, &month_textarea, &day_textarea),
+                        frame.area(),
+                    )
+                })
+                .unwrap();
+
+            let buffer = terminal.backend().buffer();
+            let position = find_text(buffer, "Not a valid date");
+            assert!(position.is_some(), "80x{height}");
+            assert_eq!(buffer[position.unwrap()].fg, Color::Red, "80x{height}");
+            assert!(find_text(buffer, "Clear").is_some(), "80x{height}");
+        }
+    }
+
+    #[test]
+    fn snapshot_date_picker_popup_shrinks_calendar_to_keep_error_on_short_terminal() {
+        let year_textarea = textarea_with_value("2026");
+        let month_textarea = textarea_with_value("02");
+        let day_textarea = textarea_with_value("30");
+
+        render_snapshot(
+            "date_picker_popup_invalid_date_80x17",
+            80,
+            17,
+            invalid_date_widget(&year_textarea, &month_textarea, &day_textarea),
+        );
+    }
+
+    #[test]
     fn render_highlights_only_focused_textarea_border() {
         let year_textarea = textarea_with_value("2026");
         let month_textarea = textarea_with_value("02");
@@ -384,6 +481,7 @@ mod tests {
                         DatePickerPopupFocus::Month,
                         date,
                         Some(date),
+                        false,
                     ),
                     frame.area(),
                 )

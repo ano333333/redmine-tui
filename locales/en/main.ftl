@@ -129,6 +129,7 @@ date-picker-clear = Clear
 date-picker-hint = Enter: OK / Esc: cancel
 date-picker-calendar-whole-hint = Enter: pick a day / Esc: cancel
 date-picker-calendar-hint = hjkl: move / U,D: month / Enter: OK / q: back
+date-picker-invalid-date = Not a valid date
 
 ## Spent time input popup
 

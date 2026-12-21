@@ -13,6 +13,7 @@ pub struct DatePickerPopupComponent<'a> {
     day_textarea: TextArea<'a>,
     focused_date: DateTime<Local>,
     focus_state: FocusState,
+    is_invalid: bool,
     observer: Box<dyn FnMut(Option<DateTime<Local>>) + 'a>,
 }
 
@@ -29,12 +30,15 @@ impl<'a> DatePickerPopupComponent<'a> {
             day_textarea: textarea_with_value(&format!("{:02}", input_date.day())),
             focused_date: input_date,
             focus_state: FocusState::new(),
+            is_invalid: false,
             observer,
         }
     }
 
     pub fn process_event(&mut self, event: InputEvent) -> Option<PopupResponse> {
         let result = self.focus_state.process_event(event)?;
+        // エラーは次に扱ったキーで消す。focusが移ると案内の行をそのfocusの案内に戻すため。
+        self.is_invalid = false;
         Some(self.process_result(result))
     }
 
@@ -54,6 +58,7 @@ impl<'a> DatePickerPopupComponent<'a> {
             },
             self.focused_date,
             self.input_date(),
+            self.is_invalid,
         )
     }
 
@@ -61,6 +66,7 @@ impl<'a> DatePickerPopupComponent<'a> {
         match result {
             EventProcessResult::ConfirmInput => {
                 let Some(date) = self.input_date() else {
+                    self.is_invalid = true;
                     return PopupResponse::keep(ComponentRequest::Handled);
                 };
                 (self.observer)(Some(date));
@@ -534,6 +540,53 @@ mod tests {
             })
         ));
         assert_eq!(*selected.borrow(), None);
+    }
+
+    #[test]
+    fn enter_on_invalid_date_inputs_shows_error_in_place_of_hint() {
+        let mut component = DatePickerPopupComponent::new(
+            Some(local_datetime("2026-02-16T00:00:00+09:00")),
+            Box::new(|_| {}),
+        );
+        type_day(&mut component, "30");
+
+        component.process_event(key_event(KeyCode::Enter));
+
+        let buffer = render_to_buffer(&component);
+        assert!(find_text(&buffer, "Not a valid date").is_some());
+        assert_eq!(find_text(&buffer, "Enter: OK"), None);
+    }
+
+    #[test]
+    fn editing_input_after_invalid_enter_clears_error() {
+        let mut component = DatePickerPopupComponent::new(
+            Some(local_datetime("2026-02-16T00:00:00+09:00")),
+            Box::new(|_| {}),
+        );
+        type_day(&mut component, "30");
+        component.process_event(key_event(KeyCode::Enter));
+
+        component.process_event(key_event(KeyCode::Backspace));
+
+        let buffer = render_to_buffer(&component);
+        assert_eq!(find_text(&buffer, "Not a valid date"), None);
+        assert!(find_text(&buffer, "Enter: OK").is_some());
+    }
+
+    #[test]
+    fn moving_focus_after_invalid_enter_clears_error() {
+        let mut component = DatePickerPopupComponent::new(
+            Some(local_datetime("2026-02-16T00:00:00+09:00")),
+            Box::new(|_| {}),
+        );
+        type_day(&mut component, "30");
+        component.process_event(key_event(KeyCode::Enter));
+
+        component.process_event(key_event(KeyCode::BackTab));
+
+        let buffer = render_to_buffer(&component);
+        assert_eq!(find_text(&buffer, "Not a valid date"), None);
+        assert!(find_text(&buffer, "Enter: OK").is_some());
     }
 
     #[test]
