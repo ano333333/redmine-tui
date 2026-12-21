@@ -94,7 +94,12 @@ impl<'a> DatePickerPopupComponent<'a> {
             }
             EventProcessResult::Canceled => PopupResponse::close(ComponentRequest::Handled),
             EventProcessResult::InputKey(field, key) => {
-                self.textarea_mut(field).input(Self::textarea_input(key));
+                let mut edited = self.textarea_mut(field).clone();
+                edited.input(Self::textarea_input(key));
+                if field == DateField::Year && !is_acceptable_year_text(&textarea_text(&edited)) {
+                    return PopupResponse::keep(ComponentRequest::Handled);
+                }
+                *self.textarea_mut(field) = edited;
                 self.follow_input_date();
                 PopupResponse::keep(ComponentRequest::Handled)
             }
@@ -177,6 +182,12 @@ fn textarea_with_value(value: &str) -> TextArea<'static> {
     let mut textarea = TextArea::default();
     textarea.insert_str(value);
     textarea
+}
+
+/// 3000年以上は入力ミスとみなして受け付けない。カレンダーが9999年12月の翌日を計算できず
+/// panicする年にも届かなくなる。数字以外は日付の誤りとして表示するので受け付ける。
+fn is_acceptable_year_text(text: &str) -> bool {
+    text.chars().count() <= 4 && text.parse::<i32>().map_or(true, |year| year < 3000)
 }
 
 fn textarea_text(textarea: &TextArea<'_>) -> String {
@@ -311,6 +322,47 @@ mod tests {
             local_datetime("2026-02-25T00:00:00+09:00")
         );
         assert_eq!(*selected.borrow(), None);
+    }
+
+    /// 年の欄を消して `year` を打つ。
+    fn retype_year(component: &mut DatePickerPopupComponent<'_>, year: &str) {
+        press(component, &[KeyCode::Backspace; 4]);
+        press(
+            component,
+            &year.chars().map(KeyCode::Char).collect::<Vec<_>>(),
+        );
+    }
+
+    #[test]
+    fn year_input_accepts_2999() {
+        let mut component = component_with_observer(Rc::new(RefCell::new(None)));
+
+        retype_year(&mut component, "2999");
+
+        let buffer = render_to_buffer(&component);
+        assert!(find_text(&buffer, "February 2999").is_some());
+    }
+
+    #[test]
+    fn year_input_rejects_the_key_that_makes_3000() {
+        let mut component = component_with_observer(Rc::new(RefCell::new(None)));
+
+        retype_year(&mut component, "3000");
+
+        let buffer = render_to_buffer(&component);
+        assert_eq!(find_text(&buffer, "3000"), None);
+        assert!(find_text(&buffer, "300").is_some());
+    }
+
+    #[test]
+    fn year_input_rejects_a_fifth_character() {
+        let mut component = component_with_observer(Rc::new(RefCell::new(None)));
+
+        press(&mut component, &[KeyCode::Home, KeyCode::Char('1')]);
+
+        let buffer = render_to_buffer(&component);
+        assert_eq!(find_text(&buffer, "12026"), None);
+        assert!(find_text(&buffer, "February 2026").is_some());
     }
 
     #[test]
@@ -665,6 +717,8 @@ mod tests {
     #[test]
     fn q_on_year_field_is_input_and_handled() {
         let mut component = DatePickerPopupComponent::new(None, Box::new(|_| {}));
+        // 4桁の年は5文字目を受け付けないので、1文字消して空きを作る。
+        press(&mut component, &[KeyCode::Backspace]);
 
         let result = component.process_event(key_event(KeyCode::Char('q')));
 
