@@ -1,13 +1,14 @@
 use chrono::{DateTime, Local};
 use ratatui::buffer::Buffer;
 use ratatui::layout::{Constraint, Direction, Layout, Rect};
-use ratatui::style::{Color, Style};
+use ratatui::style::{Modifier, Style};
 use ratatui::text::Line;
-use ratatui::widgets::{Block, Borders, Clear, Paragraph, Widget};
+use ratatui::widgets::{Block, BorderType, Borders, Clear, Paragraph, Widget};
 use ratatui_textarea::TextArea;
 
 use crate::i18n::tr;
 use crate::widgets::monthly_calendar_widget::MonthlyCalendarWidget;
+use crate::widgets::theme::{ACCENT, TIMELINE_FG};
 
 const POPUP_WIDTH: u16 = 31;
 const POPUP_HEIGHT_WITH_CALENDAR: u16 = 17;
@@ -88,7 +89,9 @@ impl Widget for DatePickerPopupWidget<'_> {
 
         let block = Block::default()
             .borders(Borders::ALL)
-            .title(tr!("date-picker-title"));
+            .title(format!(" {} ", tr!("date-picker-title")))
+            .title_style(Style::default().fg(ACCENT).add_modifier(Modifier::BOLD))
+            .border_style(Style::default().fg(TIMELINE_FG));
         let inner = block.inner(area);
         block.render(area, buf);
 
@@ -165,17 +168,17 @@ fn render_textarea(
     textarea.set_block(
         Block::default()
             .borders(Borders::ALL)
-            .title(title)
-            .border_style(textarea_border_style(focused)),
+            .title(format!(" {title} "))
+            .border_style(border_style(focused)),
     );
     (&textarea).render(area, buf);
 }
 
-fn textarea_border_style(focused: bool) -> Style {
+fn border_style(focused: bool) -> Style {
     if focused {
-        Style::default().fg(Color::LightGreen)
+        Style::default().fg(ACCENT)
     } else {
-        Style::default().fg(Color::DarkGray)
+        Style::default().fg(TIMELINE_FG)
     }
 }
 
@@ -211,21 +214,20 @@ fn render_buttons(
 }
 
 fn render_button(label: String, area: Rect, buf: &mut Buffer, focused: bool) {
-    Paragraph::new(Line::from(label))
+    let label_style = if focused {
+        Style::default().fg(ACCENT).add_modifier(Modifier::BOLD)
+    } else {
+        Style::default()
+    };
+    Paragraph::new(Line::styled(format!(" {label} "), label_style))
+        .centered()
         .block(
             Block::default()
                 .borders(Borders::ALL)
-                .border_style(button_border_style(focused)),
+                .border_type(BorderType::Rounded)
+                .border_style(border_style(focused)),
         )
         .render(area, buf);
-}
-
-fn button_border_style(focused: bool) -> Style {
-    if focused {
-        Style::default().fg(Color::LightGreen)
-    } else {
-        Style::default()
-    }
 }
 
 #[cfg(test)]
@@ -307,8 +309,8 @@ mod tests {
         let input_y = popup_area.y + 1;
         let input_x = popup_area.x + 1;
 
-        assert_eq!(buffer[(input_x, input_y)].fg, Color::DarkGray);
-        assert_eq!(buffer[(input_x + 11, input_y)].fg, Color::LightGreen);
-        assert_eq!(buffer[(input_x + 17, input_y)].fg, Color::DarkGray);
+        assert_eq!(buffer[(input_x, input_y)].fg, TIMELINE_FG);
+        assert_eq!(buffer[(input_x + 11, input_y)].fg, ACCENT);
+        assert_eq!(buffer[(input_x + 17, input_y)].fg, TIMELINE_FG);
     }
 }

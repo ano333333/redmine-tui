@@ -17,6 +17,13 @@ pub const FOCUS_BORDER: CellColor = CellColor {
     blue: 0,
 };
 
+/// フォーカス中の枠線のもう一つの色。正は `src/widgets/theme.rs` の `ACCENT` で、値を写している。
+pub const ACCENT: CellColor = CellColor {
+    red: 0x7A,
+    green: 0xA2,
+    blue: 0xF7,
+};
+
 /// カーソルを隠す制御シーケンス。testty が画面を再現する出力は、カーソルが隠れているときこれで始まる。
 const HIDE_CURSOR: &[u8] = b"\x1b[?25l";
 /// カーソルの位置を調べるために書く文字。アプリが表示しない私用領域の文字にする。
@@ -119,11 +126,9 @@ impl Screen {
             .collect()
     }
 
-    /// 背景色を持つセル・前景が `FOCUS_BORDER` のセル・反転表示のセルの位置と文字と背景色、端末のカーソルの位置。フォーカスの表示が変わったかを比べるためだけに使う。
+    /// 背景色を持つセル・前景が `FOCUS_BORDER` か `ACCENT` のセル・反転表示のセルの位置と文字と背景色、端末のカーソルの位置。フォーカスの表示が変わったかを比べるためだけに使う。
     ///
     /// 強調されたセルの外は比べない。同じ行のプレビューや通知の更新をフォーカスの移動と取り違えないため。位置が同じでも文字が変わればスクロールとして検出する。
-    ///
-    /// 背景は `FOCUS_BG` に限らない。日付選択のカレンダーは選んだ日を独自の背景色で示すので、背景色を持つセルの位置と色の変化で移動を検出する。
     ///
     /// 詳細画面の本文と Journal は、全体を強調したまま中の行を移るので、背景色が変わらない移動を端末のカーソルで検出する。添付の入力欄は枠線を `FOCUS_BORDER` にしないので、入力欄の移動を反転表示の文字カーソルで検出する。
     ///
@@ -141,7 +146,7 @@ impl Screen {
             })
             .filter(|&(row, col)| {
                 self.bg_color(row, col).is_some()
-                    || self.fg_color(row, col) == Some(FOCUS_BORDER)
+                    || matches!(self.fg_color(row, col), Some(FOCUS_BORDER | ACCENT))
                     || self.is_inverse(row, col)
             })
             .map(|(row, col)| FocusedCell {
@@ -310,9 +315,12 @@ impl Frame {
         self.title.is_some()
     }
 
-    /// 左上の角の前景が `FOCUS_BORDER` か。
+    /// 左上の角の前景が `FOCUS_BORDER` か `ACCENT` か。日付選択の入力欄とボタンは、フォーカス中の枠線を `ACCENT` にする。
     pub fn has_focus_border(&self, screen: &Screen) -> bool {
-        screen.fg_color(self.region.row, self.region.col) == Some(FOCUS_BORDER)
+        matches!(
+            screen.fg_color(self.region.row, self.region.col),
+            Some(FOCUS_BORDER | ACCENT)
+        )
     }
 }
 

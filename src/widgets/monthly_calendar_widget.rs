@@ -1,13 +1,12 @@
 use chrono::{DateTime, Datelike, Local};
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
-use ratatui::style::{Color, Style};
+use ratatui::style::{Modifier, Style};
 use ratatui::widgets::Widget;
 use ratatui::widgets::calendar::{CalendarEventStore, Monthly};
 use time::{Date, Month};
 
-const FOCUSED_DATE_BG: Color = Color::Rgb(0x1A, 0x33, 0x22);
-const SELECTED_DATE_BG: Color = Color::Rgb(0x33, 0x26, 0x1A);
+use crate::widgets::theme::{ACCENT, FOCUS_BG, MUTED, TIMELINE_FG};
 
 /// `focused_date` を含む月を表示する。
 pub struct MonthlyCalendarWidget {
@@ -29,22 +28,23 @@ impl Widget for MonthlyCalendarWidget {
         let Some(focused_date) = chrono_to_time_date(self.focused_date) else {
             return;
         };
+        let selected_style = Style::default().fg(ACCENT).add_modifier(Modifier::BOLD);
+        let mut focused_style = Style::default().bg(FOCUS_BG);
         let mut events = CalendarEventStore::default();
-        if let Some(selected_date) = self.selected_date.and_then(chrono_to_time_date) {
-            events.add(
-                selected_date,
-                Style::default().fg(Color::White).bg(SELECTED_DATE_BG),
-            );
+        match self.selected_date.and_then(chrono_to_time_date) {
+            // CalendarEventStoreは同じ日付のstyleを上書きするので、重ねたstyleを登録する。
+            Some(selected_date) if selected_date == focused_date => {
+                focused_style = selected_style.patch(focused_style);
+            }
+            Some(selected_date) => events.add(selected_date, selected_style),
+            None => {}
         }
-        events.add(
-            focused_date,
-            Style::default().fg(Color::White).bg(FOCUSED_DATE_BG),
-        );
+        events.add(focused_date, focused_style);
 
         Monthly::new(focused_date, events)
-            .show_month_header(Style::default().fg(Color::LightGreen))
-            .show_weekdays_header(Style::default().fg(Color::DarkGray))
-            .show_surrounding(Style::default().fg(Color::DarkGray))
+            .show_month_header(Style::default().fg(ACCENT).add_modifier(Modifier::BOLD))
+            .show_weekdays_header(Style::default().fg(MUTED))
+            .show_surrounding(Style::default().fg(TIMELINE_FG))
             .render(area, buf);
     }
 }
@@ -60,6 +60,7 @@ fn chrono_to_time_date(value: DateTime<Local>) -> Option<Date> {
 mod tests {
     use super::*;
     use crate::test_support::{find_text, local_datetime, render_snapshot};
+    use ratatui::style::Color;
     use ratatui::{Terminal, backend::TestBackend};
 
     fn render(widget: MonthlyCalendarWidget) -> Buffer {
@@ -134,26 +135,48 @@ mod tests {
     }
 
     #[test]
-    fn render_uses_different_backgrounds_for_focused_and_selected_dates() {
+    fn render_marks_focused_date_with_background_and_selected_date_with_accent() {
         let focused_date = local_datetime("2026-02-16T00:00:00+09:00");
-        let selected_date = local_datetime("2026-02-20T00:00:00+09:00");
+        let selected_date = local_datetime("2026-02-19T00:00:00+09:00");
 
         let buffer = render(MonthlyCalendarWidget::new(
             focused_date,
             Some(selected_date),
         ));
 
-        assert_eq!(count_cells_with_bg(&buffer, FOCUSED_DATE_BG), 2);
-        assert_eq!(count_cells_with_bg(&buffer, SELECTED_DATE_BG), 2);
+        // 背景を持つのはフォーカス中の日付「16」の2セルだけ。
+        assert_eq!(count_cells_with_bg(&buffer, FOCUS_BG), 2);
+        let (x, y) = find_text(&buffer, "19").unwrap();
+        for cell in [&buffer[(x, y)], &buffer[(x + 1, y)]] {
+            assert_eq!(cell.fg, ACCENT);
+            assert!(cell.modifier.contains(Modifier::BOLD));
+            assert_eq!(cell.bg, Color::Reset);
+        }
     }
 
     #[test]
-    fn render_does_not_draw_selected_background_when_selected_date_is_none() {
+    fn render_overlays_focused_background_on_selected_style_for_the_same_date() {
+        let date = local_datetime("2026-02-16T00:00:00+09:00");
+
+        let buffer = render(MonthlyCalendarWidget::new(date, Some(date)));
+
+        let (x, y) = find_text(&buffer, "16").unwrap();
+        for cell in [&buffer[(x, y)], &buffer[(x + 1, y)]] {
+            assert_eq!(cell.fg, ACCENT);
+            assert!(cell.modifier.contains(Modifier::BOLD));
+            assert_eq!(cell.bg, FOCUS_BG);
+        }
+    }
+
+    #[test]
+    fn render_does_not_draw_selected_style_when_selected_date_is_none() {
         let focused_date = local_datetime("2026-02-16T00:00:00+09:00");
 
         let buffer = render(MonthlyCalendarWidget::new(focused_date, None));
 
-        assert_eq!(count_cells_with_bg(&buffer, FOCUSED_DATE_BG), 2);
-        assert_eq!(count_cells_with_bg(&buffer, SELECTED_DATE_BG), 0);
+        assert_eq!(count_cells_with_bg(&buffer, FOCUS_BG), 2);
+        let (x, y) = find_text(&buffer, "16").unwrap();
+        assert_eq!(buffer[(x, y)].fg, Color::Reset);
+        assert!(!buffer[(x, y)].modifier.contains(Modifier::BOLD));
     }
 }

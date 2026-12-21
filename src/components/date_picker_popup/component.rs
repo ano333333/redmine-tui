@@ -570,11 +570,11 @@ mod tests {
         let button_y = popup_area.y + popup_area.height - 4;
         assert_eq!(
             buffer[(popup_area.x + 1, button_y)].fg,
-            ratatui::style::Color::Reset
+            crate::widgets::theme::TIMELINE_FG
         );
         assert_eq!(
             buffer[(popup_area.x + 13, button_y)].fg,
-            ratatui::style::Color::LightGreen
+            crate::widgets::theme::ACCENT
         );
     }
 }
