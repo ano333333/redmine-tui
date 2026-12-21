@@ -136,10 +136,12 @@ date-picker-invalid-date = Not a valid date
 spent-time-title = Spent time
 spent-time-activity = ACTIVITY
 spent-time-activity-title = Activity
+spent-time-no-activities = No activities
 spent-time-hours = HOURS
 spent-time-memo = MEMO
 spent-time-hint = Enter: edit / h,j,k,l: move
 spent-time-save = SAVE
+spent-time-save-without-activity = Cannot save without an activity
 spent-time-hours-placeholder = Enter hours
 spent-time-memo-placeholder = Enter a memo
 

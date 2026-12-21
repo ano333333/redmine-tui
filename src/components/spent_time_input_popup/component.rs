@@ -51,6 +51,7 @@ pub struct SpentTimeInputPopupComponent<'a> {
     memo_textarea: TextArea<'a>,
     focused_field: FocusField,
     input_mode: InputMode,
+    save_without_activity: bool,
 }
 
 impl<'a> SpentTimeInputPopupComponent<'a> {
@@ -65,30 +66,31 @@ impl<'a> SpentTimeInputPopupComponent<'a> {
         memo_textarea.set_placeholder_text(tr!("spent-time-memo-placeholder"));
         Self::set_textarea_cursor(&mut memo_textarea, false);
 
-        let (activities, initial_index) = build_time_entity_activity_options(store);
-        let activity_id = initial_index.map(|index| TimeEntityActivityId::new(activities[index].0));
-
         Self {
-            activity_id,
+            activity_id: Self::initial_activity_id(store),
             hours_textarea,
             memo_textarea,
             focused_field: FocusField::Activity,
             input_mode: InputMode::Navigating,
+            save_without_activity: false,
         }
     }
 
     pub fn process_event(&mut self, event: InputEvent, store: &Store) -> Option<PopupResponse> {
         let InputEvent::Key(key) = event;
         let action = self.interpret_key_event(key);
+        if action.is_some() {
+            self.save_without_activity = false;
+        }
         self.process_action(action, store)
     }
 
     pub fn create_widget<'b>(&'b self, store: &'b Store) -> SpentTimeInputPopupWidget<'b> {
         let activity = self
-            .activity_id
+            .current_activity_id(store)
             .and_then(|id| store.get_time_entity_activities().get(&id));
         SpentTimeInputPopupWidget::new(
-            activity.map(|act| act.name.as_str()).unwrap_or(""),
+            activity.map(|act| act.name.as_str()),
             &self.hours_textarea,
             &self.memo_textarea,
             self.focused_field == FocusField::Activity,
@@ -96,6 +98,7 @@ impl<'a> SpentTimeInputPopupComponent<'a> {
             self.focused_field == FocusField::Memo,
             self.focused_field == FocusField::Submit,
         )
+        .save_without_activity(self.save_without_activity)
     }
 
     /// クライアント領域全体に対するカーソル位置
@@ -166,15 +169,22 @@ impl<'a> SpentTimeInputPopupComponent<'a> {
             }
             Some(Action::NoOpNavigation) => handled,
             Some(Action::Confirm) => match self.focused_field {
-                FocusField::Activity => Some(PopupResponse::keep(ComponentRequest::Popup(
-                    self.activity_select_box(store),
-                ))),
+                FocusField::Activity => match self.activity_select_box(store) {
+                    Some(select_box) => {
+                        Some(PopupResponse::keep(ComponentRequest::Popup(select_box)))
+                    }
+                    None => handled,
+                },
                 FocusField::Hours => {
                     self.toggle_input_mode(EditableField::Hours);
                     handled
                 }
                 FocusField::Memo => {
                     self.toggle_input_mode(EditableField::Memo);
+                    handled
+                }
+                FocusField::Submit if self.current_activity_id(store).is_none() => {
+                    self.save_without_activity = true;
                     handled
                 }
                 // FIXME: Storeの更新
@@ -202,15 +212,28 @@ impl<'a> SpentTimeInputPopupComponent<'a> {
         }
     }
 
-    /// 今の選択ではなく既定の作業分類にfocusする。
-    fn activity_select_box(&self, store: &Store) -> PopupRequest {
+    /// 選んでいなければ、今のStoreから初期の作業分類を決める。
+    /// popupを開いた後に届いた作業分類も使うため。
+    fn current_activity_id(&self, store: &Store) -> Option<TimeEntityActivityId> {
+        self.activity_id
+            .or_else(|| Self::initial_activity_id(store))
+    }
+
+    fn initial_activity_id(store: &Store) -> Option<TimeEntityActivityId> {
+        let (activities, initial_index) = build_time_entity_activity_options(store);
+        initial_index.map(|index| TimeEntityActivityId::new(activities[index].0))
+    }
+
+    /// 今の選択ではなく既定の作業分類にfocusする。作業分類が0件なら`None`。
+    fn activity_select_box(&self, store: &Store) -> Option<PopupRequest> {
         let (items, focused_index) = build_time_entity_activity_options(store);
-        PopupRequest::SelectBox {
+        focused_index?;
+        Some(PopupRequest::SelectBox {
             items,
             focused_index,
             include_none: false,
             target: SelectionTarget::Activity,
-        }
+        })
     }
 
     // Componentの入力をplatform非依存に保ち、Textareaへ渡すこの境界でだけ専用型へ変換する。
@@ -288,7 +311,7 @@ impl<'a> SpentTimeInputPopupComponent<'a> {
 mod tests {
     use super::*;
     use crate::platform::input::KeyModifiers;
-    use crate::test_support::{render_snapshot, sync_sample_masters};
+    use crate::test_support::{find_text, render_snapshot, sync_sample_masters};
     use ratatui::buffer::Buffer;
     use ratatui::layout::Rect;
     use ratatui::widgets::Widget;
@@ -370,6 +393,89 @@ mod tests {
         ));
 
         assert_eq!(component.hours_textarea.lines()[0], "1");
+    }
+
+    fn render_buffer(component: &SpentTimeInputPopupComponent<'_>, store: &Store) -> Buffer {
+        let area = Rect::new(0, 0, 60, 20);
+        let mut buf = Buffer::empty(area);
+        component.create_widget(store).render(area, &mut buf);
+        buf
+    }
+
+    fn focus_submit(component: &mut SpentTimeInputPopupComponent<'_>, store: &Store) {
+        component.process_event(key_event(KeyCode::Char('j')), store);
+        component.process_event(key_event(KeyCode::Char('j')), store);
+    }
+
+    #[test]
+    fn activity_shows_that_there_are_no_time_entity_activities() {
+        let store = Store::new();
+
+        let component = SpentTimeInputPopupComponent::new(&store);
+
+        render_snapshot(
+            "spent_time_input_popup_without_activities",
+            60,
+            20,
+            component.create_widget(&store),
+        );
+    }
+
+    #[test]
+    fn enter_on_activity_without_time_entity_activities_opens_nothing() {
+        let store = Store::new();
+        let mut component = SpentTimeInputPopupComponent::new(&store);
+
+        let response = component.process_event(key_event(KeyCode::Enter), &store);
+
+        assert!(is_handled(&response));
+    }
+
+    #[test]
+    fn save_without_time_entity_activities_keeps_popup_and_shows_error() {
+        let store = Store::new();
+        let mut component = SpentTimeInputPopupComponent::new(&store);
+        focus_submit(&mut component, &store);
+
+        let response = component.process_event(key_event(KeyCode::Enter), &store);
+
+        assert!(is_handled(&response));
+        render_snapshot(
+            "spent_time_input_popup_save_without_activity",
+            60,
+            20,
+            component.create_widget(&store),
+        );
+    }
+
+    #[test]
+    fn next_key_after_save_without_activity_clears_error() {
+        let store = Store::new();
+        let mut component = SpentTimeInputPopupComponent::new(&store);
+        focus_submit(&mut component, &store);
+        component.process_event(key_event(KeyCode::Enter), &store);
+
+        component.process_event(key_event(KeyCode::Char('k')), &store);
+
+        let buffer = render_buffer(&component, &store);
+        assert_eq!(find_text(&buffer, "Cannot save without an activity"), None);
+        assert!(find_text(&buffer, "Enter: edit").is_some());
+    }
+
+    #[test]
+    fn time_entity_activities_loaded_after_opening_can_be_saved() {
+        let mut store = Store::new();
+        let mut component = SpentTimeInputPopupComponent::new(&store);
+        sync_sample_masters(&mut store);
+        focus_submit(&mut component, &store);
+
+        assert_eq!(
+            find_text(&render_buffer(&component, &store), "No activities"),
+            None
+        );
+        assert!(is_closed(
+            &component.process_event(key_event(KeyCode::Enter), &store)
+        ));
     }
 
     #[test]

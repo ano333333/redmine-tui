@@ -136,10 +136,12 @@ date-picker-invalid-date = 日付が正しくありません
 spent-time-title = 実績工数
 spent-time-activity = ACTIVITY
 spent-time-activity-title = 作業分類
+spent-time-no-activities = 作業分類がありません
 spent-time-hours = HOURS
 spent-time-memo = MEMO
 spent-time-hint = Enter: edit / h,j,k,l: move
 spent-time-save = SAVE
+spent-time-save-without-activity = 作業分類がないため保存できません
 spent-time-hours-placeholder = 工数を入力
 spent-time-memo-placeholder = メモを入力
 
