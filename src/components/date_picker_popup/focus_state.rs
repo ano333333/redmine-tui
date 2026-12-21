@@ -4,6 +4,7 @@ use crate::platform::input::{InputEvent, KeyCode, KeyEvent};
 pub enum FocusField {
     Date(DateField),
     Calendar(CalendarFocus),
+    Clear,
     Cancel,
 }
 
@@ -29,6 +30,7 @@ pub enum EventProcessResult {
     CalendarDayEntered,
     CalendarDayLeft,
     ConfirmCalendarDate,
+    ConfirmClear,
     MoveFocusedDate(i64),
     MoveFocusedMonth(i32),
     Canceled,
@@ -53,6 +55,7 @@ impl FocusState {
             FocusField::Date(field) => Some(self.process_date_key(field, key)),
             FocusField::Calendar(CalendarFocus::Whole) => self.process_whole_calendar_key(key),
             FocusField::Calendar(CalendarFocus::Day) => self.process_calendar_day_key(key),
+            FocusField::Clear => self.process_clear_key(key),
             FocusField::Cancel => self.process_cancel_key(key),
         }
     }
@@ -96,7 +99,7 @@ impl FocusState {
             KeyCode::Esc | KeyCode::Char('q') => return Some(EventProcessResult::Canceled),
             KeyCode::Char('k') => FocusField::Date(DateField::Year),
             KeyCode::BackTab => FocusField::Date(DateField::Day),
-            KeyCode::Char('j') | KeyCode::Tab => FocusField::Cancel,
+            KeyCode::Char('j') | KeyCode::Tab => FocusField::Clear,
             _ => return None,
         };
         Some(EventProcessResult::Handled)
@@ -125,18 +128,28 @@ impl FocusState {
         Some(result)
     }
 
+    fn process_clear_key(&mut self, key: KeyEvent) -> Option<EventProcessResult> {
+        self.field = match key.code {
+            KeyCode::Enter => return Some(EventProcessResult::ConfirmClear),
+            KeyCode::Esc | KeyCode::Char('q') => return Some(EventProcessResult::Canceled),
+            KeyCode::Char('l') | KeyCode::Tab => FocusField::Cancel,
+            KeyCode::Char('k') | KeyCode::BackTab => FocusField::Calendar(CalendarFocus::Whole),
+            _ => return None,
+        };
+        Some(EventProcessResult::Handled)
+    }
+
     fn process_cancel_key(&mut self, key: KeyEvent) -> Option<EventProcessResult> {
-        match key.code {
+        self.field = match key.code {
             KeyCode::Enter | KeyCode::Esc | KeyCode::Char('q') => {
-                Some(EventProcessResult::Canceled)
+                return Some(EventProcessResult::Canceled);
             }
-            KeyCode::Char('k') | KeyCode::BackTab => {
-                self.field = FocusField::Calendar(CalendarFocus::Whole);
-                Some(EventProcessResult::Handled)
-            }
-            KeyCode::Tab => Some(EventProcessResult::Handled),
-            _ => None,
-        }
+            KeyCode::Char('h') | KeyCode::BackTab => FocusField::Clear,
+            KeyCode::Char('k') => FocusField::Calendar(CalendarFocus::Whole),
+            KeyCode::Tab => FocusField::Cancel,
+            _ => return None,
+        };
+        Some(EventProcessResult::Handled)
     }
 }
 
@@ -186,12 +199,13 @@ mod tests {
     }
 
     #[test]
-    fn tab_moves_from_year_to_cancel_through_whole_calendar() {
+    fn tab_moves_from_year_to_cancel_through_whole_calendar_and_clear() {
         for (from, expected) in [
             (YEAR, MONTH),
             (MONTH, DAY_INPUT),
             (DAY_INPUT, WHOLE),
-            (WHOLE, FocusField::Cancel),
+            (WHOLE, FocusField::Clear),
+            (FocusField::Clear, FocusField::Cancel),
             (FocusField::Cancel, FocusField::Cancel),
         ] {
             assert_moves(from, KeyCode::Tab, expected);
@@ -199,9 +213,10 @@ mod tests {
     }
 
     #[test]
-    fn back_tab_moves_from_cancel_to_year_through_whole_calendar() {
+    fn back_tab_moves_from_cancel_to_year_through_clear_and_whole_calendar() {
         for (from, expected) in [
-            (FocusField::Cancel, WHOLE),
+            (FocusField::Cancel, FocusField::Clear),
+            (FocusField::Clear, WHOLE),
             (WHOLE, DAY_INPUT),
             (DAY_INPUT, MONTH),
             (MONTH, YEAR),
@@ -231,13 +246,33 @@ mod tests {
             (YEAR, 'j', WHOLE),
             (MONTH, 'j', WHOLE),
             (DAY_INPUT, 'j', WHOLE),
-            (WHOLE, 'j', FocusField::Cancel),
+            (WHOLE, 'j', FocusField::Clear),
+            (FocusField::Clear, 'k', WHOLE),
             (FocusField::Cancel, 'k', WHOLE),
             (WHOLE, 'k', YEAR),
             (MONTH, 'k', MONTH),
         ] {
             assert_moves(from, KeyCode::Char(code), expected);
         }
+    }
+
+    #[test]
+    fn h_and_l_move_focus_between_buttons() {
+        for (from, code, expected) in [
+            (FocusField::Clear, 'l', FocusField::Cancel),
+            (FocusField::Cancel, 'h', FocusField::Clear),
+        ] {
+            assert_moves(from, KeyCode::Char(code), expected);
+        }
+    }
+
+    #[test]
+    fn enter_on_clear_confirms_clear() {
+        assert_result(
+            FocusField::Clear,
+            key_event(KeyCode::Enter),
+            Some(EventProcessResult::ConfirmClear),
+        );
     }
 
     #[test]
@@ -328,10 +363,12 @@ mod tests {
     }
 
     #[test]
-    fn q_esc_and_enter_cancel_outside_date_inputs_and_calendar_day() {
+    fn q_and_esc_outside_date_inputs_and_calendar_day_and_enter_on_cancel_cancel() {
         for (field, code) in [
             (WHOLE, KeyCode::Char('q')),
             (WHOLE, KeyCode::Esc),
+            (FocusField::Clear, KeyCode::Char('q')),
+            (FocusField::Clear, KeyCode::Esc),
             (FocusField::Cancel, KeyCode::Char('q')),
             (FocusField::Cancel, KeyCode::Esc),
             (FocusField::Cancel, KeyCode::Enter),
@@ -376,7 +413,9 @@ mod tests {
             (WHOLE, shift_key_event('D')),
             (DAY, key_event(KeyCode::Char('5'))),
             (DAY, key_event(KeyCode::Char('D'))),
-            (FocusField::Cancel, key_event(KeyCode::Char('h'))),
+            (FocusField::Clear, key_event(KeyCode::Char('h'))),
+            (FocusField::Clear, key_event(KeyCode::Char('j'))),
+            (FocusField::Clear, key_event(KeyCode::Char('5'))),
             (FocusField::Cancel, key_event(KeyCode::Char('l'))),
             (FocusField::Cancel, key_event(KeyCode::Char('j'))),
             (FocusField::Cancel, key_event(KeyCode::Char('5'))),

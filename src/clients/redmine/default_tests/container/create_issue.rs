@@ -12,6 +12,7 @@ fn create_issue_contract_against_redmine_container() {
     run_contract(|base_url| async move {
         assert_create_issue_status_code(&base_url).await?;
         assert_created_child_is_fetched_with_properties_and_uploads(&base_url).await?;
+        assert_issue_created_without_dates_has_no_dates(&base_url).await?;
         assert_create_issue_422(&base_url).await?;
         assert_create_issue_401(&base_url).await?;
         Ok(())
@@ -103,6 +104,25 @@ async fn assert_created_child_is_fetched_with_properties_and_uploads(
         .await
         .map_err(|error| test_error(format!("get_issue(4) returned {error:?}")))?;
     assert!(parent.children.iter().any(|child| child.id == id));
+    Ok(())
+}
+
+async fn assert_issue_created_without_dates_has_no_dates(
+    base_url: &str,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let client = authenticated_client(base_url);
+    let id = client
+        .create_issue(&new_issue("without dates"))
+        .await
+        .map_err(|error| test_error(format!("create_issue returned {error:?}")))?;
+
+    let created = client
+        .get_issue(id)
+        .await
+        .map_err(|error| test_error(format!("get_issue({id}) returned {error:?}")))?
+        .aggregate;
+    assert_eq!(created.start_date, None);
+    assert_eq!(created.due_date, None);
     Ok(())
 }
 

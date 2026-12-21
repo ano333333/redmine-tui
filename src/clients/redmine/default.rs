@@ -948,8 +948,8 @@ impl From<&NewIssue> for CreateIssueRequest {
                 priority_id: issue.priority_id.map(|id| id.get()),
                 assigned_to_id: issue.assigned_to_id.map(|id| id.get()),
                 fixed_version_id: issue.target_version_id.map(|id| id.get()),
-                start_date: issue.start_date.map(format_date),
-                due_date: issue.due_date.map(format_date),
+                start_date: issue.start_date.map(format_date).unwrap_or_default(),
+                due_date: issue.due_date.map(format_date).unwrap_or_default(),
                 done_ratio: issue.done_ratio,
                 estimated_hours: issue.estimated_hours,
                 category_id: issue.category_id.map(|id| id.get()),
@@ -966,7 +966,7 @@ impl From<&NewIssue> for CreateIssueRequest {
     }
 }
 
-/// `None`の属性は省略し、Redmineの既定値にする。
+/// 日付以外の`None`の属性は省略し、Redmineの既定値にする。
 #[derive(Serialize)]
 struct CreateIssue {
     project_id: u32,
@@ -985,10 +985,9 @@ struct CreateIssue {
     assigned_to_id: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     fixed_version_id: Option<u32>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    start_date: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    due_date: Option<String>,
+    // 省くと設定「現在の日付を新しいチケットの開始日とする」が有効なRedmineは開始日を今日にするため、日付なしは空文字で送る。期日もそろえる。
+    start_date: String,
+    due_date: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     done_ratio: Option<u16>,
     #[serde(skip_serializing_if = "Option::is_none")]

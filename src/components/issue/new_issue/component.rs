@@ -70,7 +70,7 @@ enum DraftField {
 }
 
 /// 選んだ日付を下書きへ書き戻すobserver。
-type DateObserver = Box<dyn FnMut(DateTime<Local>)>;
+type DateObserver = Box<dyn FnMut(Option<DateTime<Local>>)>;
 /// 入力した工数を下書きへ書き戻すobserver。
 type HoursObserver = Box<dyn FnMut(Option<f64>)>;
 
@@ -397,11 +397,11 @@ impl NewIssueComponent {
         match field {
             DraftField::StartDate => (
                 self.draft.borrow().start_date,
-                Box::new(move |date| draft.borrow_mut().start_date = Some(date)),
+                Box::new(move |date| draft.borrow_mut().start_date = date),
             ),
             DraftField::DueDate => (
                 self.draft.borrow().due_date,
-                Box::new(move |date| draft.borrow_mut().due_date = Some(date)),
+                Box::new(move |date| draft.borrow_mut().due_date = date),
             ),
             field => panic!("{field:?} is not a date field"),
         }
@@ -1023,9 +1023,9 @@ mod tests {
         let date = crate::test_support::local_date(2026, 11, 21);
 
         let (_, mut start_date) = component.date_popup(DraftField::StartDate);
-        start_date(date);
+        start_date(Some(date));
         let (_, mut due_date) = component.date_popup(DraftField::DueDate);
-        due_date(date);
+        due_date(Some(date));
         let (_, mut estimated_hours) = component.estimated_hours_popup();
         estimated_hours(Some(1.5));
 
@@ -1037,6 +1037,27 @@ mod tests {
         drop(draft);
         let (current, _) = component.date_popup(DraftField::DueDate);
         assert_eq!(current, Some(date));
+    }
+
+    #[test]
+    fn date_observers_clear_the_draft_dates_with_none() {
+        let component = NewIssueComponent::new(ProjectId::new(1), None);
+        {
+            let draft = component.draft();
+            let mut draft = draft.borrow_mut();
+            draft.start_date = Some(crate::test_support::local_date(2026, 11, 21));
+            draft.due_date = Some(crate::test_support::local_date(2026, 11, 28));
+        }
+
+        let (_, mut start_date) = component.date_popup(DraftField::StartDate);
+        start_date(None);
+        let (_, mut due_date) = component.date_popup(DraftField::DueDate);
+        due_date(None);
+
+        let draft = component.draft();
+        let draft = draft.borrow();
+        assert_eq!(draft.start_date, None);
+        assert_eq!(draft.due_date, None);
     }
 
     fn render_component_snapshot(

@@ -43,11 +43,18 @@ fn mount_create(mock_server: &MockServer, body: serde_json::Value) {
 }
 
 #[test]
-fn create_issue_omits_unset_properties_and_returns_the_created_id() {
+fn create_issue_omits_unset_properties_except_dates_and_returns_the_created_id() {
     let mock_server = block_on(MockServer::start());
     mount_create(
         &mock_server,
-        serde_json::json!({ "issue": { "project_id": 1, "subject": "新しいIssue" } }),
+        serde_json::json!({
+            "issue": {
+                "project_id": 1,
+                "subject": "新しいIssue",
+                "start_date": "",
+                "due_date": ""
+            }
+        }),
     );
     let client = DefaultRedmineClient::new(mock_server.uri(), "secret-token");
 
@@ -71,6 +78,7 @@ fn create_issue_sends_set_properties_parent_and_uploads() {
                 "priority_id": 3,
                 "assigned_to_id": 1001,
                 "start_date": "2026-11-21",
+                "due_date": "",
                 "done_ratio": 30,
                 "estimated_hours": 1.5,
                 "uploads": [{ "token": "7.abcdef", "filename": "screen.png" }]

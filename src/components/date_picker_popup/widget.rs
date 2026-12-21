@@ -25,6 +25,7 @@ pub enum DatePickerPopupFocus {
     Day,
     Calendar,
     CalendarDay,
+    Clear,
     Cancel,
 }
 
@@ -149,7 +150,7 @@ impl Widget for DatePickerPopupWidget<'_> {
                 DatePickerPopupFocus::Calendar | DatePickerPopupFocus::CalendarDay
             ),
         );
-        render_buttons(rows[2], buf, self.focus == DatePickerPopupFocus::Cancel);
+        render_buttons(rows[2], buf, self.focus);
         hint_paragraph(match self.focus {
             DatePickerPopupFocus::Calendar => tr!("date-picker-calendar-whole-hint"),
             DatePickerPopupFocus::CalendarDay => tr!("date-picker-calendar-hint"),
@@ -219,7 +220,7 @@ fn border_style(focused: bool) -> Style {
     }
 }
 
-fn render_buttons(area: Rect, buf: &mut Buffer, cancel_button_focused: bool) {
+fn render_buttons(area: Rect, buf: &mut Buffer, focus: DatePickerPopupFocus) {
     if area.width == 0 || area.height == 0 {
         return;
     }
@@ -232,8 +233,18 @@ fn render_buttons(area: Rect, buf: &mut Buffer, cancel_button_focused: bool) {
             Constraint::Fill(1),
         ])
         .split(area);
-    // 左の枠は空けたまま、キャンセルボタンの位置を保つ
-    render_button(tr!("button-cancel"), cols[1], buf, cancel_button_focused);
+    render_button(
+        tr!("date-picker-clear"),
+        cols[0],
+        buf,
+        focus == DatePickerPopupFocus::Clear,
+    );
+    render_button(
+        tr!("button-cancel"),
+        cols[1],
+        buf,
+        focus == DatePickerPopupFocus::Cancel,
+    );
 }
 
 fn render_button(label: String, area: Rect, buf: &mut Buffer, focused: bool) {
@@ -327,6 +338,18 @@ mod tests {
             DatePickerPopupFocus::CalendarDay,
             ("2026", "02", "16"),
             "2026-02-19T00:00:00+09:00",
+        );
+    }
+
+    #[test]
+    fn snapshot_date_picker_popup_highlights_clear_button_while_focused() {
+        render_popup_snapshot(
+            "date_picker_popup_clear_focus_60x24",
+            60,
+            24,
+            DatePickerPopupFocus::Clear,
+            ("2026", "02", "16"),
+            "2026-02-16T00:00:00+09:00",
         );
     }
 

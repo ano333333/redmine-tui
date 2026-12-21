@@ -13,13 +13,13 @@ pub struct DatePickerPopupComponent<'a> {
     day_textarea: TextArea<'a>,
     focused_date: DateTime<Local>,
     focus_state: FocusState,
-    observer: Box<dyn FnMut(DateTime<Local>) + 'a>,
+    observer: Box<dyn FnMut(Option<DateTime<Local>>) + 'a>,
 }
 
 impl<'a> DatePickerPopupComponent<'a> {
     pub fn new(
         selected_date: Option<DateTime<Local>>,
-        observer: Box<dyn FnMut(DateTime<Local>) + 'a>,
+        observer: Box<dyn FnMut(Option<DateTime<Local>>) + 'a>,
     ) -> Self {
         let input_date = start_of_local_day(selected_date.unwrap_or_else(Local::now));
 
@@ -49,6 +49,7 @@ impl<'a> DatePickerPopupComponent<'a> {
                 FocusField::Date(DateField::Day) => DatePickerPopupFocus::Day,
                 FocusField::Calendar(CalendarFocus::Whole) => DatePickerPopupFocus::Calendar,
                 FocusField::Calendar(CalendarFocus::Day) => DatePickerPopupFocus::CalendarDay,
+                FocusField::Clear => DatePickerPopupFocus::Clear,
                 FocusField::Cancel => DatePickerPopupFocus::Cancel,
             },
             self.focused_date,
@@ -62,7 +63,7 @@ impl<'a> DatePickerPopupComponent<'a> {
                 let Some(date) = self.input_date() else {
                     return PopupResponse::keep(ComponentRequest::Handled);
                 };
-                (self.observer)(date);
+                (self.observer)(Some(date));
                 PopupResponse::close(ComponentRequest::Handled)
             }
             EventProcessResult::CalendarDayEntered | EventProcessResult::CalendarDayLeft => {
@@ -70,7 +71,11 @@ impl<'a> DatePickerPopupComponent<'a> {
                 PopupResponse::keep(ComponentRequest::Handled)
             }
             EventProcessResult::ConfirmCalendarDate => {
-                (self.observer)(self.focused_date);
+                (self.observer)(Some(self.focused_date));
+                PopupResponse::close(ComponentRequest::Handled)
+            }
+            EventProcessResult::ConfirmClear => {
+                (self.observer)(None);
                 PopupResponse::close(ComponentRequest::Handled)
             }
             EventProcessResult::MoveFocusedDate(days) => {
@@ -200,7 +205,7 @@ mod tests {
     }
 
     fn component_with_observer(
-        selected: Rc<RefCell<Option<chrono::DateTime<chrono::Local>>>>,
+        selected: Rc<RefCell<Option<Option<chrono::DateTime<chrono::Local>>>>>,
     ) -> DatePickerPopupComponent<'static> {
         DatePickerPopupComponent::new(
             Some(local_datetime("2026-02-16T00:00:00+09:00")),
@@ -216,8 +221,13 @@ mod tests {
         }
     }
 
-    fn focus_cancel(component: &mut DatePickerPopupComponent<'_>) {
+    fn focus_clear(component: &mut DatePickerPopupComponent<'_>) {
         press(component, &[KeyCode::Char('j'), KeyCode::Char('j')]);
+    }
+
+    fn focus_cancel(component: &mut DatePickerPopupComponent<'_>) {
+        focus_clear(component);
+        press(component, &[KeyCode::Char('l')]);
     }
 
     /// 年の欄から、カレンダー全体を経て日付の選択に入る。
@@ -265,7 +275,7 @@ mod tests {
 
     #[test]
     fn new_without_selected_date_focuses_today() {
-        let selected: Rc<RefCell<Option<chrono::DateTime<chrono::Local>>>> =
+        let selected: Rc<RefCell<Option<Option<chrono::DateTime<chrono::Local>>>>> =
             Rc::new(RefCell::new(None));
         let before_today = start_of_local_day(Local::now());
 
@@ -439,7 +449,7 @@ mod tests {
         ));
         assert_eq!(
             *selected.borrow(),
-            Some(local_datetime("2026-03-17T00:00:00+09:00"))
+            Some(Some(local_datetime("2026-03-17T00:00:00+09:00")))
         );
     }
 
@@ -501,7 +511,7 @@ mod tests {
         ));
         assert_eq!(
             *selected.borrow(),
-            Some(local_datetime("2026-04-30T00:00:00+09:00"))
+            Some(Some(local_datetime("2026-04-30T00:00:00+09:00")))
         );
     }
 
@@ -542,6 +552,44 @@ mod tests {
             })
         ));
         assert_eq!(*selected.borrow(), None);
+    }
+
+    #[test]
+    fn enter_on_clear_notifies_observer_with_none_and_closes() {
+        let selected = Rc::new(RefCell::new(None));
+        let mut component = component_with_observer(selected.clone());
+        focus_clear(&mut component);
+
+        let result = component.process_event(key_event(KeyCode::Enter));
+
+        assert!(matches!(
+            result,
+            Some(PopupResponse {
+                request: ComponentRequest::Handled,
+                keep: false
+            })
+        ));
+        assert_eq!(*selected.borrow(), Some(None));
+    }
+
+    #[test]
+    fn q_and_esc_on_clear_close_without_notifying_observer() {
+        for code in [KeyCode::Char('q'), KeyCode::Esc] {
+            let selected = Rc::new(RefCell::new(None));
+            let mut component = component_with_observer(selected.clone());
+            focus_clear(&mut component);
+
+            let result = component.process_event(key_event(code));
+
+            assert!(matches!(
+                result,
+                Some(PopupResponse {
+                    request: ComponentRequest::Handled,
+                    keep: false
+                })
+            ));
+            assert_eq!(*selected.borrow(), None, "{code:?}");
+        }
     }
 
     #[test]

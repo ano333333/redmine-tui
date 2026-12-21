@@ -1,6 +1,6 @@
 use crate::support::{
-    Activate, Edit, IssueRow, Move, Popup, PropertyField, SelectOption, TextField, Toast, Ui,
-    UiOperations, Upload, reseed_redmine, spawn_app, wait_for_redmine,
+    Activate, Button, Edit, IssueRow, Move, Popup, PropertyField, SelectOption, TextField, Toast,
+    Ui, UiOperations, Upload, reseed_redmine, spawn_app, wait_for_redmine,
 };
 
 /// 選択なしの選択肢。正は `locales/en/main.ftl` の `select-box-none-choice`。
@@ -180,5 +180,35 @@ fn date_picker_changes_the_start_date_and_the_due_date() {
             issue["issue"]["start_date"] == "2025-12-10"
                 && issue["issue"]["due_date"] == "2025-12-20"
         },
+    );
+}
+
+// Scenario: 日付選択popupのクリアで開始日を空にできる
+#[test]
+fn date_picker_clear_empties_the_start_date() {
+    // Given Issue 2（開始日: 2025/12/09）の開始日popupを開き、クリアにfocusしている
+    // 開始日は右列で、左列のcreatedと同じ段にある。
+    let mut ui = open_issue(2);
+    ui.focus(PropertyField("Created"), Move::Down);
+    ui.focus(PropertyField("Start date"), Move::Right);
+    ui.perform(Edit);
+    ui.expect(Popup("Select date")).to_be_visible();
+    ui.focus(Button("Clear"), Move::Down);
+
+    // When クリアを押す
+    ui.perform(Activate);
+
+    // Then popupが閉じ、開始日が空になる
+    ui.expect(Popup("Select date")).to_be_hidden();
+    ui.expect(PropertyField("Start date")).to_have_value("-");
+
+    // When uploadする
+    ui.perform(Upload);
+
+    // Then Redmineの開始日も空になる
+    wait_for_redmine(
+        "/issues/2.json",
+        "uploading the cleared start date",
+        |issue| issue["issue"]["start_date"].is_null(),
     );
 }
