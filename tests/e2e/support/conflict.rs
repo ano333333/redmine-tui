@@ -1,6 +1,5 @@
 //! upload で競合したときに開く popup の Locator。
 
-use testty::frame::CellColor;
 use testty::region::Region;
 
 use super::locator::{Element, FOCUS_BG, Frame, Locator, Screen};
@@ -11,12 +10,6 @@ const JOURNAL_CONFLICT_TITLE: &str = "Journal conflict";
 const PROPERTY_COLUMNS: [&str; 4] = ["Property", "Before edit", "After edit", "Server"];
 const AFTER_EDIT_COLUMN: usize = 2;
 const SERVER_COLUMN: usize = 3;
-/// 属性の競合 popup で選ばれた側の背景色。正は `src/components/issue_property_conflict_popup/widget.rs` の `FOCUS_BG` で、アプリは lib target を持たないため値を写している。Journal の競合 popup は `FOCUS_BG` を使う。
-const PROPERTY_CONFLICT_SELECTED_BG: CellColor = CellColor {
-    red: 0x1A,
-    green: 0x33,
-    blue: 0x22,
-};
 /// `ConflictRow` の `text` でセルを区切る文字列。
 const CELL_SEPARATOR: &str = " | ";
 const LOCAL_HEADING: &str = "LOCAL · Your changes";
@@ -141,7 +134,7 @@ impl Locator for ConflictChoice {
     }
 }
 
-/// `ConflictChoice::selected` が返す。選ばれている側は popup ごとの選択の背景色を持つ。Markdown の見出しなども背景色を持つが色が違うので、色で区別する。
+/// `ConflictChoice::selected` が返す。選ばれている側は `FOCUS_BG` の背景色を持つ。Markdown の見出しなども背景色を持つが色が違うので、色で区別する。
 pub struct SelectedConflictChoice(ConflictChoice);
 
 impl Locator for SelectedConflictChoice {
@@ -150,14 +143,10 @@ impl Locator for SelectedConflictChoice {
     }
 
     fn resolve(&self, screen: &Screen) -> Vec<Element> {
-        let selected_bg = match self.0.target {
-            ChoiceTarget::Property(_) => PROPERTY_CONFLICT_SELECTED_BG,
-            ChoiceTarget::JournalNotes => FOCUS_BG,
-        };
         self.0
             .resolve(screen)
             .into_iter()
-            .filter(|element| screen.has_bg_in(&element.region, selected_bg))
+            .filter(|element| screen.has_bg_in(&element.region, FOCUS_BG))
             .collect()
     }
 }
