@@ -1,6 +1,6 @@
 use crate::support::{
-    Activate, Button, Edit, IssueRow, Move, Popup, PropertyField, SelectOption, TextField, Toast,
-    Ui, UiOperations, reseed_redmine, spawn_app,
+    Activate, Edit, IssueRow, Move, Popup, PropertyField, SelectOption, TextField, Toast, Ui,
+    UiOperations, Upload, reseed_redmine, spawn_app, wait_for_redmine,
 };
 
 /// 選択なしの選択肢。正は `locales/en/main.ftl` の `select-box-none-choice`。
@@ -133,43 +133,52 @@ fn category_popup_includes_none_and_clears_the_category() {
     ui.expect(PropertyField("Category")).to_have_value("-");
 }
 
-// Scenario: 開始日と期日を日付選択popupで変更できる
+// Scenario: 開始日と期日を日付選択popupのカレンダーで変更できる
 #[test]
 fn date_picker_changes_the_start_date_and_the_due_date() {
-    // Given Issue 2（開始日: 2025/12/09）の開始日popupを開いている
+    // Given Issue 2（開始日: 2025/12/09）の開始日popupを開き、カレンダーにfocusしている
     // 開始日は右列で、左列のcreatedと同じ段にある。
     let mut ui = open_issue(2);
     ui.focus(PropertyField("Created"), Move::Down);
     ui.focus(PropertyField("Start date"), Move::Right);
     ui.perform(Edit);
     ui.expect(Popup("Select date")).to_be_visible();
+    ui.focus(TextField("Calendar"), Move::Down);
 
-    // When カレンダーで翌日を選び、入力欄で確定する
-    ui.focus(Button("Calendar"), Move::NextField);
+    // When カレンダーの日付選択に入り、翌日へ動いて確定する
     ui.perform(Activate);
     ui.step(Move::Right);
     ui.perform(Activate);
-    ui.expect(TextField("DD")).to_have_value("10");
-    ui.focus(TextField("YYYY"), Move::Up);
-    ui.perform(Activate);
 
-    // Then 開始日が翌日になる
+    // Then popupが閉じ、開始日が翌日になる
+    ui.expect(Popup("Select date")).to_be_hidden();
     ui.expect(PropertyField("Start date"))
         .to_have_value("2025/12/10");
 
-    // When 期日（2025/12/19）のpopupを開き、翌日を選んで確定する
+    // When 期日（2025/12/19）のpopupを開き、カレンダーで翌日を選んで確定する
     ui.focus(PropertyField("Due date"), Move::Down);
     ui.perform(Edit);
     ui.expect(Popup("Select date")).to_be_visible();
-    ui.focus(Button("Calendar"), Move::NextField);
+    ui.focus(TextField("Calendar"), Move::Down);
     ui.perform(Activate);
     ui.step(Move::Right);
     ui.perform(Activate);
-    ui.expect(TextField("DD")).to_have_value("20");
-    ui.focus(TextField("YYYY"), Move::Up);
-    ui.perform(Activate);
 
     // Then 期日が翌日になる
+    ui.expect(Popup("Select date")).to_be_hidden();
     ui.expect(PropertyField("Due date"))
         .to_have_value("2025/12/20");
+
+    // When uploadする
+    ui.perform(Upload);
+
+    // Then Redmineの開始日と期日も翌日になる
+    wait_for_redmine(
+        "/issues/2.json",
+        "uploading the start date and the due date",
+        |issue| {
+            issue["issue"]["start_date"] == "2025-12-10"
+                && issue["issue"]["due_date"] == "2025-12-20"
+        },
+    );
 }

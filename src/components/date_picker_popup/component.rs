@@ -4,7 +4,7 @@ use ratatui_textarea::TextArea;
 use crate::components::{ComponentRequest, PopupResponse};
 use crate::platform::input::{InputEvent, KeyCode, KeyEvent};
 
-use super::focus_state::{DateField, EventProcessResult, FocusField, FocusState};
+use super::focus_state::{CalendarFocus, DateField, EventProcessResult, FocusField, FocusState};
 use super::widget::{DatePickerPopupFocus, DatePickerPopupWidget};
 
 pub struct DatePickerPopupComponent<'a> {
@@ -12,7 +12,6 @@ pub struct DatePickerPopupComponent<'a> {
     month_textarea: TextArea<'a>,
     day_textarea: TextArea<'a>,
     focused_date: DateTime<Local>,
-    selected_date: Option<DateTime<Local>>,
     focus_state: FocusState,
     observer: Box<dyn FnMut(DateTime<Local>) + 'a>,
 }
@@ -22,19 +21,13 @@ impl<'a> DatePickerPopupComponent<'a> {
         selected_date: Option<DateTime<Local>>,
         observer: Box<dyn FnMut(DateTime<Local>) + 'a>,
     ) -> Self {
-        let has_selected_date = selected_date.is_some();
-        let input_date = selected_date
-            .map(start_of_local_day)
-            .unwrap_or_else(|| start_of_local_day(Local::now()));
-        let selected_date = has_selected_date.then_some(input_date);
-        let focused_date = input_date;
+        let input_date = start_of_local_day(selected_date.unwrap_or_else(Local::now));
 
         Self {
             year_textarea: textarea_with_value(&format!("{:04}", input_date.year())),
             month_textarea: textarea_with_value(&format!("{:02}", input_date.month())),
             day_textarea: textarea_with_value(&format!("{:02}", input_date.day())),
-            focused_date,
-            selected_date,
+            focused_date: input_date,
             focus_state: FocusState::new(),
             observer,
         }
@@ -54,13 +47,12 @@ impl<'a> DatePickerPopupComponent<'a> {
                 FocusField::Date(DateField::Year) => DatePickerPopupFocus::Year,
                 FocusField::Date(DateField::Month) => DatePickerPopupFocus::Month,
                 FocusField::Date(DateField::Day) => DatePickerPopupFocus::Day,
-                FocusField::CalendarButton => DatePickerPopupFocus::CalendarButton,
+                FocusField::Calendar(CalendarFocus::Whole) => DatePickerPopupFocus::Calendar,
+                FocusField::Calendar(CalendarFocus::Day) => DatePickerPopupFocus::CalendarDay,
                 FocusField::Cancel => DatePickerPopupFocus::Cancel,
-                FocusField::Calendar => DatePickerPopupFocus::Calendar {
-                    focused_date: self.focused_date,
-                },
             },
-            self.selected_date,
+            self.focused_date,
+            self.input_date(),
         )
     }
 
@@ -70,17 +62,16 @@ impl<'a> DatePickerPopupComponent<'a> {
                 let Some(date) = self.input_date() else {
                     return PopupResponse::keep(ComponentRequest::Handled);
                 };
-                self.selected_date = Some(date);
                 (self.observer)(date);
                 PopupResponse::close(ComponentRequest::Handled)
             }
-            EventProcessResult::CalendarOpened => {
-                self.open_calendar();
+            EventProcessResult::CalendarDayEntered | EventProcessResult::CalendarDayLeft => {
+                self.follow_input_date();
                 PopupResponse::keep(ComponentRequest::Handled)
             }
-            EventProcessResult::CalendarDateApplied => {
-                self.apply_calendar_date();
-                PopupResponse::keep(ComponentRequest::Handled)
+            EventProcessResult::ConfirmCalendarDate => {
+                (self.observer)(self.focused_date);
+                PopupResponse::close(ComponentRequest::Handled)
             }
             EventProcessResult::MoveFocusedDate(days) => {
                 self.move_focused_date(days);
@@ -93,6 +84,7 @@ impl<'a> DatePickerPopupComponent<'a> {
             EventProcessResult::Canceled => PopupResponse::close(ComponentRequest::Handled),
             EventProcessResult::InputKey(field, key) => {
                 self.textarea_mut(field).input(Self::textarea_input(key));
+                self.follow_input_date();
                 PopupResponse::keep(ComponentRequest::Handled)
             }
             EventProcessResult::Handled => PopupResponse::keep(ComponentRequest::Handled),
@@ -121,18 +113,11 @@ impl<'a> DatePickerPopupComponent<'a> {
         }
     }
 
-    fn open_calendar(&mut self) {
-        // 入力欄が日付として不正な場合は、前回カレンダーで見ていた日付から始める
+    fn follow_input_date(&mut self) {
+        // 入力欄が日付として不正な場合は、カレンダーで見ていた日付のままにする
         if let Some(input_date) = self.input_date() {
             self.focused_date = input_date;
         }
-    }
-
-    fn apply_calendar_date(&mut self) {
-        let date = self.focused_date;
-        self.year_textarea = textarea_with_value(&format!("{:04}", date.year()));
-        self.month_textarea = textarea_with_value(&format!("{:02}", date.month()));
-        self.day_textarea = textarea_with_value(&format!("{:02}", date.day()));
     }
 
     fn move_focused_date(&mut self, days: i64) {
@@ -225,21 +210,45 @@ mod tests {
         )
     }
 
-    fn focus_calendar_button(component: &mut DatePickerPopupComponent<'_>) {
-        for _ in 0..3 {
-            component.process_event(key_event(KeyCode::Tab));
+    fn press(component: &mut DatePickerPopupComponent<'_>, codes: &[KeyCode]) {
+        for code in codes {
+            component.process_event(key_event(*code));
         }
     }
 
     fn focus_cancel(component: &mut DatePickerPopupComponent<'_>) {
-        for _ in 0..4 {
-            component.process_event(key_event(KeyCode::Tab));
-        }
+        press(component, &[KeyCode::Char('j'), KeyCode::Char('j')]);
     }
 
-    fn open_calendar(component: &mut DatePickerPopupComponent<'_>) {
-        focus_calendar_button(component);
-        component.process_event(key_event(KeyCode::Enter));
+    /// 年の欄から、カレンダー全体を経て日付の選択に入る。
+    fn enter_calendar_day(component: &mut DatePickerPopupComponent<'_>) {
+        press(component, &[KeyCode::Char('j'), KeyCode::Enter]);
+    }
+
+    /// 年の欄から日の欄へ移り、日の欄を `day` に書き換える。
+    fn type_day(component: &mut DatePickerPopupComponent<'_>, day: &str) {
+        press(
+            component,
+            &[
+                KeyCode::Tab,
+                KeyCode::Tab,
+                KeyCode::Backspace,
+                KeyCode::Backspace,
+            ],
+        );
+        press(
+            component,
+            &day.chars().map(KeyCode::Char).collect::<Vec<_>>(),
+        );
+    }
+
+    fn render_to_buffer(component: &DatePickerPopupComponent<'_>) -> ratatui::buffer::Buffer {
+        let mut terminal =
+            ratatui::Terminal::new(ratatui::backend::TestBackend::new(60, 24)).unwrap();
+        terminal
+            .draw(|frame| frame.render_widget(component.create_widget(), frame.area()))
+            .unwrap();
+        terminal.backend().buffer().clone()
     }
 
     #[test]
@@ -275,12 +284,69 @@ mod tests {
     }
 
     #[test]
-    fn enter_on_calendar_button_opens_calendar_at_input_date() {
+    fn calendar_follows_valid_date_typed_into_inputs() {
         let selected = Rc::new(RefCell::new(None));
         let mut component = component_with_observer(selected.clone());
-        component.day_textarea.delete_line_by_head();
-        component.day_textarea.insert_str("25");
-        focus_calendar_button(&mut component);
+
+        type_day(&mut component, "25");
+
+        assert_eq!(
+            component.focused_date,
+            local_datetime("2026-02-25T00:00:00+09:00")
+        );
+        assert_eq!(*selected.borrow(), None);
+    }
+
+    #[test]
+    fn calendar_shows_month_typed_into_inputs() {
+        // 2026-04-01 は水曜日
+        let mut component = DatePickerPopupComponent::new(
+            Some(local_datetime("2026-02-02T00:00:00+09:00")),
+            Box::new(|_| {}),
+        );
+
+        press(
+            &mut component,
+            &[
+                KeyCode::Tab,
+                KeyCode::Backspace,
+                KeyCode::Backspace,
+                KeyCode::Char('0'),
+                KeyCode::Char('4'),
+            ],
+        );
+
+        let buffer = render_to_buffer(&component);
+        assert!(find_text(&buffer, "April 2026").is_some());
+        assert_eq!(find_text(&buffer, "February"), None);
+        assert_eq!(find_text(&buffer, "March"), None);
+    }
+
+    #[test]
+    fn invalid_input_leaves_the_calendar_cursor_where_it_was() {
+        let selected = Rc::new(RefCell::new(None));
+        let mut component = component_with_observer(selected);
+        // 月の欄を "02" から "0" にする
+        press(&mut component, &[KeyCode::Tab, KeyCode::Backspace]);
+        enter_calendar_day(&mut component);
+
+        press(
+            &mut component,
+            &[KeyCode::Char('l'), KeyCode::Char('q'), KeyCode::Enter],
+        );
+
+        assert_eq!(
+            component.focused_date,
+            local_datetime("2026-02-17T00:00:00+09:00")
+        );
+    }
+
+    #[test]
+    fn entering_calendar_day_starts_the_cursor_at_the_input_date() {
+        let selected = Rc::new(RefCell::new(None));
+        let mut component = component_with_observer(selected.clone());
+        enter_calendar_day(&mut component);
+        press(&mut component, &[KeyCode::Char('l'), KeyCode::Char('q')]);
 
         let result = component.process_event(key_event(KeyCode::Enter));
 
@@ -291,39 +357,18 @@ mod tests {
                 keep: true
             })
         ));
-        assert_eq!(component.focus_state.field(), FocusField::Calendar);
         assert_eq!(
             component.focused_date,
-            local_datetime("2026-02-25T00:00:00+09:00")
+            local_datetime("2026-02-16T00:00:00+09:00")
         );
         assert_eq!(*selected.borrow(), None);
-    }
-
-    #[test]
-    fn calendar_shows_month_of_input_date_even_when_first_day_is_not_sunday() {
-        // 2026-04-01 は水曜日
-        let mut component = DatePickerPopupComponent::new(
-            Some(local_datetime("2026-04-02T00:00:00+09:00")),
-            Box::new(|_| {}),
-        );
-        open_calendar(&mut component);
-        let mut terminal =
-            ratatui::Terminal::new(ratatui::backend::TestBackend::new(60, 24)).unwrap();
-
-        terminal
-            .draw(|frame| frame.render_widget(component.create_widget(), frame.area()))
-            .unwrap();
-
-        let buffer = terminal.backend().buffer();
-        assert!(find_text(buffer, "April 2026").is_some());
-        assert_eq!(find_text(buffer, "March"), None);
     }
 
     #[test]
     fn calendar_h_l_j_k_move_focused_date() {
         let selected = Rc::new(RefCell::new(None));
         let mut component = component_with_observer(selected);
-        open_calendar(&mut component);
+        enter_calendar_day(&mut component);
 
         component.process_event(key_event(KeyCode::Char('l')));
         assert_eq!(
@@ -351,7 +396,7 @@ mod tests {
     fn calendar_shift_d_and_shift_u_move_focused_date_by_month() {
         let selected = Rc::new(RefCell::new(None));
         let mut component = component_with_observer(selected);
-        open_calendar(&mut component);
+        enter_calendar_day(&mut component);
 
         component.process_event(key_event_with_modifiers(
             KeyCode::Char('D'),
@@ -373,10 +418,10 @@ mod tests {
     }
 
     #[test]
-    fn enter_on_calendar_writes_focused_date_to_inputs_and_closes_calendar() {
+    fn enter_on_calendar_day_notifies_observer_with_cursor_date_and_closes() {
         let selected = Rc::new(RefCell::new(None));
         let mut component = component_with_observer(selected.clone());
-        open_calendar(&mut component);
+        enter_calendar_day(&mut component);
         component.process_event(key_event_with_modifiers(
             KeyCode::Char('D'),
             KeyModifiers::shift(),
@@ -389,22 +434,21 @@ mod tests {
             result,
             Some(PopupResponse {
                 request: ComponentRequest::Handled,
-                keep: true
+                keep: false
             })
         ));
-        assert_eq!(component.focus_state.field(), FocusField::CalendarButton);
-        assert_eq!(textarea_text(&component.year_textarea), "2026");
-        assert_eq!(textarea_text(&component.month_textarea), "03");
-        assert_eq!(textarea_text(&component.day_textarea), "17");
-        assert_eq!(*selected.borrow(), None);
+        assert_eq!(
+            *selected.borrow(),
+            Some(local_datetime("2026-03-17T00:00:00+09:00"))
+        );
     }
 
     #[test]
-    fn q_and_esc_on_calendar_discard_focused_date_and_close_calendar() {
+    fn q_and_esc_on_calendar_day_keep_popup_without_notifying_observer() {
         for code in [KeyCode::Char('q'), KeyCode::Esc] {
             let selected = Rc::new(RefCell::new(None));
             let mut component = component_with_observer(selected.clone());
-            open_calendar(&mut component);
+            enter_calendar_day(&mut component);
             component.process_event(key_event(KeyCode::Char('l')));
 
             let result = component.process_event(key_event(code));
@@ -416,12 +460,23 @@ mod tests {
                     keep: true
                 })
             ));
-            assert_eq!(component.focus_state.field(), FocusField::CalendarButton);
-            assert_eq!(textarea_text(&component.year_textarea), "2026");
-            assert_eq!(textarea_text(&component.month_textarea), "02");
-            assert_eq!(textarea_text(&component.day_textarea), "16");
             assert_eq!(*selected.borrow(), None);
         }
+    }
+
+    #[test]
+    fn leaving_calendar_day_without_confirming_shows_the_input_month_again() {
+        let mut component = DatePickerPopupComponent::new(
+            Some(local_datetime("2026-04-30T00:00:00+09:00")),
+            Box::new(|_| {}),
+        );
+        enter_calendar_day(&mut component);
+        // 2026-04-30 の翌日に移って5月を表示させてから抜ける
+        press(&mut component, &[KeyCode::Char('l'), KeyCode::Esc]);
+
+        let buffer = render_to_buffer(&component);
+        assert!(find_text(&buffer, "April 2026").is_some());
+        assert_eq!(find_text(&buffer, "May 2026"), None);
     }
 
     #[test]
@@ -558,23 +613,20 @@ mod tests {
         let selected = Rc::new(RefCell::new(None));
         let mut component = component_with_observer(selected);
         focus_cancel(&mut component);
-        let mut terminal =
-            ratatui::Terminal::new(ratatui::backend::TestBackend::new(60, 24)).unwrap();
 
-        terminal
-            .draw(|frame| frame.render_widget(component.create_widget(), frame.area()))
-            .unwrap();
+        let buffer = render_to_buffer(&component);
 
-        let buffer = terminal.backend().buffer();
-        let popup_area = DatePickerPopupWidget::popup_area(buffer.area, false);
-        let button_y = popup_area.y + popup_area.height - 4;
-        assert_eq!(
-            buffer[(popup_area.x + 1, button_y)].fg,
-            crate::widgets::theme::TIMELINE_FG
-        );
+        let popup_area = DatePickerPopupWidget::popup_area(buffer.area);
+        // 枠1行 + 入力欄3行 + カレンダー10行の下にあるボタンの枠の1行目
+        let button_y = popup_area.y + 14;
+        let calendar_y = popup_area.y + 4;
         assert_eq!(
             buffer[(popup_area.x + 13, button_y)].fg,
             crate::widgets::theme::ACCENT
+        );
+        assert_eq!(
+            buffer[(popup_area.x + 1, calendar_y)].fg,
+            crate::widgets::theme::TIMELINE_FG
         );
     }
 }

@@ -1,30 +1,31 @@
 use chrono::{DateTime, Local};
 use ratatui::buffer::Buffer;
-use ratatui::layout::{Constraint, Direction, Layout, Rect};
+use ratatui::layout::{Constraint, Direction, Flex, Layout, Rect};
 use ratatui::style::{Modifier, Style};
 use ratatui::text::Line;
-use ratatui::widgets::{Block, BorderType, Borders, Clear, Paragraph, Widget};
+use ratatui::widgets::{Block, BorderType, Borders, Clear, Paragraph, Widget, Wrap};
 use ratatui_textarea::TextArea;
 
 use crate::i18n::tr;
 use crate::widgets::monthly_calendar_widget::MonthlyCalendarWidget;
-use crate::widgets::theme::{ACCENT, TIMELINE_FG};
+use crate::widgets::theme::{ACCENT, MUTED, TIMELINE_FG};
 
 const POPUP_WIDTH: u16 = 31;
-const POPUP_HEIGHT_WITH_CALENDAR: u16 = 17;
-const POPUP_HEIGHT_WITHOUT_CALENDAR: u16 = 8;
+const INPUT_HEIGHT: u16 = 3;
+/// 枠2行 + 月1行 + 曜日1行 + 最大6週。
+const CALENDAR_BOX_HEIGHT: u16 = 10;
+/// 7日 x 3桁。
+const CALENDAR_WIDTH: u16 = 21;
+const BUTTON_HEIGHT: u16 = 3;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum DatePickerPopupFocus {
     Year,
     Month,
     Day,
-    CalendarButton,
+    Calendar,
+    CalendarDay,
     Cancel,
-    /// カレンダーはこのfocusの間だけ表示する。
-    Calendar {
-        focused_date: DateTime<Local>,
-    },
 }
 
 pub struct DatePickerPopupWidget<'a> {
@@ -32,15 +33,18 @@ pub struct DatePickerPopupWidget<'a> {
     month_textarea: &'a TextArea<'a>,
     day_textarea: &'a TextArea<'a>,
     focus: DatePickerPopupFocus,
+    focused_date: DateTime<Local>,
     selected_date: Option<DateTime<Local>>,
 }
 
 impl<'a> DatePickerPopupWidget<'a> {
+    /// カレンダーは `focused_date` の月を表示し、`selected_date` に印を付ける。
     pub fn new(
         year_textarea: &'a TextArea<'a>,
         month_textarea: &'a TextArea<'a>,
         day_textarea: &'a TextArea<'a>,
         focus: DatePickerPopupFocus,
+        focused_date: DateTime<Local>,
         selected_date: Option<DateTime<Local>>,
     ) -> Self {
         Self {
@@ -48,17 +52,18 @@ impl<'a> DatePickerPopupWidget<'a> {
             month_textarea,
             day_textarea,
             focus,
+            focused_date,
             selected_date,
         }
     }
 
-    pub fn popup_area(area: Rect, calendar_visible: bool) -> Rect {
-        let popup_height = if calendar_visible {
-            POPUP_HEIGHT_WITH_CALENDAR
-        } else {
-            POPUP_HEIGHT_WITHOUT_CALENDAR
-        };
+    pub fn popup_area(area: Rect) -> Rect {
         let width = area.width.min(POPUP_WIDTH);
+        let popup_height = 2
+            + INPUT_HEIGHT
+            + CALENDAR_BOX_HEIGHT
+            + BUTTON_HEIGHT
+            + hint_height(width.saturating_sub(2));
         let height = area.height.min(popup_height);
 
         Rect {
@@ -75,12 +80,7 @@ impl<'a> DatePickerPopupWidget<'a> {
 impl Widget for DatePickerPopupWidget<'_> {
     /// クライアント領域に対する描画(したがってClearの責務がある)
     fn render(self, area: Rect, buf: &mut Buffer) {
-        let focused_date = match self.focus {
-            DatePickerPopupFocus::Calendar { focused_date } => Some(focused_date),
-            _ => None,
-        };
-        let calendar_visible = focused_date.is_some();
-        let area = Self::popup_area(area, calendar_visible);
+        let area = Self::popup_area(area);
         if area.width < 3 || area.height < 3 {
             return;
         }
@@ -99,14 +99,13 @@ impl Widget for DatePickerPopupWidget<'_> {
             return;
         }
 
-        let calendar_height = if calendar_visible { 1 } else { 0 };
         let rows = Layout::default()
             .direction(Direction::Vertical)
             .constraints([
-                Constraint::Length(3),
-                Constraint::Length(calendar_height),
-                Constraint::Fill(calendar_height),
-                Constraint::Length(3),
+                Constraint::Length(INPUT_HEIGHT),
+                Constraint::Length(CALENDAR_BOX_HEIGHT),
+                Constraint::Length(BUTTON_HEIGHT),
+                Constraint::Fill(1),
             ])
             .split(inner);
         let input_cols = Layout::default()
@@ -140,17 +139,41 @@ impl Widget for DatePickerPopupWidget<'_> {
             self.focus == DatePickerPopupFocus::Day,
         );
 
-        if let Some(focused_date) = focused_date {
-            MonthlyCalendarWidget::new(focused_date, self.selected_date).render(rows[2], buf);
-        }
-        render_buttons(
-            rows[3],
+        let choosing_day = self.focus == DatePickerPopupFocus::CalendarDay;
+        render_calendar(
+            MonthlyCalendarWidget::new(self.focused_date, self.selected_date, choosing_day),
+            rows[1],
             buf,
-            !calendar_visible,
-            self.focus == DatePickerPopupFocus::CalendarButton,
-            self.focus == DatePickerPopupFocus::Cancel,
+            matches!(
+                self.focus,
+                DatePickerPopupFocus::Calendar | DatePickerPopupFocus::CalendarDay
+            ),
         );
+        render_buttons(rows[2], buf, self.focus == DatePickerPopupFocus::Cancel);
+        hint_paragraph(match self.focus {
+            DatePickerPopupFocus::Calendar => tr!("date-picker-calendar-whole-hint"),
+            DatePickerPopupFocus::CalendarDay => tr!("date-picker-calendar-hint"),
+            _ => tr!("date-picker-hint"),
+        })
+        .render(rows[3], buf);
     }
+}
+
+/// focusによって案内が変わってもpopupの高さを変えないよう、いちばん長い案内に合わせる。
+fn hint_height(width: u16) -> u16 {
+    [
+        tr!("date-picker-hint"),
+        tr!("date-picker-calendar-whole-hint"),
+        tr!("date-picker-calendar-hint"),
+    ]
+    .into_iter()
+    .map(|hint| hint_paragraph(hint).line_count(width))
+    .max()
+    .unwrap_or(0) as u16
+}
+
+fn hint_paragraph(hint: String) -> Paragraph<'static> {
+    Paragraph::new(Line::styled(hint, Style::default().fg(MUTED))).wrap(Wrap { trim: true })
 }
 
 fn render_textarea(
@@ -174,6 +197,20 @@ fn render_textarea(
     (&textarea).render(area, buf);
 }
 
+fn render_calendar(calendar: MonthlyCalendarWidget, area: Rect, buf: &mut Buffer, focused: bool) {
+    let block = Block::default()
+        .borders(Borders::ALL)
+        .title(format!(" {} ", tr!("date-picker-calendar")))
+        .border_style(border_style(focused));
+    let inner = block.inner(area);
+    block.render(area, buf);
+
+    let [calendar_area] = Layout::horizontal([Constraint::Length(CALENDAR_WIDTH)])
+        .flex(Flex::Center)
+        .areas(inner);
+    calendar.render(calendar_area, buf);
+}
+
 fn border_style(focused: bool) -> Style {
     if focused {
         Style::default().fg(ACCENT)
@@ -182,13 +219,7 @@ fn border_style(focused: bool) -> Style {
     }
 }
 
-fn render_buttons(
-    area: Rect,
-    buf: &mut Buffer,
-    calendar_button_visible: bool,
-    calendar_button_focused: bool,
-    cancel_button_focused: bool,
-) {
+fn render_buttons(area: Rect, buf: &mut Buffer, cancel_button_focused: bool) {
     if area.width == 0 || area.height == 0 {
         return;
     }
@@ -201,15 +232,7 @@ fn render_buttons(
             Constraint::Fill(1),
         ])
         .split(area);
-    // カレンダー表示中もキャンセルボタンの位置は変えない
-    if calendar_button_visible {
-        render_button(
-            tr!("date-picker-calendar"),
-            cols[0],
-            buf,
-            calendar_button_focused,
-        );
-    }
+    // 左の枠は空けたまま、キャンセルボタンの位置を保つ
     render_button(tr!("button-cancel"), cols[1], buf, cancel_button_focused);
 }
 
@@ -242,11 +265,19 @@ mod tests {
         textarea
     }
 
-    fn render_popup_snapshot(name: &str, width: u16, height: u16, focus: DatePickerPopupFocus) {
-        let year_textarea = textarea_with_value("2026");
-        let month_textarea = textarea_with_value("02");
-        let day_textarea = textarea_with_value("16");
-        let selected_date = local_datetime("2026-02-16T00:00:00+09:00");
+    /// 入力欄は `date` の日付で、カレンダーの印も `date` に付ける。
+    fn render_popup_snapshot(
+        name: &str,
+        width: u16,
+        height: u16,
+        focus: DatePickerPopupFocus,
+        (year, month, day): (&str, &str, &str),
+        focused_date: &str,
+    ) {
+        let year_textarea = textarea_with_value(year);
+        let month_textarea = textarea_with_value(month);
+        let day_textarea = textarea_with_value(day);
+        let selected_date = local_datetime(&format!("{year}-{month}-{day}T00:00:00+09:00"));
 
         render_snapshot(
             name,
@@ -257,27 +288,58 @@ mod tests {
                 &month_textarea,
                 &day_textarea,
                 focus,
+                local_datetime(focused_date),
                 Some(selected_date),
             ),
         );
     }
 
     #[test]
-    fn snapshot_date_picker_popup_renders_whole_widget_for_client_sizes() {
-        let focus = DatePickerPopupFocus::Calendar {
-            focused_date: local_datetime("2026-02-16T00:00:00+09:00"),
-        };
-        render_popup_snapshot("date_picker_popup_whole_widget_60x24", 60, 24, focus);
-        render_popup_snapshot("date_picker_popup_whole_widget_31x17", 31, 17, focus);
+    fn snapshot_date_picker_popup_shows_calendar_while_date_input_is_focused() {
+        render_popup_snapshot(
+            "date_picker_popup_date_focus_60x24",
+            60,
+            24,
+            DatePickerPopupFocus::Year,
+            ("2026", "02", "16"),
+            "2026-02-16T00:00:00+09:00",
+        );
     }
 
     #[test]
-    fn snapshot_date_picker_popup_hides_calendar_while_closed() {
+    fn snapshot_date_picker_popup_highlights_calendar_border_while_whole_calendar_is_focused() {
         render_popup_snapshot(
-            "date_picker_popup_calendar_closed_60x24",
+            "date_picker_popup_calendar_focus_60x24",
             60,
             24,
-            DatePickerPopupFocus::CalendarButton,
+            DatePickerPopupFocus::Calendar,
+            ("2026", "02", "16"),
+            "2026-02-16T00:00:00+09:00",
+        );
+    }
+
+    #[test]
+    fn snapshot_date_picker_popup_shows_cursor_and_hint_while_choosing_day() {
+        render_popup_snapshot(
+            "date_picker_popup_calendar_day_focus_60x24",
+            60,
+            24,
+            DatePickerPopupFocus::CalendarDay,
+            ("2026", "02", "16"),
+            "2026-02-19T00:00:00+09:00",
+        );
+    }
+
+    #[test]
+    fn snapshot_date_picker_popup_fits_six_week_month_in_exact_client_size() {
+        // 2026-08-01 は土曜日で、8月は6週にまたがる。popupの幅31・高さ20に収まる。
+        render_popup_snapshot(
+            "date_picker_popup_six_week_month_31x20",
+            31,
+            20,
+            DatePickerPopupFocus::CalendarDay,
+            ("2026", "08", "01"),
+            "2026-08-31T00:00:00+09:00",
         );
     }
 
@@ -286,7 +348,7 @@ mod tests {
         let year_textarea = textarea_with_value("2026");
         let month_textarea = textarea_with_value("02");
         let day_textarea = textarea_with_value("16");
-        let selected_date = local_datetime("2026-02-16T00:00:00+09:00");
+        let date = local_datetime("2026-02-16T00:00:00+09:00");
         let mut terminal = Terminal::new(TestBackend::new(60, 24)).unwrap();
 
         terminal
@@ -297,7 +359,8 @@ mod tests {
                         &month_textarea,
                         &day_textarea,
                         DatePickerPopupFocus::Month,
-                        Some(selected_date),
+                        date,
+                        Some(date),
                     ),
                     frame.area(),
                 )
@@ -305,12 +368,23 @@ mod tests {
             .unwrap();
 
         let buffer = terminal.backend().buffer();
-        let popup_area = DatePickerPopupWidget::popup_area(buffer.area, false);
+        let popup_area = DatePickerPopupWidget::popup_area(buffer.area);
         let input_y = popup_area.y + 1;
         let input_x = popup_area.x + 1;
 
         assert_eq!(buffer[(input_x, input_y)].fg, TIMELINE_FG);
         assert_eq!(buffer[(input_x + 11, input_y)].fg, ACCENT);
         assert_eq!(buffer[(input_x + 17, input_y)].fg, TIMELINE_FG);
+        // カレンダーの枠
+        assert_eq!(buffer[(input_x, input_y + 3)].fg, TIMELINE_FG);
+    }
+
+    #[test]
+    fn popup_height_fits_the_longer_hint_at_the_popup_width() {
+        // 枠2行 + 入力欄3行 + カレンダー10行 + ボタン3行 + 幅29で2行に折り返す案内
+        assert_eq!(
+            DatePickerPopupWidget::popup_area(Rect::new(0, 0, 60, 24)).height,
+            20
+        );
     }
 }

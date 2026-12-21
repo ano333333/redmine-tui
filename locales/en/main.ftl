@@ -125,6 +125,9 @@ date-picker-year = YYYY
 date-picker-month = MM
 date-picker-day = DD
 date-picker-calendar = Calendar
+date-picker-hint = Enter: OK / Esc: cancel
+date-picker-calendar-whole-hint = Enter: pick a day / Esc: cancel
+date-picker-calendar-hint = hjkl: move / U,D: month / Enter: OK / q: back
 
 ## Spent time input popup
 

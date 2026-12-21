@@ -3,10 +3,8 @@ use crate::platform::input::{InputEvent, KeyCode, KeyEvent};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FocusField {
     Date(DateField),
-    CalendarButton,
+    Calendar(CalendarFocus),
     Cancel,
-    /// 開いている間はhjklなどの操作を閉じるまでカレンダー内に留める
-    Calendar,
 }
 
 /// 文字を入力できる日付の欄。
@@ -18,32 +16,24 @@ pub enum DateField {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CalendarFocus {
+    /// カレンダー全体を選んでいて、hjklはほかの欄への移動に使う。
+    Whole,
+    /// 日付を選んでいる間は、hjklなどの操作を抜けるまでカレンダー内に留める。
+    Day,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum EventProcessResult {
     ConfirmInput,
-    CalendarOpened,
-    /// カレンダーで選んだ日付を確定して、カレンダーから出た。
-    CalendarDateApplied,
+    CalendarDayEntered,
+    CalendarDayLeft,
+    ConfirmCalendarDate,
     MoveFocusedDate(i64),
     MoveFocusedMonth(i32),
     Canceled,
     InputKey(DateField, KeyEvent),
     Handled,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Action {
-    FocusNext,
-    FocusPrevious,
-    FocusLeft,
-    FocusRight,
-    FocusDown,
-    FocusUp,
-    MoveFocusedDate(i64),
-    MoveFocusedMonth(i32),
-    Confirm,
-    Cancel,
-    CloseCalendar,
-    InputKey(DateField, KeyEvent),
 }
 
 pub struct FocusState {
@@ -59,139 +49,94 @@ impl FocusState {
 
     pub fn process_event(&mut self, event: InputEvent) -> Option<EventProcessResult> {
         let InputEvent::Key(key) = event;
-        let action = self.interpret_key_event(key)?;
-        Some(self.apply_action(action))
+        match self.field {
+            FocusField::Date(field) => Some(self.process_date_key(field, key)),
+            FocusField::Calendar(CalendarFocus::Whole) => self.process_whole_calendar_key(key),
+            FocusField::Calendar(CalendarFocus::Day) => self.process_calendar_day_key(key),
+            FocusField::Cancel => self.process_cancel_key(key),
+        }
     }
 
     pub fn field(&self) -> FocusField {
         self.field
     }
 
-    fn interpret_key_event(&self, key: KeyEvent) -> Option<Action> {
-        if self.field == FocusField::Calendar {
-            return Self::interpret_calendar_key_event(key);
-        }
-        match key.code {
-            KeyCode::Tab => Some(Action::FocusNext),
-            KeyCode::BackTab => Some(Action::FocusPrevious),
-            KeyCode::Enter => Some(Action::Confirm),
-            KeyCode::Esc => Some(Action::Cancel),
-            KeyCode::Char('h') => Some(Action::FocusLeft),
-            KeyCode::Char('l') => Some(Action::FocusRight),
-            KeyCode::Char('j') => Some(Action::FocusDown),
-            KeyCode::Char('k') => Some(Action::FocusUp),
-            KeyCode::Char('q')
-                if matches!(self.field, FocusField::CalendarButton | FocusField::Cancel) =>
-            {
-                Some(Action::Cancel)
+    fn process_date_key(&mut self, field: DateField, key: KeyEvent) -> EventProcessResult {
+        self.field = match (key.code, field) {
+            (KeyCode::Enter, _) => return EventProcessResult::ConfirmInput,
+            (KeyCode::Esc, _) => return EventProcessResult::Canceled,
+            (KeyCode::Tab | KeyCode::Char('l'), DateField::Year) => {
+                FocusField::Date(DateField::Month)
             }
-            _ => match self.field {
-                FocusField::Date(field) => Some(Action::InputKey(field, key)),
-                FocusField::CalendarButton | FocusField::Cancel | FocusField::Calendar => None,
-            },
-        }
-    }
-
-    fn interpret_calendar_key_event(key: KeyEvent) -> Option<Action> {
-        match key.code {
-            KeyCode::Enter => Some(Action::Confirm),
-            KeyCode::Esc | KeyCode::Char('q') => Some(Action::CloseCalendar),
-            KeyCode::Char('h') => Some(Action::MoveFocusedDate(-1)),
-            KeyCode::Char('l') => Some(Action::MoveFocusedDate(1)),
-            KeyCode::Char('j') => Some(Action::MoveFocusedDate(7)),
-            KeyCode::Char('k') => Some(Action::MoveFocusedDate(-7)),
-            KeyCode::Char('D') if key.modifiers.is_shift() => Some(Action::MoveFocusedMonth(1)),
-            KeyCode::Char('U') if key.modifiers.is_shift() => Some(Action::MoveFocusedMonth(-1)),
-            _ => None,
-        }
-    }
-
-    fn apply_action(&mut self, action: Action) -> EventProcessResult {
-        match action {
-            Action::FocusNext => self.focus_next(),
-            Action::FocusPrevious => self.focus_previous(),
-            Action::FocusLeft => self.focus_left(),
-            Action::FocusRight => self.focus_right(),
-            Action::FocusDown => self.focus_down(),
-            Action::FocusUp => self.focus_up(),
-            Action::MoveFocusedDate(days) => return EventProcessResult::MoveFocusedDate(days),
-            Action::MoveFocusedMonth(months) => {
-                return EventProcessResult::MoveFocusedMonth(months);
+            (KeyCode::Tab | KeyCode::Char('l'), DateField::Month) => {
+                FocusField::Date(DateField::Day)
             }
-            Action::Confirm => return self.confirm(),
-            Action::Cancel => return EventProcessResult::Canceled,
-            Action::CloseCalendar => self.field = FocusField::CalendarButton,
-            Action::InputKey(field, key) => return EventProcessResult::InputKey(field, key),
-        }
+            (KeyCode::Tab, DateField::Day) | (KeyCode::Char('j'), _) => {
+                FocusField::Calendar(CalendarFocus::Whole)
+            }
+            (KeyCode::BackTab | KeyCode::Char('h'), DateField::Month) => {
+                FocusField::Date(DateField::Year)
+            }
+            (KeyCode::BackTab | KeyCode::Char('h'), DateField::Day) => {
+                FocusField::Date(DateField::Month)
+            }
+            // 端の欄では移動先がないが、文字として入力しない
+            (KeyCode::BackTab | KeyCode::Char('h' | 'k' | 'l'), _) => FocusField::Date(field),
+            _ => return EventProcessResult::InputKey(field, key),
+        };
         EventProcessResult::Handled
     }
 
-    fn confirm(&mut self) -> EventProcessResult {
-        match self.field {
-            FocusField::Date(_) => EventProcessResult::ConfirmInput,
-            FocusField::CalendarButton => {
-                self.field = FocusField::Calendar;
-                EventProcessResult::CalendarOpened
+    fn process_whole_calendar_key(&mut self, key: KeyEvent) -> Option<EventProcessResult> {
+        self.field = match key.code {
+            KeyCode::Enter => {
+                self.field = FocusField::Calendar(CalendarFocus::Day);
+                return Some(EventProcessResult::CalendarDayEntered);
             }
-            FocusField::Calendar => {
-                self.field = FocusField::CalendarButton;
-                EventProcessResult::CalendarDateApplied
+            KeyCode::Esc | KeyCode::Char('q') => return Some(EventProcessResult::Canceled),
+            KeyCode::Char('k') => FocusField::Date(DateField::Year),
+            KeyCode::BackTab => FocusField::Date(DateField::Day),
+            KeyCode::Char('j') | KeyCode::Tab => FocusField::Cancel,
+            _ => return None,
+        };
+        Some(EventProcessResult::Handled)
+    }
+
+    fn process_calendar_day_key(&mut self, key: KeyEvent) -> Option<EventProcessResult> {
+        let result = match key.code {
+            KeyCode::Enter => EventProcessResult::ConfirmCalendarDate,
+            KeyCode::Esc | KeyCode::Char('q') => {
+                self.field = FocusField::Calendar(CalendarFocus::Whole);
+                EventProcessResult::CalendarDayLeft
             }
-            FocusField::Cancel => EventProcessResult::Canceled,
+            KeyCode::Tab | KeyCode::BackTab => EventProcessResult::Handled,
+            KeyCode::Char('h') => EventProcessResult::MoveFocusedDate(-1),
+            KeyCode::Char('l') => EventProcessResult::MoveFocusedDate(1),
+            KeyCode::Char('j') => EventProcessResult::MoveFocusedDate(7),
+            KeyCode::Char('k') => EventProcessResult::MoveFocusedDate(-7),
+            KeyCode::Char('D') if key.modifiers.is_shift() => {
+                EventProcessResult::MoveFocusedMonth(1)
+            }
+            KeyCode::Char('U') if key.modifiers.is_shift() => {
+                EventProcessResult::MoveFocusedMonth(-1)
+            }
+            _ => return None,
+        };
+        Some(result)
+    }
+
+    fn process_cancel_key(&mut self, key: KeyEvent) -> Option<EventProcessResult> {
+        match key.code {
+            KeyCode::Enter | KeyCode::Esc | KeyCode::Char('q') => {
+                Some(EventProcessResult::Canceled)
+            }
+            KeyCode::Char('k') | KeyCode::BackTab => {
+                self.field = FocusField::Calendar(CalendarFocus::Whole);
+                Some(EventProcessResult::Handled)
+            }
+            KeyCode::Tab => Some(EventProcessResult::Handled),
+            _ => None,
         }
-    }
-
-    // Calendarは開閉で出入りするため、Tab順に含めない
-    fn focus_next(&mut self) {
-        self.field = match self.field {
-            FocusField::Date(DateField::Year) => FocusField::Date(DateField::Month),
-            FocusField::Date(DateField::Month) => FocusField::Date(DateField::Day),
-            FocusField::Date(DateField::Day) => FocusField::CalendarButton,
-            FocusField::CalendarButton => FocusField::Cancel,
-            field => field,
-        };
-    }
-
-    fn focus_previous(&mut self) {
-        self.field = match self.field {
-            FocusField::Date(DateField::Month) => FocusField::Date(DateField::Year),
-            FocusField::Date(DateField::Day) => FocusField::Date(DateField::Month),
-            FocusField::CalendarButton => FocusField::Date(DateField::Day),
-            FocusField::Cancel => FocusField::CalendarButton,
-            field => field,
-        };
-    }
-
-    fn focus_left(&mut self) {
-        self.field = match self.field {
-            FocusField::Date(DateField::Month) => FocusField::Date(DateField::Year),
-            FocusField::Date(DateField::Day) => FocusField::Date(DateField::Month),
-            FocusField::Cancel => FocusField::CalendarButton,
-            field => field,
-        };
-    }
-
-    fn focus_right(&mut self) {
-        self.field = match self.field {
-            FocusField::Date(DateField::Year) => FocusField::Date(DateField::Month),
-            FocusField::Date(DateField::Month) => FocusField::Date(DateField::Day),
-            FocusField::CalendarButton => FocusField::Cancel,
-            field => field,
-        };
-    }
-
-    fn focus_down(&mut self) {
-        self.field = match self.field {
-            FocusField::Date(_) => FocusField::CalendarButton,
-            field => field,
-        };
-    }
-
-    fn focus_up(&mut self) {
-        self.field = match self.field {
-            FocusField::CalendarButton | FocusField::Cancel => FocusField::Date(DateField::Year),
-            field => field,
-        };
     }
 }
 
@@ -199,6 +144,12 @@ impl FocusState {
 mod tests {
     use super::*;
     use crate::platform::input::KeyModifiers;
+
+    const WHOLE: FocusField = FocusField::Calendar(CalendarFocus::Whole);
+    const DAY: FocusField = FocusField::Calendar(CalendarFocus::Day);
+    const YEAR: FocusField = FocusField::Date(DateField::Year);
+    const MONTH: FocusField = FocusField::Date(DateField::Month);
+    const DAY_INPUT: FocusField = FocusField::Date(DateField::Day);
 
     fn key_event(code: KeyCode) -> InputEvent {
         InputEvent::Key(KeyEvent::new(code, KeyModifiers::none()))
@@ -212,176 +163,137 @@ mod tests {
         FocusState { field }
     }
 
-    fn assert_moves(state: &mut FocusState, code: KeyCode, expected: FocusField) {
+    fn assert_moves(from: FocusField, code: KeyCode, expected: FocusField) {
+        let mut state = state_at(from);
+
         assert_eq!(
             state.process_event(key_event(code)),
-            Some(EventProcessResult::Handled)
+            Some(EventProcessResult::Handled),
+            "{from:?} {code:?}"
         );
-        assert_eq!(state.field(), expected);
+        assert_eq!(state.field(), expected, "{from:?} {code:?}");
+    }
+
+    fn assert_result(from: FocusField, event: InputEvent, expected: Option<EventProcessResult>) {
+        let mut state = state_at(from);
+
+        assert_eq!(state.process_event(event), expected, "{from:?} {event:?}");
     }
 
     #[test]
     fn new_focuses_year_input() {
-        assert_eq!(FocusState::new().field(), FocusField::Date(DateField::Year));
+        assert_eq!(FocusState::new().field(), YEAR);
     }
 
     #[test]
-    fn tab_and_shift_tab_move_focus_in_widget_order_without_calendar() {
-        let mut state = FocusState::new();
-
-        assert_moves(&mut state, KeyCode::Tab, FocusField::Date(DateField::Month));
-        assert_moves(&mut state, KeyCode::Tab, FocusField::Date(DateField::Day));
-        assert_moves(&mut state, KeyCode::Tab, FocusField::CalendarButton);
-        assert_moves(&mut state, KeyCode::Tab, FocusField::Cancel);
-        assert_moves(&mut state, KeyCode::Tab, FocusField::Cancel);
-
-        assert_moves(&mut state, KeyCode::BackTab, FocusField::CalendarButton);
-        assert_moves(
-            &mut state,
-            KeyCode::BackTab,
-            FocusField::Date(DateField::Day),
-        );
-        assert_moves(
-            &mut state,
-            KeyCode::BackTab,
-            FocusField::Date(DateField::Month),
-        );
-        assert_moves(
-            &mut state,
-            KeyCode::BackTab,
-            FocusField::Date(DateField::Year),
-        );
-        assert_moves(
-            &mut state,
-            KeyCode::BackTab,
-            FocusField::Date(DateField::Year),
-        );
-    }
-
-    #[test]
-    fn h_and_l_move_focus_between_date_inputs() {
-        let mut state = FocusState::new();
-
-        assert_moves(
-            &mut state,
-            KeyCode::Char('l'),
-            FocusField::Date(DateField::Month),
-        );
-        assert_moves(
-            &mut state,
-            KeyCode::Char('l'),
-            FocusField::Date(DateField::Day),
-        );
-        assert_moves(
-            &mut state,
-            KeyCode::Char('l'),
-            FocusField::Date(DateField::Day),
-        );
-        assert_moves(
-            &mut state,
-            KeyCode::Char('h'),
-            FocusField::Date(DateField::Month),
-        );
-        assert_moves(
-            &mut state,
-            KeyCode::Char('h'),
-            FocusField::Date(DateField::Year),
-        );
-        assert_moves(
-            &mut state,
-            KeyCode::Char('h'),
-            FocusField::Date(DateField::Year),
-        );
-    }
-
-    #[test]
-    fn h_and_l_move_focus_between_buttons() {
-        let mut state = state_at(FocusField::CalendarButton);
-
-        assert_moves(&mut state, KeyCode::Char('l'), FocusField::Cancel);
-        assert_moves(&mut state, KeyCode::Char('l'), FocusField::Cancel);
-        assert_moves(&mut state, KeyCode::Char('h'), FocusField::CalendarButton);
-        assert_moves(&mut state, KeyCode::Char('h'), FocusField::CalendarButton);
-    }
-
-    #[test]
-    fn j_moves_from_each_date_input_to_calendar_button() {
-        for field in [DateField::Year, DateField::Month, DateField::Day] {
-            let mut state = state_at(FocusField::Date(field));
-
-            assert_moves(&mut state, KeyCode::Char('j'), FocusField::CalendarButton);
+    fn tab_moves_from_year_to_cancel_through_whole_calendar() {
+        for (from, expected) in [
+            (YEAR, MONTH),
+            (MONTH, DAY_INPUT),
+            (DAY_INPUT, WHOLE),
+            (WHOLE, FocusField::Cancel),
+            (FocusField::Cancel, FocusField::Cancel),
+        ] {
+            assert_moves(from, KeyCode::Tab, expected);
         }
     }
 
     #[test]
-    fn k_moves_from_each_button_to_year_input() {
-        for field in [FocusField::CalendarButton, FocusField::Cancel] {
-            let mut state = state_at(field);
+    fn back_tab_moves_from_cancel_to_year_through_whole_calendar() {
+        for (from, expected) in [
+            (FocusField::Cancel, WHOLE),
+            (WHOLE, DAY_INPUT),
+            (DAY_INPUT, MONTH),
+            (MONTH, YEAR),
+            (YEAR, YEAR),
+        ] {
+            assert_moves(from, KeyCode::BackTab, expected);
+        }
+    }
 
-            assert_moves(
-                &mut state,
-                KeyCode::Char('k'),
-                FocusField::Date(DateField::Year),
-            );
+    #[test]
+    fn h_and_l_move_focus_between_date_inputs() {
+        for (from, code, expected) in [
+            (YEAR, 'l', MONTH),
+            (MONTH, 'l', DAY_INPUT),
+            (DAY_INPUT, 'l', DAY_INPUT),
+            (DAY_INPUT, 'h', MONTH),
+            (MONTH, 'h', YEAR),
+            (YEAR, 'h', YEAR),
+        ] {
+            assert_moves(from, KeyCode::Char(code), expected);
+        }
+    }
+
+    #[test]
+    fn j_and_k_move_focus_between_rows() {
+        for (from, code, expected) in [
+            (YEAR, 'j', WHOLE),
+            (MONTH, 'j', WHOLE),
+            (DAY_INPUT, 'j', WHOLE),
+            (WHOLE, 'j', FocusField::Cancel),
+            (FocusField::Cancel, 'k', WHOLE),
+            (WHOLE, 'k', YEAR),
+            (MONTH, 'k', MONTH),
+        ] {
+            assert_moves(from, KeyCode::Char(code), expected);
         }
     }
 
     #[test]
     fn enter_on_date_input_confirms_input_without_moving_focus() {
-        let mut state = state_at(FocusField::Date(DateField::Day));
+        let mut state = state_at(DAY_INPUT);
 
         assert_eq!(
             state.process_event(key_event(KeyCode::Enter)),
             Some(EventProcessResult::ConfirmInput)
         );
-        assert_eq!(state.field(), FocusField::Date(DateField::Day));
+        assert_eq!(state.field(), DAY_INPUT);
     }
 
     #[test]
-    fn enter_on_calendar_button_enters_calendar() {
-        let mut state = state_at(FocusField::CalendarButton);
+    fn enter_on_whole_calendar_focuses_a_day() {
+        let mut state = state_at(WHOLE);
 
         assert_eq!(
             state.process_event(key_event(KeyCode::Enter)),
-            Some(EventProcessResult::CalendarOpened)
+            Some(EventProcessResult::CalendarDayEntered)
         );
-        assert_eq!(state.field(), FocusField::Calendar);
+        assert_eq!(state.field(), DAY);
     }
 
     #[test]
-    fn enter_on_calendar_applies_date_and_returns_to_calendar_button() {
-        let mut state = state_at(FocusField::Calendar);
-
-        assert_eq!(
-            state.process_event(key_event(KeyCode::Enter)),
-            Some(EventProcessResult::CalendarDateApplied)
+    fn enter_on_calendar_day_confirms_the_calendar_date() {
+        assert_result(
+            DAY,
+            key_event(KeyCode::Enter),
+            Some(EventProcessResult::ConfirmCalendarDate),
         );
-        assert_eq!(state.field(), FocusField::CalendarButton);
     }
 
     #[test]
-    fn q_and_esc_on_calendar_return_to_calendar_button() {
+    fn q_and_esc_on_calendar_day_return_to_whole_calendar() {
         for code in [KeyCode::Char('q'), KeyCode::Esc] {
-            let mut state = state_at(FocusField::Calendar);
+            let mut state = state_at(DAY);
 
-            assert_moves(&mut state, code, FocusField::CalendarButton);
+            assert_eq!(
+                state.process_event(key_event(code)),
+                Some(EventProcessResult::CalendarDayLeft),
+                "{code:?}"
+            );
+            assert_eq!(state.field(), WHOLE, "{code:?}");
         }
     }
 
     #[test]
-    fn calendar_keeps_focus_on_tab_and_shift_tab() {
+    fn calendar_day_keeps_focus_on_tab_and_shift_tab() {
         for code in [KeyCode::Tab, KeyCode::BackTab] {
-            let mut state = state_at(FocusField::Calendar);
-
-            assert_eq!(state.process_event(key_event(code)), None);
-            assert_eq!(state.field(), FocusField::Calendar);
+            assert_moves(DAY, code, DAY);
         }
     }
 
     #[test]
-    fn calendar_hjkl_and_shift_d_u_move_focused_date() {
-        let mut state = state_at(FocusField::Calendar);
-
+    fn calendar_day_hjkl_and_shift_d_u_move_focused_date() {
         for (event, expected) in [
             (
                 key_event(KeyCode::Char('h')),
@@ -408,41 +320,33 @@ mod tests {
                 EventProcessResult::MoveFocusedMonth(-1),
             ),
         ] {
+            let mut state = state_at(DAY);
+
             assert_eq!(state.process_event(event), Some(expected));
-            assert_eq!(state.field(), FocusField::Calendar);
+            assert_eq!(state.field(), DAY);
         }
     }
 
     #[test]
-    fn q_and_enter_on_buttons_cancel() {
+    fn q_esc_and_enter_cancel_outside_date_inputs_and_calendar_day() {
         for (field, code) in [
-            (FocusField::CalendarButton, KeyCode::Char('q')),
+            (WHOLE, KeyCode::Char('q')),
+            (WHOLE, KeyCode::Esc),
             (FocusField::Cancel, KeyCode::Char('q')),
+            (FocusField::Cancel, KeyCode::Esc),
             (FocusField::Cancel, KeyCode::Enter),
         ] {
-            let mut state = state_at(field);
-
-            assert_eq!(
-                state.process_event(key_event(code)),
-                Some(EventProcessResult::Canceled)
-            );
+            assert_result(field, key_event(code), Some(EventProcessResult::Canceled));
         }
     }
 
     #[test]
-    fn esc_on_date_inputs_and_buttons_cancels() {
-        for field in [
-            FocusField::Date(DateField::Year),
-            FocusField::Date(DateField::Month),
-            FocusField::Date(DateField::Day),
-            FocusField::CalendarButton,
-            FocusField::Cancel,
-        ] {
-            let mut state = state_at(field);
-
-            assert_eq!(
-                state.process_event(key_event(KeyCode::Esc)),
-                Some(EventProcessResult::Canceled)
+    fn esc_on_date_inputs_cancels() {
+        for field in [YEAR, MONTH, DAY_INPUT] {
+            assert_result(
+                field,
+                key_event(KeyCode::Esc),
+                Some(EventProcessResult::Canceled),
             );
         }
     }
@@ -450,7 +354,7 @@ mod tests {
     #[test]
     fn other_keys_on_date_input_are_input_to_that_field() {
         for code in [KeyCode::Char('q'), KeyCode::Char('5'), KeyCode::Backspace] {
-            let mut state = state_at(FocusField::Date(DateField::Month));
+            let mut state = state_at(MONTH);
 
             assert_eq!(
                 state.process_event(key_event(code)),
@@ -459,21 +363,28 @@ mod tests {
                     KeyEvent::new(code, KeyModifiers::none())
                 ))
             );
-            assert_eq!(state.field(), FocusField::Date(DateField::Month));
+            assert_eq!(state.field(), MONTH);
         }
     }
 
     #[test]
-    fn other_keys_on_buttons_and_calendar_are_not_interpreted() {
-        for field in [
-            FocusField::CalendarButton,
-            FocusField::Cancel,
-            FocusField::Calendar,
+    fn uninterpreted_keys_return_none_without_moving_focus() {
+        for (field, event) in [
+            (WHOLE, key_event(KeyCode::Char('h'))),
+            (WHOLE, key_event(KeyCode::Char('l'))),
+            (WHOLE, key_event(KeyCode::Char('5'))),
+            (WHOLE, shift_key_event('D')),
+            (DAY, key_event(KeyCode::Char('5'))),
+            (DAY, key_event(KeyCode::Char('D'))),
+            (FocusField::Cancel, key_event(KeyCode::Char('h'))),
+            (FocusField::Cancel, key_event(KeyCode::Char('l'))),
+            (FocusField::Cancel, key_event(KeyCode::Char('j'))),
+            (FocusField::Cancel, key_event(KeyCode::Char('5'))),
         ] {
             let mut state = state_at(field);
 
-            assert_eq!(state.process_event(key_event(KeyCode::Char('5'))), None);
-            assert_eq!(state.field(), field);
+            assert_eq!(state.process_event(event), None, "{field:?} {event:?}");
+            assert_eq!(state.field(), field, "{field:?} {event:?}");
         }
     }
 }
