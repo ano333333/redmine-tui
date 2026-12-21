@@ -470,6 +470,40 @@ mod tests {
         assert_handled(ctrl_s);
     }
 
+    #[test]
+    fn long_subject_keeps_the_focused_property_on_a_short_screen() {
+        const WIDTH: u16 = 40;
+        const HEIGHT: u16 = 6;
+        let dispatcher = dispatcher();
+        let mut issue = crate::test_support::sample_parent_issue();
+        issue.issue.subject = "long ".repeat(40);
+        crate::test_support::dispatch_loaded_issue(&mut dispatcher.borrow_mut(), issue);
+        let mut component = IssueDetailComponent::new(3);
+        component.update(
+            dispatcher.clone(),
+            dispatcher.borrow().store(),
+            (WIDTH, HEIGHT),
+        );
+
+        component.process_event(key_event(KeyCode::Char('j')), dispatcher.clone());
+        component.update(
+            dispatcher.clone(),
+            dispatcher.borrow().store(),
+            (WIDTH, HEIGHT),
+        );
+
+        // Headerは6行の半分を超えるので、本文と一緒にスクロールする。
+        // Propertyの1行目(Author)を最下行に入れ、カーソルは値の先頭に乗る。
+        let area = Rect::new(0, 0, WIDTH, HEIGHT);
+        let store = dispatcher.borrow();
+        let cursor = component.calc_cursor_position(store.store(), area);
+        assert_eq!(cursor, Position::new(16, 5));
+        let mut buffer = ratatui::buffer::Buffer::empty(area);
+        ratatui::widgets::Widget::render(component.create_widget(store.store()), area, &mut buffer);
+        let row: String = (0..WIDTH).map(|x| buffer[(x, cursor.y)].symbol()).collect();
+        assert_eq!(row, "│ Author        (unknown)               ");
+    }
+
     /// Header -> Property(2カラム時の左カラム8行) -> Bodyの順にフォーカスを送る
     const J_PRESSES_TO_BODY: usize = 9;
 
