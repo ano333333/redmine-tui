@@ -146,15 +146,17 @@ impl<'a> Widget for JournalItemWidget<'a> {
             area.y,
             area.width,
             area.height.min(
-                self.line_count(area.width)
-                    .saturating_sub(GUTTER_TRAILING_LINES),
+                u16::try_from(self.unclamped_line_count() - u32::from(GUTTER_TRAILING_LINES))
+                    .unwrap_or(u16::MAX),
             ),
         );
         let gutter = Gutter::headed_line();
         gutter.render(gutter_area, buf);
         let content = indented_area(area);
 
-        let property_height = self.details.len() as u16 + 3;
+        let property_height = u16::try_from(self.details.len())
+            .unwrap_or(u16::MAX)
+            .saturating_add(3);
         let property = create_property_paragraph(&self.view, &self.details);
 
         let property_area = Rect::new(
@@ -216,22 +218,36 @@ impl<'a> JournalItemWidget<'a> {
     }
 
     pub fn line_count(&self, _: u16) -> u16 {
-        1 + 1 + self.details.len() as u16 + 1 + self.comment_state.comment_line_count() + 1
+        u16::try_from(self.unclamped_line_count()).unwrap_or(u16::MAX)
+    }
+
+    fn unclamped_line_count(&self) -> u32 {
+        u32::try_from(self.details.len())
+            .unwrap_or(u32::MAX)
+            .saturating_add(u32::from(self.comment_state.comment_line_count()))
+            .saturating_add(1 + 1 + 1 + 1)
     }
 
     /// Widgetの左上から見たnotesの画像の位置。画像の行は空けて描くため、呼び出し側が画面へ直接描く。
     pub fn images(&self) -> Vec<MarkdownImagePlacement> {
-        let comment_y = self.details.len() as u16 + 3;
+        let Some(comment_y) = u16::try_from(self.details.len())
+            .ok()
+            .and_then(|count| count.checked_add(3))
+        else {
+            return Vec::new();
+        };
         self.comment_state
             .comment
             .images()
             .iter()
-            .map(|placement| MarkdownImagePlacement {
-                position: Position::new(
-                    placement.position.x + GUTTER_WIDTH,
-                    placement.position.y + comment_y,
-                ),
-                image: placement.image.clone(),
+            .filter_map(|placement| {
+                Some(MarkdownImagePlacement {
+                    position: Position::new(
+                        placement.position.x + GUTTER_WIDTH,
+                        placement.position.y.checked_add(comment_y)?,
+                    ),
+                    image: placement.image.clone(),
+                })
             })
             .collect()
     }
@@ -431,6 +447,47 @@ mod tests {
         let widget = JournalItemWidget::new(view, properties, &state, false);
 
         assert_eq!(widget.line_count(width), 10);
+    }
+
+    #[test]
+    fn gutter_reaches_the_last_row_when_the_journal_exceeds_u16_max_rows() {
+        let creator = "alice".to_string();
+        let updated_at = local_datetime("2026-01-15T00:00:00+09:00");
+        // 変更1行、notes 65,531行(段落32,766個と間の空行)、固定の4行で、journalは65,536行になる。
+        let notes = "a\n\n".repeat(32_766);
+        let mut state = JournalItemWidgetState::new();
+        state.update(20, &creator, Some(&updated_at), &notes);
+        let journal = create_journal(creator, updated_at, &notes);
+        let widget = JournalItemWidget::new(
+            view_of(&journal, ""),
+            vec![assigned_to_detail(None, Some("bob"))],
+            &state,
+            false,
+        );
+        let area = Rect::new(0, 0, 20, u16::MAX);
+        let mut buffer = Buffer::empty(area);
+
+        widget.render(area, &mut buffer);
+
+        assert_eq!(buffer[(0, 65_534)].symbol(), "│");
+    }
+
+    #[test]
+    fn render_with_more_details_than_u16_rows_does_not_panic() {
+        let creator = "alice".to_string();
+        let updated_at = local_datetime("2026-01-15T00:00:00+09:00");
+        let notes = "notes".to_string();
+        let mut state = JournalItemWidgetState::new();
+        state.update(20, &creator, Some(&updated_at), &notes);
+        let journal = create_journal(creator, updated_at, &notes);
+        let details = (0..65_533)
+            .map(|_| assigned_to_detail(None, Some("bob")))
+            .collect();
+        let widget = JournalItemWidget::new(view_of(&journal, ""), details, &state, false);
+        let area = Rect::new(0, 0, 20, 4);
+        let mut buffer = Buffer::empty(area);
+
+        widget.render(area, &mut buffer);
     }
 
     #[test]

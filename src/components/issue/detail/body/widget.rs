@@ -103,7 +103,7 @@ impl<'a> Widget for BodyWidget<'a> {
             area.y,
             area.width.min(GUTTER_WIDTH),
             area.height
-                .min((self.line_count(area.width) as u16).saturating_sub(GUTTER_TRAILING_LINES)),
+                .min(u16::try_from(self.state.text_line_count()).unwrap_or(u16::MAX)),
         );
         let content_area = indented_area(area);
 
@@ -150,6 +150,19 @@ mod tests {
             10,
             BodyWidget::new(&state, false),
         );
+    }
+
+    #[test]
+    fn gutter_reaches_the_last_row_of_a_body_of_u16_max_rows() {
+        let mut state = BodyWidgetState::new();
+        // 段落32,768個とその間の空行32,767行で、本文は65,535行になる。
+        state.update(4, &"a\n\n".repeat(32_768));
+        let area = Rect::new(0, 0, 4, u16::MAX);
+        let mut buffer = Buffer::empty(area);
+
+        BodyWidget::new(&state, false).render(area, &mut buffer);
+
+        assert_eq!(buffer[(0, 65_534)].symbol(), "│");
     }
 
     #[test]

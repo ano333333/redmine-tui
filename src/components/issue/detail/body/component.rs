@@ -60,12 +60,12 @@ impl BodyComponent {
             .update_with_images(width, &self.body, images);
         // フォーカスは本文の行だけを対象にする。line_count は末尾の余白行を
         // 含むので、そのまま渡すと空行にカーソルが乗る。
-        let height = self.widget_state.text_line_count() as u16;
+        let height = u16::try_from(self.widget_state.text_line_count()).unwrap_or(u16::MAX);
         self.focus_state.update(width, height);
     }
 
     pub fn line_count(&self, width: u16) -> u16 {
-        self.widget_state.line_count(width) as u16
+        u16::try_from(self.widget_state.line_count(width)).unwrap_or(u16::MAX)
     }
 
     pub fn create_widget<'a>(&'a self) -> BodyWidget<'a> {

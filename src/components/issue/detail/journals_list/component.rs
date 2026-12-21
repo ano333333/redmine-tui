@@ -11,7 +11,7 @@ use super::journals_list_item::FocusEvent as ChildFocusEvent;
 use super::journals_list_item::JournalsListItemComponent;
 use super::local_journal_item::EventProcessResult as LocalEventProcessResult;
 use super::local_journal_item::LocalJournalItemComponent;
-use super::widget::{JournalsListWidget, TRAILING_LINES};
+use super::widget::JournalsListWidget;
 use crate::components::issue::detail::markdown_view::MarkdownImages;
 use crate::widgets::gutter::GUTTER_WIDTH;
 
@@ -329,30 +329,26 @@ impl JournalsListComponent {
         )
     }
 
-    pub fn line_count(&self, width: u16) -> u16 {
-        self.items
+    fn items_line_count(&self, width: u16) -> u16 {
+        let items = self
+            .items
             .iter()
-            .map(|component| component.line_count(width))
-            .sum::<u16>()
-            + self
-                .deleted_items
-                .iter()
-                .map(|component| component.line_count(width))
-                .sum::<u16>()
-            + self
-                .local_item
-                .as_ref()
-                .map_or(0, |item| item.line_count(width))
-            + TRAILING_LINES
+            .map(|component| component.line_count(width));
+        let deleted_items = self
+            .deleted_items
+            .iter()
+            .map(|component| component.line_count(width));
+        let local_item = self.local_item.iter().map(|item| item.line_count(width));
+        items
+            .chain(deleted_items)
+            .chain(local_item)
+            .fold(0, u16::saturating_add)
     }
 
     pub fn get_cursor_position(&self, width: u16) -> Position {
         let Some(focused_item) = self.focused_item else {
             if self.create_button_focused {
-                return Position::new(
-                    GUTTER_WIDTH,
-                    self.line_count(width).saturating_sub(TRAILING_LINES),
-                );
+                return Position::new(GUTTER_WIDTH, self.items_line_count(width));
             }
             return Position::new(0, 0);
         };
@@ -360,24 +356,24 @@ impl JournalsListComponent {
         for component in self.items.iter() {
             if focused_item == JournalItemIdentity::Remote(JournalId::new(component.id)) {
                 let mut position = component.get_cursor_position();
-                position.y += line_count;
+                position.y = position.y.saturating_add(line_count);
                 return position;
             }
-            line_count += component.line_count(width);
+            line_count = line_count.saturating_add(component.line_count(width));
         }
         for component in self.deleted_items.iter() {
             if focused_item == JournalItemIdentity::Deleted(component.original_id) {
                 let mut position = component.get_cursor_position();
-                position.y += line_count;
+                position.y = position.y.saturating_add(line_count);
                 return position;
             }
-            line_count += component.line_count(width);
+            line_count = line_count.saturating_add(component.line_count(width));
         }
         if focused_item == JournalItemIdentity::Local
             && let Some(local_item) = self.local_item.as_ref()
         {
             let mut position = local_item.get_cursor_position();
-            position.y += line_count;
+            position.y = position.y.saturating_add(line_count);
             return position;
         }
         Position::new(0, 0)
@@ -534,6 +530,48 @@ mod tests {
             },
             state: LocalJournalState::LocalOnly { failure: None },
         }
+    }
+
+    #[test]
+    fn cursor_on_a_journal_after_one_longer_than_u16_rows_stops_at_u16_max() {
+        let mut component = JournalsListComponent::new(IssueId::new(1));
+        let short = store_with_journals(vec![create_journal(1, "a"), create_journal(2, "b")]);
+        component.update(&short.get_remote_journals(1), &[], None, 16);
+        component.focus_event(FocusEvent::CursorEnteredFromAbove);
+        component.process_event(key_event(KeyCode::Char('j')));
+        let long = store_with_journals(vec![
+            create_journal(1, "a\n\n".repeat(40_000)),
+            create_journal(2, "b"),
+        ]);
+
+        component.update(&long.get_remote_journals(1), &[], None, 16);
+
+        assert_eq!(component.get_cursor_position(16).y, 65_535);
+    }
+
+    #[test]
+    fn create_button_after_journals_longer_than_u16_rows_in_total_stops_at_u16_max() {
+        let store = store_with_journals(vec![
+            create_journal(1, "a\n\n".repeat(16_385)),
+            create_journal(2, "b\n\n".repeat(16_385)),
+        ]);
+        let mut component = JournalsListComponent::new(IssueId::new(1));
+        component.update(&store.get_remote_journals(1), &[], None, 16);
+
+        focus_create_button(&mut component);
+
+        assert_eq!(component.get_cursor_position(16).y, 65_535);
+    }
+
+    #[test]
+    fn create_button_after_local_notes_longer_than_u16_rows_stops_at_u16_max() {
+        let entry = local_entry("a\n\n".repeat(40_000));
+        let mut component = JournalsListComponent::new(IssueId::new(1));
+        component.update(&[], &[], Some(&entry), 16);
+
+        focus_create_button(&mut component);
+
+        assert_eq!(component.get_cursor_position(16).y, 65_535);
     }
 
     #[test]
@@ -1078,11 +1116,14 @@ mod tests {
         component.update(&[], &[], None, WIDE_WIDTH);
         component.focus_event(FocusEvent::CursorEnteredFromAbove);
 
+        let widget = component.create_widget(&store);
+        let height = widget.line_count(WIDE_WIDTH);
+
         render_snapshot(
             "journals_list_empty_with_focused_create_button",
             WIDE_WIDTH,
-            component.line_count(WIDE_WIDTH),
-            component.create_widget(&store),
+            height,
+            widget,
         );
     }
 
@@ -1094,11 +1135,14 @@ mod tests {
         component.update(&[], &[], Some(&local_entry), WIDE_WIDTH);
         focus_create_button(&mut component);
 
+        let widget = component.create_widget(&store);
+        let height = widget.line_count(WIDE_WIDTH);
+
         render_snapshot(
             "journals_list_local_item_disables_focused_create_button",
             WIDE_WIDTH,
-            component.line_count(WIDE_WIDTH),
-            component.create_widget(&store),
+            height,
+            widget,
         );
     }
 
@@ -1115,13 +1159,14 @@ mod tests {
             WIDE_WIDTH,
         );
         focus_create_button(&mut component);
-        let height = component.line_count(WIDE_WIDTH) - 1;
+        let widget = component.create_widget(&store);
+        let height = widget.line_count(WIDE_WIDTH) - 1;
 
         render_snapshot(
             "journals_list_clipped_create_button",
             WIDE_WIDTH,
             height,
-            component.create_widget(&store),
+            widget,
         );
     }
 
