@@ -738,6 +738,31 @@ mod tests {
     }
 
     #[test]
+    fn snapshot_long_subject_keeps_the_focused_property_on_a_short_screen() {
+        // 40x7の画面。最下行はヒントなので、下書きを描くのは6行。
+        const SHORT_AREA: Rect = Rect::new(0, 0, 40, 7);
+        let dispatcher = loaded_dispatcher();
+        let store = dispatcher.store();
+        let mut component = NewIssueComponent::new(ProjectId::new(1), None);
+        component.draft().borrow_mut().subject = "long ".repeat(40);
+        component.update(store, SHORT_AREA);
+
+        component.process_event(&key(KeyCode::Char('j')), store);
+        component.update(store, SHORT_AREA);
+
+        // Headerは6行の半分を超えるので、本文と一緒にスクロールする。
+        // Statusの行を下書きの最下行に入れ、カーソルは値の先頭に乗る。
+        let cursor = component.calc_cursor_position(store, SHORT_AREA);
+        assert_eq!(cursor, Position::new(16, 5));
+        render_frame_snapshot(
+            "new_issue_component_long_subject_keeps_focused_property",
+            SHORT_AREA.width,
+            SHORT_AREA.height,
+            |frame| component.render(store, frame, frame.area()),
+        );
+    }
+
+    #[test]
     fn k_moves_focus_from_attachments_back_to_header() {
         let dispatcher = loaded_dispatcher();
         let store = dispatcher.store();

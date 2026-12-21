@@ -35,20 +35,26 @@ impl Widget for NewIssueWidget<'_> {
     fn render(self, area: Rect, buf: &mut Buffer) {
         let content = Self::content_area(area);
         let width = content.width;
-        let header_height = (self.header.line_count(width) as u16).min(content.height);
-        self.header
-            .render(Rect::new(content.x, content.y, width, header_height), buf);
+        let header_height = self.header.line_count(width) as u16;
+        let pinned_height =
+            IssueDetailWidgetState::pinned_header_height(header_height, content.height);
 
         let scroll_area = Rect::new(
             content.x,
-            content.y + header_height,
+            content.y + pinned_height,
             width,
-            content.height - header_height,
+            content.height - pinned_height,
         );
         let mut scroll_widget = VerticalScrollWidget::new(
             self.state.vertical_scroll_state(),
             Size::new(width, scroll_area.height),
         );
+        if pinned_height > 0 {
+            self.header
+                .render(Rect::new(content.x, content.y, width, pinned_height), buf);
+        } else {
+            scroll_widget.render_widget(self.header, header_height);
+        }
         let property_line_count = self.property.line_count(width) as u16;
         let body_line_count = self.body.line_count(width) as u16;
         let attachments_line_count = self.attachments_list.line_count();
