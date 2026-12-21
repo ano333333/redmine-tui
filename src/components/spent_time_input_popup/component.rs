@@ -1,4 +1,5 @@
 use crate::components::SelectionTarget;
+use crate::components::property_options::build_time_entity_activity_options;
 
 use ratatui::layout::Position;
 use ratatui::style::{Modifier, Style};
@@ -8,7 +9,7 @@ use crate::components::{ComponentRequest, PopupRequest, PopupResponse};
 use crate::i18n::tr;
 use crate::platform::input::{InputEvent, KeyCode, KeyEvent};
 use crate::stores::Store;
-use crate::vos::{EntityIdValue, TimeEntityActivityId};
+use crate::vos::TimeEntityActivityId;
 
 use super::widget::SpentTimeInputPopupWidget;
 
@@ -43,7 +44,7 @@ enum Action {
 }
 
 pub struct SpentTimeInputPopupComponent<'a> {
-    activity_id: TimeEntityActivityId,
+    activity_id: Option<TimeEntityActivityId>,
     // AppComponentがこのstructを保持するためTextareaを'statisで持つ。
     // enum PopupComponentの定義を参照。
     hours_textarea: TextArea<'a>,
@@ -64,16 +65,11 @@ impl<'a> SpentTimeInputPopupComponent<'a> {
         memo_textarea.set_placeholder_text(tr!("spent-time-memo-placeholder"));
         Self::set_textarea_cursor(&mut memo_textarea, false);
 
-        let activities = store.get_time_entity_activities();
-        let activity_id = activities
-            .iter()
-            .find(|(_, act)| act.is_default)
-            .or(activities.iter().next())
-            .unwrap()
-            .0;
+        let (activities, initial_index) = build_time_entity_activity_options(store);
+        let activity_id = initial_index.map(|index| TimeEntityActivityId::new(activities[index].0));
 
         Self {
-            activity_id: *activity_id,
+            activity_id,
             hours_textarea,
             memo_textarea,
             focused_field: FocusField::Activity,
@@ -88,7 +84,9 @@ impl<'a> SpentTimeInputPopupComponent<'a> {
     }
 
     pub fn create_widget<'b>(&'b self, store: &'b Store) -> SpentTimeInputPopupWidget<'b> {
-        let activity = store.get_time_entity_activities().get(&self.activity_id);
+        let activity = self
+            .activity_id
+            .and_then(|id| store.get_time_entity_activities().get(&id));
         SpentTimeInputPopupWidget::new(
             activity.map(|act| act.name.as_str()).unwrap_or(""),
             &self.hours_textarea,
@@ -200,24 +198,16 @@ impl<'a> SpentTimeInputPopupComponent<'a> {
 
     pub fn select_activity(&mut self, selected: Option<u32>) {
         if let Some(id) = selected {
-            self.activity_id = TimeEntityActivityId::new(id);
+            self.activity_id = Some(TimeEntityActivityId::new(id));
         }
     }
 
     /// 今の選択ではなく既定の作業分類にfocusする。
     fn activity_select_box(&self, store: &Store) -> PopupRequest {
-        let activities = store.get_time_entity_activities();
-        let items = activities
-            .iter()
-            .map(|(id, activity)| (id.get(), activity.name.clone()))
-            .collect::<Vec<_>>();
-        let focused_index = activities
-            .values()
-            .position(|activity| activity.is_default)
-            .unwrap_or(0);
+        let (items, focused_index) = build_time_entity_activity_options(store);
         PopupRequest::SelectBox {
             items,
-            focused_index: Some(focused_index),
+            focused_index,
             include_none: false,
             target: SelectionTarget::Activity,
         }
@@ -366,6 +356,20 @@ mod tests {
         );
         assert_eq!(component.focused_field, FocusField::Activity);
         assert_eq!(component.input_mode, InputMode::Navigating);
+    }
+
+    #[test]
+    fn hours_can_be_entered_without_time_entity_activities() {
+        let store = Store::new();
+        let mut component = SpentTimeInputPopupComponent::new(&store);
+
+        component.process_event(key_event(KeyCode::Char('l')), &store);
+        component.process_event(key_event(KeyCode::Enter), &store);
+        assert!(is_handled(
+            &component.process_event(key_event(KeyCode::Char('1')), &store)
+        ));
+
+        assert_eq!(component.hours_textarea.lines()[0], "1");
     }
 
     #[test]
