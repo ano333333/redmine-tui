@@ -40,13 +40,13 @@ pub fn current_due_date(store: &Store, issue_id: IssueId) -> Option<DateTime<Loc
 pub fn start_date_popup_observer(
     dispatcher: Rc<RefCell<Dispatcher>>,
     issue_id: IssueId,
-) -> Box<dyn FnMut(DateTime<Local>)> {
+) -> Box<dyn FnMut(Option<DateTime<Local>>)> {
     Box::new(move |date| {
         dispatcher
             .borrow_mut()
             .dispatch(IssueAction::UpdateStartDate {
                 id: issue_id,
-                start_date: Some(date),
+                start_date: date,
             });
     })
 }
@@ -55,13 +55,13 @@ pub fn start_date_popup_observer(
 pub fn due_date_popup_observer(
     dispatcher: Rc<RefCell<Dispatcher>>,
     issue_id: IssueId,
-) -> Box<dyn FnMut(DateTime<Local>)> {
+) -> Box<dyn FnMut(Option<DateTime<Local>>)> {
     Box::new(move |date| {
         dispatcher
             .borrow_mut()
             .dispatch(IssueAction::UpdateDueDate {
                 id: issue_id,
-                due_date: Some(date),
+                due_date: date,
             });
     })
 }
@@ -150,7 +150,7 @@ mod tests {
         let dispatcher = shared_loaded_dispatcher();
         let mut observer = start_date_popup_observer(dispatcher.clone(), 3.into());
 
-        observer(sample_date());
+        observer(Some(sample_date()));
 
         assert_eq!(dispatcher.borrow().pending_action_count(), 1);
         dispatcher.borrow_mut().consume_action();
@@ -165,7 +165,7 @@ mod tests {
         let dispatcher = shared_loaded_dispatcher();
         let mut observer = due_date_popup_observer(dispatcher.clone(), 3.into());
 
-        observer(sample_date());
+        observer(Some(sample_date()));
 
         assert_eq!(dispatcher.borrow().pending_action_count(), 1);
         dispatcher.borrow_mut().consume_action();
@@ -173,5 +173,46 @@ mod tests {
             dispatcher.borrow().store().get_issue(3).0.due_date(),
             Some(sample_date())
         );
+    }
+
+    #[test]
+    fn start_date_observer_dispatches_update_start_date_when_cleared() {
+        let dispatcher = shared_loaded_dispatcher();
+        dispatcher
+            .borrow_mut()
+            .dispatch(IssueAction::UpdateStartDate {
+                id: 3.into(),
+                start_date: Some(sample_date()),
+            });
+        dispatcher.borrow_mut().consume_action();
+        let mut observer = start_date_popup_observer(dispatcher.clone(), 3.into());
+
+        observer(None);
+
+        assert_eq!(dispatcher.borrow().pending_action_count(), 1);
+        dispatcher.borrow_mut().consume_action();
+        assert_eq!(
+            dispatcher.borrow().store().get_issue(3).0.start_date(),
+            None
+        );
+    }
+
+    #[test]
+    fn due_date_observer_dispatches_update_due_date_when_cleared() {
+        let dispatcher = shared_loaded_dispatcher();
+        dispatcher
+            .borrow_mut()
+            .dispatch(IssueAction::UpdateDueDate {
+                id: 3.into(),
+                due_date: Some(sample_date()),
+            });
+        dispatcher.borrow_mut().consume_action();
+        let mut observer = due_date_popup_observer(dispatcher.clone(), 3.into());
+
+        observer(None);
+
+        assert_eq!(dispatcher.borrow().pending_action_count(), 1);
+        dispatcher.borrow_mut().consume_action();
+        assert_eq!(dispatcher.borrow().store().get_issue(3).0.due_date(), None);
     }
 }

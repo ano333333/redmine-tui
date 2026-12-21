@@ -123,7 +123,7 @@ pub enum PopupRequest {
     },
     DatePicker {
         selected_date: Option<DateTime<Local>>,
-        observer: Box<dyn FnMut(DateTime<Local>)>,
+        observer: Box<dyn FnMut(Option<DateTime<Local>>)>,
     },
     NumberInput {
         title: String,

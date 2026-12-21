@@ -1436,7 +1436,7 @@ mod tests {
     }
 
     #[test]
-    fn q_on_open_calendar_closes_only_calendar_without_quitting() {
+    fn q_on_calendar_day_leaves_only_day_selection_without_quitting() {
         let mut sink = RequestSink::default();
         let dispatcher = loaded_dispatcher();
         let mut app = AppComponent::new(
@@ -1450,7 +1450,7 @@ mod tests {
                 None,
                 Box::new(|_| {}),
             )));
-        for code in [KeyCode::Tab, KeyCode::Tab, KeyCode::Tab, KeyCode::Enter] {
+        for code in [KeyCode::Char('j'), KeyCode::Enter] {
             app.handle_key_event(key_event(code), dispatcher.clone(), &mut sink);
         }
 
@@ -1659,9 +1659,9 @@ mod tests {
     }
 
     #[test]
-    fn q_on_date_picker_buttons_closes_popup_without_quitting() {
+    fn q_on_date_picker_calendar_and_cancel_button_closes_popup_without_quitting() {
         let mut sink = RequestSink::default();
-        // Tab3回でカレンダーボタン、4回でキャンセルボタン
+        // Tab3回でカレンダー全体、4回でキャンセルボタン
         for tab_count in [3, 4] {
             let dispatcher = loaded_dispatcher();
             let mut app = AppComponent::new(

@@ -62,7 +62,7 @@ impl Locator for SelectOption {
 
 /// popup の中の入れ子の箱で、タイトルが `.0` と完全に一致するもの。`text` は箱の内側の文字列から前後の空白を除いたもの。
 ///
-/// `focused` は枠線が `FOCUS_BORDER` か。popup の中のどの箱の枠線も `FOCUS_BORDER` でないときは、内側に反転表示の文字カーソルがあるか。添付の入力欄は枠線を `FOCUS_BORDER` にせず、フォーカスを文字カーソルで示す。日付選択の入力欄はフォーカスがなくても文字カーソルを出すので、枠線を優先する。
+/// `focused` は枠線がフォーカスの色か（`Frame::has_focus_border`）。popup の中のどの箱の枠線もフォーカスの色でないときは、内側に反転表示の文字カーソルがあるか。添付の入力欄は枠線を `FOCUS_BORDER` にせず、フォーカスを文字カーソルで示す。日付選択の入力欄はフォーカスがなくても文字カーソルを出すので、枠線を優先する。
 pub struct TextField(pub &'static str);
 
 impl Locator for TextField {
@@ -98,7 +98,7 @@ impl Locator for TextField {
 
 /// popup の中の入れ子の箱で、内側の文字列から前後の空白を除くと `.0` と完全に一致するもの。
 ///
-/// `focused` は枠線が `FOCUS_BORDER` か。popup の中のどの箱の枠線も `FOCUS_BORDER` でないときは、箱の中に端末のカーソルがあるか。Journal の競合 popup のボタンは枠線を `FOCUS_BORDER` にせず、フォーカスをカーソルで示す。
+/// `focused` は枠線がフォーカスの色か（`Frame::has_focus_border`）。popup の中のどの箱の枠線もフォーカスの色でないときは、箱の中に端末のカーソルがあるか。Journal の競合 popup のボタンは枠線を `FOCUS_BORDER` にせず、フォーカスをカーソルで示す。
 pub struct Button(pub &'static str);
 
 impl Locator for Button {

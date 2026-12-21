@@ -125,6 +125,11 @@ date-picker-year = 年
 date-picker-month = 月
 date-picker-day = 日
 date-picker-calendar = カレンダー
+date-picker-clear = クリア
+date-picker-hint = Enter: 確定 / Esc: 取消
+date-picker-calendar-whole-hint = Enter: 日付を選ぶ / Esc: 取消
+date-picker-calendar-hint = hjkl: 移動 / U,D: 月 / Enter: 確定 / q: 戻る
+date-picker-invalid-date = 日付が正しくありません
 
 ## Spent time input popup
 
