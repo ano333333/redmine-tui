@@ -7,9 +7,7 @@ use ratatui::widgets::{Block, Borders, Clear, Paragraph, Widget, Wrap};
 use crate::components::popup_markdown::popup_markdown;
 use crate::i18n::tr;
 use crate::widgets::VerticalScrollWidget;
-use crate::widgets::theme::ACCENT;
-
-const FOCUS_BG: Color = Color::Rgb(0x1A, 0x33, 0x22);
+use crate::widgets::theme::{ACCENT, FOCUS_BG};
 
 /// 描画と行数の計算で同じ折り返しを使うため、説明文の`Paragraph`はここで作る。
 fn message_paragraph() -> Paragraph<'static> {
