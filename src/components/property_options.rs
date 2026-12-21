@@ -1,4 +1,4 @@
-//! Issueの編集と新規作成で使う選択候補と初期位置を組み立てる。現在値が候補になければ先頭を指す。
+//! 選択popupの候補と初期位置を組み立てる。現在値が候補になければ先頭を指す。
 
 use crate::stores::Store;
 use crate::vos::{
@@ -120,12 +120,29 @@ pub fn build_category_options(
     build_select_options(categories, current.map(|id| id.get()), true)
 }
 
+/// id順に並べ、既定の作業分類、なければ先頭を初期位置にする。0件なら初期位置は`None`。
+pub fn build_time_entity_activity_options(store: &Store) -> (Vec<(u32, String)>, Option<usize>) {
+    let activities = store.get_time_entity_activities();
+    let default_id = activities
+        .values()
+        .find(|activity| activity.is_default)
+        .map(|activity| activity.id.get());
+    let entries = activities
+        .iter()
+        .map(|(id, activity)| (id.get(), activity.name.clone()))
+        .collect::<Vec<_>>();
+    let (entries, focused_index) = build_select_options(entries, default_id, true);
+    let focused_index = (!entries.is_empty()).then_some(focused_index);
+    (entries, focused_index)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::entities::{Category, TargetVersion};
+    use crate::entities::{Category, TargetVersion, TimeEntityActivity};
     use crate::stores::{Action, Dispatcher};
     use crate::test_support::{dispatch_sample_masters, sample_issue_aggregate};
+    use crate::vos::TimeEntityActivityId;
 
     fn loaded_dispatcher() -> Dispatcher {
         let mut dispatcher = Dispatcher::new();
@@ -345,5 +362,74 @@ mod tests {
         let (_, focused_index) = build_done_ratio_options(Some(35));
 
         assert_eq!(focused_index, 0);
+    }
+
+    fn store_with_time_entity_activities(activities: &[(u32, &str, bool)]) -> Store {
+        let mut store = Store::new();
+        store.consume_action(Action::SyncTimeEntityActivities {
+            time_entity_activities: activities
+                .iter()
+                .map(|&(id, name, is_default)| TimeEntityActivity {
+                    id: TimeEntityActivityId::new(id),
+                    name: name.to_string(),
+                    is_default,
+                })
+                .collect(),
+        });
+        store
+    }
+
+    #[test]
+    fn time_entity_activity_options_have_no_initial_position_without_candidates() {
+        let store = store_with_time_entity_activities(&[]);
+
+        let (items, focused_index) = build_time_entity_activity_options(&store);
+
+        assert_eq!(items, vec![]);
+        assert_eq!(focused_index, None);
+    }
+
+    #[test]
+    fn single_time_entity_activity_without_default_is_the_initial_position() {
+        let store = store_with_time_entity_activities(&[(5, "設計", false)]);
+
+        let (items, focused_index) = build_time_entity_activity_options(&store);
+
+        assert_eq!(items, vec![(5, "設計".to_string())]);
+        assert_eq!(focused_index, Some(0));
+    }
+
+    #[test]
+    fn time_entity_activity_options_are_sorted_and_focus_the_default() {
+        let store = store_with_time_entity_activities(&[
+            (3, "検証", false),
+            (2, "実装", true),
+            (1, "設計", false),
+        ]);
+
+        let (items, focused_index) = build_time_entity_activity_options(&store);
+
+        assert_eq!(
+            items,
+            vec![
+                (1, "設計".to_string()),
+                (2, "実装".to_string()),
+                (3, "検証".to_string()),
+            ]
+        );
+        assert_eq!(focused_index, Some(1));
+    }
+
+    #[test]
+    fn time_entity_activity_options_focus_the_first_item_without_default() {
+        let store = store_with_time_entity_activities(&[
+            (3, "検証", false),
+            (2, "実装", false),
+            (1, "設計", false),
+        ]);
+
+        let (_, focused_index) = build_time_entity_activity_options(&store);
+
+        assert_eq!(focused_index, Some(0));
     }
 }
