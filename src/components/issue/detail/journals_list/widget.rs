@@ -36,28 +36,29 @@ impl<'a> JournalsListWidget<'a> {
     }
 
     pub fn line_count(&self, width: u16) -> u16 {
-        self.widgets
-            .iter()
-            .map(|widget| widget.line_count(width))
-            .sum::<u16>()
-            + TRAILING_LINES
+        self.widgets.iter().fold(TRAILING_LINES, |sum, widget| {
+            sum.saturating_add(widget.line_count(width))
+        })
     }
 
     /// Widgetの左上から見たnotesの画像の位置。画像の行は空けて描くため、呼び出し側が画面へ直接描く。
     pub fn images(&self, width: u16) -> Vec<MarkdownImagePlacement> {
-        let mut y = 0;
+        let mut y: u16 = 0;
         let mut images = Vec::new();
         for widget in &self.widgets {
-            images.extend(
-                widget
-                    .images()
-                    .into_iter()
-                    .map(|placement| MarkdownImagePlacement {
-                        position: Position::new(placement.position.x, placement.position.y + y),
-                        image: placement.image,
-                    }),
-            );
-            y += widget.line_count(width);
+            images.extend(widget.images().into_iter().filter_map(|placement| {
+                Some(MarkdownImagePlacement {
+                    position: Position::new(
+                        placement.position.x,
+                        placement.position.y.checked_add(y)?,
+                    ),
+                    image: placement.image,
+                })
+            }));
+            let Some(next_y) = y.checked_add(widget.line_count(width)) else {
+                break;
+            };
+            y = next_y;
         }
         images
     }
@@ -226,6 +227,88 @@ mod tests {
         )];
         let widget = JournalsListWidget::new(journals, false, true);
         assert_eq!(widget.line_count(24), 11);
+    }
+
+    #[test]
+    fn line_count_journals_list_with_notes_longer_than_u16_rows_is_cut_at_u16_max_rows() {
+        let user = "alice".to_string();
+        let updated_on = local_datetime("2026-01-15T00:00:00+09:00");
+        let notes = "a\n\n".repeat(40_000);
+        let mut state = JournalItemWidgetState::new();
+        state.update(20, &user, Some(&updated_on), &notes);
+        let journal = create_journal(user, updated_on, &notes);
+        let journals = vec![JournalItemWidget::new(
+            view_of(&journal, ""),
+            vec![assigned_to_detail()],
+            &state,
+            false,
+        )];
+
+        let line_count = JournalsListWidget::new(journals, false, true).line_count(20);
+
+        assert_eq!(line_count, 65_535);
+    }
+
+    #[test]
+    fn image_in_a_journal_after_one_longer_than_u16_rows_is_not_placed() {
+        use std::path::PathBuf;
+
+        use crate::components::issue::detail::markdown_view::MarkdownImages;
+        use crate::stores::{
+            AttachmentImageAction, ImageAction, ImageDisplay, ImageKey, SettingsAction, Store,
+        };
+        use crate::test_support::{sample_attachment, sample_prepared_image, test_image_encoder};
+        use crate::vos::AttachmentId;
+
+        let key = ImageKey::AttachmentOriginal {
+            id: AttachmentId::new(1),
+        };
+        let mut store = Store::new();
+        let actions: [crate::stores::Action; 4] = [
+            SettingsAction::SetImageDisplay(ImageDisplay::Enabled {
+                encoder: test_image_encoder(),
+            })
+            .into(),
+            AttachmentImageAction::Start {
+                attachment_id: AttachmentId::new(1),
+                key,
+            }
+            .into(),
+            ImageAction::Loaded {
+                key,
+                path: PathBuf::from("/tmp/image"),
+            }
+            .into(),
+            ImageAction::Prepared {
+                key,
+                image: sample_prepared_image(30, 40),
+            }
+            .into(),
+        ];
+        for action in actions {
+            store.consume_action(action);
+        }
+        let mut attachment = sample_attachment(1, Some("image/png"), false);
+        attachment.filename = "sample.png".to_string();
+        let attachments = vec![attachment];
+        let user = "alice".to_string();
+        let updated_on = local_datetime("2026-01-15T00:00:00+09:00");
+        let long_notes = "a\n\n".repeat(40_000);
+        let image_notes = "![](sample.png)";
+        let mut long_state = JournalItemWidgetState::new();
+        long_state.update(20, &user, Some(&updated_on), &long_notes);
+        let mut image_state = JournalItemWidgetState::new();
+        image_state.update_with_images(20, image_notes, &MarkdownImages::new(&store, &attachments));
+        let long_journal = create_journal(user.clone(), updated_on, &long_notes);
+        let image_journal = create_journal(user, updated_on, image_notes);
+        let journals = vec![
+            JournalItemWidget::new(view_of(&long_journal, ""), vec![], &long_state, false),
+            JournalItemWidget::new(view_of(&image_journal, ""), vec![], &image_state, false),
+        ];
+
+        let images = JournalsListWidget::new(journals, false, true).images(20);
+
+        assert!(images.is_empty());
     }
 
     #[test]

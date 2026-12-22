@@ -202,14 +202,20 @@ impl MarkdownView {
             .iter()
             .map(|(x, part, _)| part.height(width.saturating_sub(*x)))
             .collect();
-        let height = heights.iter().sum::<u16>() + (parts.len() as u16).saturating_sub(1);
+        let gaps = u16::try_from(parts.len().saturating_sub(1)).unwrap_or(u16::MAX);
+        let height = heights
+            .iter()
+            .fold(gaps, |sum, height| sum.saturating_add(*height));
         let mut buffer = Buffer::empty(Rect::new(0, 0, width, height));
         let mut placements = Vec::new();
         let mut summaries = Vec::new();
-        let mut y = 0;
+        let mut next_y: u32 = 0;
         for ((x, part, fold), part_height) in parts.into_iter().zip(heights) {
+            let Some(y) = u16::try_from(next_y).ok().filter(|y| *y < height) else {
+                break;
+            };
             if let Some(index) = fold {
-                summaries.push((y..y + part_height, index));
+                summaries.push((y..y.saturating_add(part_height), index));
             }
             match part {
                 Part::Text(text) => paragraph(text).render(
@@ -221,7 +227,7 @@ impl MarkdownView {
                     image,
                 }),
             }
-            y += part_height + 1;
+            next_y = u32::from(y) + u32::from(part_height) + 1;
         }
         self.buffer = buffer;
         self.images = placements;
@@ -374,7 +380,9 @@ enum Part<'a> {
 impl Part<'_> {
     fn height(&self, width: u16) -> u16 {
         match self {
-            Part::Text(text) => paragraph(text.clone()).line_count(width) as u16,
+            Part::Text(text) => {
+                u16::try_from(paragraph(text.clone()).line_count(width)).unwrap_or(u16::MAX)
+            }
             Part::Image(image) => image.size().height,
         }
     }
@@ -577,6 +585,38 @@ mod tests {
 
         assert_eq!(lines(&view), vec!["▶ Details"]);
         drop(view);
+    }
+
+    #[test]
+    fn text_longer_than_u16_rows_is_cut_at_u16_max_rows() {
+        let markdown = "a\n\n".repeat(40_000);
+        let mut view = MarkdownView::new();
+
+        view.update(20, &markdown, &MarkdownImages::none());
+
+        assert_eq!(view.line_count(), 65_535);
+    }
+
+    #[test]
+    fn parts_longer_than_u16_rows_in_total_are_cut_at_u16_max_rows() {
+        let markdown = "a\n\n{{collapse\nx\n}}\n\n".repeat(40_000);
+        let mut view = MarkdownView::new();
+
+        view.update(20, &markdown, &MarkdownImages::none());
+
+        assert_eq!(view.line_count(), 65_535);
+    }
+
+    #[test]
+    fn image_after_text_longer_than_u16_rows_is_not_placed() {
+        let store = ready_store(40, 40);
+        let attachments = attachments();
+        let markdown = "a\n\n".repeat(40_000) + "![](sample.png)";
+        let mut view = MarkdownView::new();
+
+        view.update(20, &markdown, &MarkdownImages::new(&store, &attachments));
+
+        assert!(view.images().is_empty());
     }
 
     #[test]

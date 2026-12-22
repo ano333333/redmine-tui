@@ -147,7 +147,7 @@ impl<'a> Widget for IssueDetailWidget<'a> {
 
         let property_line_count = self.property.line_count(width) as u16;
         let custom_fields_line_count = self.custom_fields.line_count(width) as u16;
-        let body_line_count = self.body.line_count(width) as u16;
+        let body_line_count = u16::try_from(self.body.line_count(width)).unwrap_or(u16::MAX);
         let attachments_line_count = self.attachments_list.line_count();
         let children_line_count = self.children_list.line_count();
         let journals_line_count = self.journals_list.line_count(width);
@@ -162,10 +162,10 @@ impl<'a> Widget for IssueDetailWidget<'a> {
         let body_images = self.body.images();
         scroll_widget.render_widget(self.body, body_line_count);
         for placement in body_images {
-            scroll_widget.render_image(
-                Position::new(placement.position.x, body_y + placement.position.y),
-                placement.image,
-            );
+            let Some(y) = body_y.checked_add(placement.position.y) else {
+                continue;
+            };
+            scroll_widget.render_image(Position::new(placement.position.x, y), placement.image);
         }
         scroll_widget.render_widget(Paragraph::new(""), 1);
         scroll_widget.render_widget(self.attachments_list, attachments_line_count);
@@ -178,10 +178,10 @@ impl<'a> Widget for IssueDetailWidget<'a> {
         let journal_images = self.journals_list.images(width);
         scroll_widget.render_widget(self.journals_list, journals_line_count);
         for placement in journal_images {
-            scroll_widget.render_image(
-                Position::new(placement.position.x, journals_y + placement.position.y),
-                placement.image,
-            );
+            let Some(y) = journals_y.checked_add(placement.position.y) else {
+                continue;
+            };
+            scroll_widget.render_image(Position::new(placement.position.x, y), placement.image);
         }
 
         scroll_widget.render(scroll_area, buf);

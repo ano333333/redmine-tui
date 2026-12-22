@@ -182,6 +182,59 @@ mod tests {
         );
     }
 
+    fn render_issue_detail(
+        dispatcher: &Rc<RefCell<Dispatcher>>,
+        component: &IssueDetailComponent,
+        height: u16,
+    ) -> String {
+        use ratatui::{buffer::Buffer, widgets::Widget};
+
+        let area = Rect::new(0, 0, 40, height);
+        let mut buffer = Buffer::empty(area);
+        component
+            .create_widget(dispatcher.borrow().store())
+            .render(area, &mut buffer);
+        (0..height)
+            .map(|y| (0..40).map(|x| buffer[(x, y)].symbol()).collect::<String>())
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+
+    fn journal_with_notes(notes: String) -> crate::entities::Journal {
+        crate::entities::Journal {
+            id: JournalId::new(1),
+            issue_id: IssueId::new(3),
+            user: "alice".to_string(),
+            updated_on: None,
+            details: vec![],
+            notes,
+        }
+    }
+
+    #[test]
+    fn body_longer_than_u16_rows_stays_visible_while_moving_down() {
+        let dispatcher = dispatcher_with_ready_image(&"BODY\n\n".repeat(40_000), vec![]);
+        let mut component = IssueDetailComponent::new(3);
+        component.update(dispatcher.clone(), dispatcher.borrow().store(), (40, 24));
+
+        for _ in 0..60 {
+            component.process_event(key_event(KeyCode::Char('j')), dispatcher.clone());
+            component.update(dispatcher.clone(), dispatcher.borrow().store(), (40, 24));
+        }
+
+        assert!(render_issue_detail(&dispatcher, &component, 24).contains("BODY"));
+    }
+
+    #[test]
+    fn image_after_notes_longer_than_u16_rows_does_not_panic() {
+        let notes = "NOTE\n\n".repeat(40_000) + "![](sample.png)";
+        let dispatcher = dispatcher_with_ready_image("BODY", vec![journal_with_notes(notes)]);
+        let mut component = IssueDetailComponent::new(3);
+        component.update(dispatcher.clone(), dispatcher.borrow().store(), (40, 48));
+
+        assert!(render_issue_detail(&dispatcher, &component, 48).contains("NOTE"));
+    }
+
     #[test]
     fn snapshot_issue_detail_draws_a_ready_image_in_the_body() {
         let dispatcher = dispatcher_with_ready_image("before\n\n![](sample.png)\n\nafter", vec![]);

@@ -105,7 +105,7 @@ impl LocalJournalItemComponent {
     }
 
     pub fn line_count(&self, _: u16) -> u16 {
-        1 + 1 + 1 + self.comment_line_count + 1
+        self.comment_line_count.saturating_add(1 + 1 + 1 + 1)
     }
 
     pub fn get_cursor_position(&self) -> Position {

@@ -198,13 +198,13 @@ impl FocusState {
     pub fn focus_event(&mut self, event: FocusEvent) {
         match event {
             FocusEvent::Focused { position } => {
-                if self.property_count > 0 && position.y < self.property_count as u16 + 2 {
+                if self.property_count > 0 && position.y < detail_y(self.property_count) {
                     self.focused_position = Some(FocusedPosition::Detail(min(
                         position.y.saturating_sub(2) as usize,
                         self.property_count.saturating_sub(1),
                     )));
                 } else {
-                    let comment_start_y = 2 + self.property_count as u16 + 1;
+                    let comment_start_y = self.comment_start_y();
                     self.focused_position = Some(FocusedPosition::Notes(Position {
                         x: min(position.x, self.width.saturating_sub(1)),
                         y: min(
@@ -233,16 +233,20 @@ impl FocusState {
         }
     }
 
+    fn comment_start_y(&self) -> u16 {
+        detail_y(self.property_count).saturating_add(1)
+    }
+
     pub fn get_cursor_position(&self) -> Position {
         let position = match self.focused_position {
             None => Position { x: 0, y: 0 },
             Some(FocusedPosition::Detail(index)) => Position {
                 x: 0,
-                y: index as u16 + 2,
+                y: detail_y(index),
             },
             Some(FocusedPosition::Notes(position)) => Position {
                 x: position.x,
-                y: 2 + self.property_count as u16 + 1 + position.y,
+                y: self.comment_start_y().saturating_add(position.y),
             },
         };
 
@@ -256,6 +260,11 @@ impl FocusState {
     pub fn is_focused(&self) -> bool {
         self.focused_position.is_some()
     }
+}
+
+/// 変更の `index` 番目の行の、journalの先頭からの位置。
+fn detail_y(index: usize) -> u16 {
+    u16::try_from(index).unwrap_or(u16::MAX).saturating_add(2)
 }
 
 #[cfg(test)]
@@ -305,6 +314,35 @@ mod tests {
             Some(EventProcessResult::CursorLeavedFromAbove { x }) => assert_eq!(x, expected_x),
             _ => panic!("expected cursor leave from above"),
         }
+    }
+
+    #[test]
+    fn cursor_on_the_last_row_of_notes_longer_than_u16_rows_stops_at_u16_max() {
+        let mut state = state(WIDE_WIDTH, 0, u16::MAX);
+
+        state.focus_event(FocusEvent::CursorEnteredFromBelow { x: 0 });
+
+        assert_eq!(state.get_cursor_position(), Position::new(2, 65_535));
+    }
+
+    #[test]
+    fn cursor_on_notes_after_more_details_than_u16_rows_stops_at_u16_max() {
+        let mut state = state(WIDE_WIDTH, 65_533, 1);
+
+        state.focus_event(FocusEvent::CursorEnteredFromBelow { x: 0 });
+
+        assert_eq!(state.get_cursor_position(), Position::new(2, 65_535));
+    }
+
+    #[test]
+    fn focus_on_a_detail_row_of_more_details_than_u16_rows_selects_that_detail() {
+        let mut state = state(WIDE_WIDTH, 65_534, 1);
+
+        state.focus_event(FocusEvent::Focused {
+            position: Position::new(0, 10),
+        });
+
+        assert_eq!(state.get_cursor_position(), Position::new(2, 10));
     }
 
     #[test]
