@@ -115,10 +115,6 @@ pub enum SelectionTarget {
 /// 確認popupで削除するJournalと、確認の文言に使う状態。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum JournalDeleteTarget {
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "削除を始めるキーが未実装のため")
-    )]
     Remote {
         issue_id: IssueId,
         journal_id: JournalId,
@@ -154,10 +150,6 @@ pub enum PopupRequest {
     DraftAttachmentInput {
         observer: Box<dyn FnMut(DraftAttachment)>,
     },
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "削除を始めるキーが未実装のため")
-    )]
     JournalDelete(JournalDeleteTarget),
 }
 

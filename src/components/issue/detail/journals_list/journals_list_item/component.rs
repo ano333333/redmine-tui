@@ -216,6 +216,7 @@ pub enum EventProcessResult {
     CursorLeavedFromAbove { x: u16 },
     EditRequested { id: JournalId, notes: String },
     SaveRequested { id: JournalId },
+    DeleteRequested { id: JournalId },
     Handled,
 }
 
@@ -280,7 +281,11 @@ impl JournalsListItemComponent {
                     })
                 }
                 focus_state::EventProcessResult::Handled => Some(EventProcessResult::Handled),
-                focus_state::EventProcessResult::DiscardRequested => None,
+                focus_state::EventProcessResult::DiscardRequested => {
+                    Some(EventProcessResult::DeleteRequested {
+                        id: JournalId::new(self.id),
+                    })
+                }
             })
     }
 
@@ -736,6 +741,30 @@ mod tests {
         let result = component.process_event(ctrl_s_event());
 
         assert!(matches!(result, Some(EventProcessResult::Handled)));
+    }
+
+    #[test]
+    fn d_on_a_detail_row_and_a_notes_row_requests_deletion_with_the_journal_id() {
+        let mut store = fixture_store();
+        let journal = create_journal(1, one_detail(), notes());
+        let mut component = component_with_update(&mut store, &journal, WIDE_WIDTH);
+
+        for (row, focus_event) in [
+            ("detail", FocusEvent::CursorEnteredFromAbove { x: 0 }),
+            ("notes", FocusEvent::CursorEnteredFromBelow { x: 0 }),
+        ] {
+            component.focus_event(focus_event);
+
+            let result = component.process_event(key_event(KeyCode::Char('d')));
+
+            assert!(
+                matches!(
+                    result,
+                    Some(EventProcessResult::DeleteRequested { id }) if id == JournalId::new(1)
+                ),
+                "{row}"
+            );
+        }
     }
 
     #[test]
