@@ -32,6 +32,7 @@ value-no = No
 button-cancel = Cancel
 button-continue = Continue
 button-delete = Delete
+button-discard = Discard
 add-file = + Add file
 
 ## Issue
@@ -177,6 +178,8 @@ journal-delete-title = Delete comment
 journal-delete-message = Delete this comment?
 journal-delete-message-with-details = Delete only the comment? The change history will remain.
 journal-delete-unsaved-edit = Your unsaved edit will also be discarded.
+journal-discard-title = Discard draft
+journal-discard-message = Discard this draft?
 journal-delete-hint = h/l: move / Enter: select / Esc: cancel
 
 ## Toasts

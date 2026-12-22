@@ -32,6 +32,7 @@ value-no = いいえ
 button-cancel = キャンセル
 button-continue = 続行
 button-delete = 削除
+button-discard = 破棄
 add-file = ＋ ファイルを追加
 
 ## Issue
@@ -177,6 +178,8 @@ journal-delete-title = コメントの削除
 journal-delete-message = このコメントを削除しますか？
 journal-delete-message-with-details = コメントだけを削除しますか？変更履歴は残ります。
 journal-delete-unsaved-edit = 未保存の編集も破棄されます。
+journal-discard-title = 下書きの破棄
+journal-discard-message = この下書きを破棄しますか？
 journal-delete-hint = h/l: 移動 / Enter: 決定 / Esc: 取消
 
 ## Toasts

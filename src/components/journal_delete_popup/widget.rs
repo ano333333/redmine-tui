@@ -16,8 +16,15 @@ pub enum JournalDeleteButton {
     Delete,
 }
 
+/// 削除する対象によって変わる文言。
+pub struct JournalDeletePopupTexts {
+    pub title: String,
+    pub message: String,
+    pub confirm_label: String,
+}
+
 pub struct JournalDeletePopupWidget {
-    message: String,
+    texts: JournalDeletePopupTexts,
     focused_button: JournalDeleteButton,
 }
 
@@ -30,9 +37,9 @@ struct ContentAreas {
 }
 
 impl JournalDeletePopupWidget {
-    pub fn new(message: String, focused_button: JournalDeleteButton) -> Self {
+    pub fn new(texts: JournalDeletePopupTexts, focused_button: JournalDeleteButton) -> Self {
         Self {
-            message,
+            texts,
             focused_button,
         }
     }
@@ -84,7 +91,7 @@ impl JournalDeletePopupWidget {
             Constraint::Fill(1),
             Constraint::Length(button_width(&tr!("button-cancel"))),
             Constraint::Length(1),
-            Constraint::Length(button_width(&tr!("button-delete"))),
+            Constraint::Length(button_width(&self.texts.confirm_label)),
         ])
         .areas(buttons);
         ContentAreas {
@@ -100,7 +107,7 @@ impl JournalDeletePopupWidget {
     }
 
     fn message_paragraph(&self) -> Paragraph<'_> {
-        Paragraph::new(self.message.as_str()).wrap(Wrap { trim: true })
+        Paragraph::new(self.texts.message.as_str()).wrap(Wrap { trim: true })
     }
 }
 
@@ -114,7 +121,7 @@ impl Widget for JournalDeletePopupWidget {
         Clear.render(popup_area, buf);
 
         let block = Block::bordered()
-            .title(format!(" {} ", tr!("journal-delete-title")))
+            .title(format!(" {} ", self.texts.title))
             .title_style(Style::default().fg(ACCENT).add_modifier(Modifier::BOLD))
             .border_style(Style::default().fg(TIMELINE_FG));
         let areas = self.content_areas(block.inner(popup_area));
@@ -128,7 +135,7 @@ impl Widget for JournalDeletePopupWidget {
             self.focused_button == JournalDeleteButton::Cancel,
         );
         render_button(
-            tr!("button-delete"),
+            self.texts.confirm_label,
             areas.delete,
             buf,
             self.focused_button == JournalDeleteButton::Delete,
@@ -174,6 +181,14 @@ mod tests {
     const FULL_WIDTH_MESSAGE: &str =
         "コメントだけを削除しますか？変更履歴は残ります。\n未保存の編集も破棄されます。";
 
+    fn texts(message: &str) -> JournalDeletePopupTexts {
+        JournalDeletePopupTexts {
+            title: "Delete comment".to_string(),
+            message: message.to_string(),
+            confirm_label: "Delete".to_string(),
+        }
+    }
+
     fn render(widget: JournalDeletePopupWidget, area: Rect) -> Buffer {
         let mut buffer = Buffer::empty(area);
         widget.render(area, &mut buffer);
@@ -186,7 +201,7 @@ mod tests {
             "journal_delete_popup_delete_focus",
             80,
             10,
-            JournalDeletePopupWidget::new("message".to_string(), JournalDeleteButton::Delete),
+            JournalDeletePopupWidget::new(texts("message"), JournalDeleteButton::Delete),
         );
     }
 
@@ -196,19 +211,14 @@ mod tests {
             "journal_delete_popup_narrow_full_width",
             30,
             14,
-            JournalDeletePopupWidget::new(
-                FULL_WIDTH_MESSAGE.to_string(),
-                JournalDeleteButton::Cancel,
-            ),
+            JournalDeletePopupWidget::new(texts(FULL_WIDTH_MESSAGE), JournalDeleteButton::Cancel),
         );
     }
 
     #[test]
     fn buttons_stay_visible_when_the_message_does_not_fit() {
-        let widget = JournalDeletePopupWidget::new(
-            FULL_WIDTH_MESSAGE.to_string(),
-            JournalDeleteButton::Cancel,
-        );
+        let widget =
+            JournalDeletePopupWidget::new(texts(FULL_WIDTH_MESSAGE), JournalDeleteButton::Cancel);
 
         // 枠2行、説明文1行、ボタン3行だけが収まる高さ。
         let buffer = render(widget, Rect::new(0, 0, 30, 6));
@@ -220,9 +230,8 @@ mod tests {
     #[test]
     fn cursor_is_on_the_focused_button() {
         let area = Rect::new(0, 0, 30, 10);
-        let position = |button| {
-            JournalDeletePopupWidget::new("message".to_string(), button).cursor_position(area)
-        };
+        let position =
+            |button| JournalDeletePopupWidget::new(texts("message"), button).cursor_position(area);
 
         assert_eq!(
             position(JournalDeleteButton::Cancel),
@@ -236,8 +245,7 @@ mod tests {
 
     #[test]
     fn cursor_is_hidden_when_the_buttons_do_not_fit() {
-        let widget =
-            JournalDeletePopupWidget::new("message".to_string(), JournalDeleteButton::Cancel);
+        let widget = JournalDeletePopupWidget::new(texts("message"), JournalDeleteButton::Cancel);
 
         assert_eq!(widget.cursor_position(Rect::new(0, 0, 30, 4)), None);
     }

@@ -34,6 +34,10 @@ pub enum JournalAction {
     ///
     /// 対象が未登録の場合、またはUploading以外の状態の場合はpanicする。
     FailLocalUpload { issue_id: IssueId, message: String },
+    /// Local Journalを投稿せずに破棄する。
+    ///
+    /// 対象が未登録の場合、またはupload中の場合はpanicする。
+    DiscardLocal { issue_id: IssueId },
     /// Remote Journalのnotes編集結果を状態へ反映する。
     ///
     /// 対象が未登録の場合、またはupload中か削除中の場合はpanicする。
@@ -233,6 +237,7 @@ impl JournalAction {
             | JournalAction::EditLocalNotes { issue_id, .. }
             | JournalAction::StartLocalUpload { issue_id }
             | JournalAction::FailLocalUpload { issue_id, .. }
+            | JournalAction::DiscardLocal { issue_id }
             | JournalAction::EditRemoteNotes { issue_id, .. }
             | JournalAction::StartRemoteUpload { issue_id, .. }
             | JournalAction::FailRemoteUpload { issue_id, .. }
@@ -601,6 +606,14 @@ impl IssueJournalStates {
                         );
                     }
                 }
+            }
+            JournalAction::DiscardLocal { issue_id } => {
+                if matches!(self.local_mut(issue_id).state, LocalJournalState::Uploading) {
+                    panic!(
+                        "cannot discard local journal of issue {issue_id} while it is uploading"
+                    );
+                }
+                self.local = None;
             }
             JournalAction::EditRemoteNotes {
                 issue_id,

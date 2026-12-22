@@ -15,6 +15,7 @@ pub enum EventProcessResult {
     CursorLeavedFromAbove { x: u16 },
     EditRequested { notes: String },
     SaveRequested,
+    DiscardRequested,
     Handled,
 }
 
@@ -82,10 +83,13 @@ impl LocalJournalItemComponent {
             focus_state::EventProcessResult::SaveRequested if self.editable => {
                 Some(EventProcessResult::SaveRequested)
             }
+            focus_state::EventProcessResult::DiscardRequested if self.editable => {
+                Some(EventProcessResult::DiscardRequested)
+            }
             focus_state::EventProcessResult::Edit
             | focus_state::EventProcessResult::SaveRequested
+            | focus_state::EventProcessResult::DiscardRequested
             | focus_state::EventProcessResult::Handled => Some(EventProcessResult::Handled),
-            focus_state::EventProcessResult::DiscardRequested => None,
         }
     }
 
@@ -119,7 +123,7 @@ mod tests {
 
     use super::*;
     use crate::entities::LocalJournal;
-    use crate::stores::LocalJournalState;
+    use crate::stores::{JournalUploadFailure, LocalJournalState};
 
     fn key_event(code: KeyCode, modifiers: KeyModifiers) -> InputEvent {
         InputEvent::Key(KeyEvent::new(code, modifiers))
@@ -162,7 +166,39 @@ mod tests {
     }
 
     #[test]
-    fn process_event_e_and_ctrl_s_on_uploading_local_item_return_handled() {
+    fn d_on_an_empty_or_failed_local_only_item_requests_discarding() {
+        for (case, notes, failure) in [
+            ("empty", "", None),
+            (
+                "failed",
+                "local notes",
+                Some(JournalUploadFailure {
+                    message: "network error".to_string(),
+                }),
+            ),
+        ] {
+            let entry = LocalJournalEntry {
+                journal: LocalJournal {
+                    notes: notes.to_string(),
+                },
+                state: LocalJournalState::LocalOnly { failure },
+            };
+            let mut component = LocalJournalItemComponent::new();
+            component.update(&entry, 32);
+            component.focus_event(FocusEvent::CursorEnteredFromAbove { x: 0 });
+
+            assert!(
+                matches!(
+                    component.process_event(key_event(KeyCode::Char('d'), KeyModifiers::none())),
+                    Some(EventProcessResult::DiscardRequested)
+                ),
+                "{case}"
+            );
+        }
+    }
+
+    #[test]
+    fn process_event_e_ctrl_s_and_d_on_uploading_local_item_return_handled() {
         let entry = LocalJournalEntry {
             journal: LocalJournal {
                 notes: "local notes".to_string(),
@@ -179,6 +215,10 @@ mod tests {
         ));
         assert!(matches!(
             component.process_event(key_event(KeyCode::Char('s'), KeyModifiers::control())),
+            Some(EventProcessResult::Handled)
+        ));
+        assert!(matches!(
+            component.process_event(key_event(KeyCode::Char('d'), KeyModifiers::none())),
             Some(EventProcessResult::Handled)
         ));
     }

@@ -268,9 +268,7 @@ impl PopupComponent<'_> {
             }
             Self::IssuePropertyConflict(component) => component.process_event(event),
             Self::RemoteJournalConflict(component) => component.process_event(event),
-            Self::JournalDelete(component) => {
-                component.process_event(event, dispatcher.borrow().store())
-            }
+            Self::JournalDelete(component) => component.process_event(event, dispatcher),
         }
         .map(PopupResult::Request)
     }

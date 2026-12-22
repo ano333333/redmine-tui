@@ -42,6 +42,7 @@ pub enum EventProcessResult {
     },
     CreateLocalJournalRequested,
     SaveLocalJournalRequested,
+    DiscardLocalJournalRequested,
     EditDeletedJournalRequested {
         original_id: JournalId,
         notes: String,
@@ -157,6 +158,9 @@ impl JournalsListComponent {
                 }
                 LocalEventProcessResult::SaveRequested => {
                     return Some(EventProcessResult::SaveLocalJournalRequested);
+                }
+                LocalEventProcessResult::DiscardRequested => {
+                    return Some(EventProcessResult::DiscardLocalJournalRequested);
                 }
                 LocalEventProcessResult::Handled => return Some(EventProcessResult::Handled),
             },
@@ -1032,6 +1036,10 @@ mod tests {
 
         assert_eq!(component.focused_item, None);
         assert!(component.create_button_focused);
+        assert!(matches!(
+            component.process_event(key_event(KeyCode::Enter)),
+            Some(EventProcessResult::CreateLocalJournalRequested)
+        ));
     }
 
     #[test]
@@ -1266,18 +1274,16 @@ mod tests {
     }
 
     #[test]
-    fn d_is_ignored_on_the_local_item() {
+    fn d_on_the_focused_local_item_requests_discarding_it() {
         let mut store = store_with_loaded_issue();
         let mut component = list_with_deleted_items(&mut store);
         focus_create_button(&mut component);
         component.process_event(key_event(KeyCode::Char('k')));
-        assert_eq!(component.focused_item, Some(JournalItemIdentity::Local));
 
-        assert!(
-            component
-                .process_event(key_event(KeyCode::Char('d')))
-                .is_none()
-        );
+        assert!(matches!(
+            component.process_event(key_event(KeyCode::Char('d'))),
+            Some(EventProcessResult::DiscardLocalJournalRequested)
+        ));
     }
 
     #[test]

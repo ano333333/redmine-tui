@@ -1473,6 +1473,50 @@ fn complete_local_upload_without_fetch_panics_when_the_local_entry_is_local_only
     );
 }
 
+fn discard_local(store: &mut Store) {
+    apply(
+        store,
+        JournalAction::DiscardLocal {
+            issue_id: ISSUE_ID.into(),
+        },
+    );
+}
+
+#[test]
+fn discard_local_removes_the_draft_and_allows_creating_an_empty_one() {
+    let mut store = store_with(&[]);
+    create_local(&mut store);
+    apply(
+        &mut store,
+        JournalAction::EditLocalNotes {
+            issue_id: ISSUE_ID.into(),
+            notes: "local notes".to_string(),
+        },
+    );
+
+    discard_local(&mut store);
+
+    assert!(store.try_get_local_journal(ISSUE_ID).is_none());
+    create_local(&mut store);
+    assert_eq!(store.get_local_journal(ISSUE_ID).journal.notes, "");
+}
+
+#[test]
+#[should_panic(expected = "local journal is not registered for issue 1")]
+fn discard_local_panics_without_a_local_journal() {
+    discard_local(&mut store_with(&[]));
+}
+
+#[test]
+#[should_panic(expected = "cannot discard local journal of issue 1 while it is uploading")]
+fn discard_local_panics_while_it_is_uploading() {
+    let mut store = store_with(&[]);
+    create_local(&mut store);
+    start_local(&mut store);
+
+    discard_local(&mut store);
+}
+
 #[test]
 #[should_panic(expected = "local journal is not registered for issue 1")]
 fn get_local_journal_panics_for_an_issue_without_a_local_journal() {

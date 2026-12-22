@@ -183,6 +183,7 @@ enum Op {
     },
     StartLocalUpload(usize),
     FailLocalUpload(usize),
+    DiscardLocal(usize),
     CompleteLocalUpload {
         issue: usize,
         fetched: bool,
@@ -600,6 +601,12 @@ impl World {
             loaded(&|client| client.local.as_ref().is_some_and(|local| !local.uploading))
                 .into_iter()
                 .flat_map(|issue| (0..NOTES.len()).map(move |notes| Op::EditLocal { issue, notes }))
+                .collect(),
+        );
+        push(
+            loaded(&|client| client.local.as_ref().is_some_and(|local| !local.uploading))
+                .into_iter()
+                .map(Op::DiscardLocal)
                 .collect(),
         );
         push(
@@ -1141,6 +1148,15 @@ impl World {
                     JournalAction::FailLocalUpload {
                         issue_id: id(issue),
                         message: UPLOAD_FAILURE.to_string(),
+                    }
+                    .into(),
+                ]
+            }
+            Op::DiscardLocal(issue) => {
+                self.client_mut(issue).local = None;
+                vec![
+                    JournalAction::DiscardLocal {
+                        issue_id: id(issue),
                     }
                     .into(),
                 ]

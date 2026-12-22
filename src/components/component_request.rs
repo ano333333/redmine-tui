@@ -121,6 +121,8 @@ pub enum JournalDeleteTarget {
         has_details: bool,
         has_unsaved_edit: bool,
     },
+    /// 未投稿の下書き。
+    Local { issue_id: IssueId },
 }
 
 /// 開くpopupの種類と、その初期値・確定値の書き戻し先。

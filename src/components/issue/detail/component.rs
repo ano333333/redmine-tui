@@ -365,8 +365,8 @@ mod tests {
         assert_handled(result);
     }
 
-    #[test]
-    fn process_event_ctrl_s_on_local_journal_notes_requests_local_journal_upload() {
+    /// 下書きへfocusした画面。
+    fn component_focused_on_local_journal() -> (IssueDetailComponent, Rc<RefCell<Dispatcher>>) {
         let dispatcher = dispatcher_with_issue_and_journals();
         for action in [
             crate::stores::JournalAction::CreateLocal {
@@ -391,6 +391,12 @@ mod tests {
         }
         component.process_event(key_event(KeyCode::Char('k')), dispatcher.clone());
         component.update(dispatcher.clone(), dispatcher.borrow().store(), (80, 24));
+        (component, dispatcher)
+    }
+
+    #[test]
+    fn process_event_ctrl_s_on_local_journal_notes_requests_local_journal_upload() {
+        let (mut component, dispatcher) = component_focused_on_local_journal();
 
         let result = component.process_event(ctrl_s_event(), dispatcher.clone());
 
@@ -400,6 +406,20 @@ mod tests {
                 issue_id: IssueId::new(3)
             }
         );
+    }
+
+    #[test]
+    fn d_on_the_local_journal_opens_the_delete_popup_for_the_draft() {
+        let (mut component, dispatcher) = component_focused_on_local_journal();
+
+        let result = component.process_event(key_event(KeyCode::Char('d')), dispatcher);
+
+        assert!(matches!(
+            result,
+            Some(ComponentRequest::Popup(PopupRequest::JournalDelete(
+                JournalDeleteTarget::Local { issue_id }
+            ))) if issue_id == IssueId::new(3)
+        ));
     }
 
     #[test]
@@ -1252,6 +1272,11 @@ impl IssueDetailComponent {
                         return Some(ComponentRequest::Usecase(
                             UsecaseRequest::StartLocalJournalUpload { issue_id: self.id },
                         ));
+                    }
+                    Some(JournalsListEventProcessResult::DiscardLocalJournalRequested) => {
+                        return Some(ComponentRequest::Popup(PopupRequest::JournalDelete(
+                            JournalDeleteTarget::Local { issue_id: self.id },
+                        )));
                     }
                     Some(JournalsListEventProcessResult::Handled) => {
                         return Some(ComponentRequest::Handled);
