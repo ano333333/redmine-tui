@@ -69,7 +69,6 @@ pub enum UsecaseRequest {
         journal_id: JournalId,
         resolved_notes: String,
     },
-    #[cfg_attr(not(test), expect(dead_code, reason = "削除のUIが未実装のため"))]
     DeleteRemoteJournal {
         issue_id: IssueId,
         journal_id: JournalId,

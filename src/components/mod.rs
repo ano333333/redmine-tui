@@ -16,6 +16,7 @@ pub mod issue;
 #[allow(dead_code)]
 pub mod issue_property_conflict_popup;
 pub mod issue_select_popup;
+pub mod journal_delete_popup;
 pub mod number_input_popup;
 mod popup_markdown;
 mod property_options;
@@ -28,6 +29,7 @@ pub mod toast_list;
 pub use app::AppComponent;
 pub use component_request::{
     ComponentRequest, DraftSelection, EditorIntent, EditorTarget, IssueSelection,
-    NavigationRequest, PopupRequest, PopupResponse, SelectionTarget, ToastRequest,
+    JournalDeleteTarget, NavigationRequest, PopupRequest, PopupResponse, SelectionTarget,
+    ToastRequest,
 };
 pub use request_sink::RequestSink;

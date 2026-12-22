@@ -207,6 +207,23 @@ impl IssueStore {
             .is_some_and(|loaded| loaded.journal_states.has_uploading())
     }
 
+    pub(in crate::stores) fn can_delete_remote_journal(
+        &self,
+        issue_id: impl Into<IssueId>,
+        journal_id: impl Into<JournalId>,
+    ) -> bool {
+        let issue_id = issue_id.into();
+        let Some(loaded) = self.try_get_loaded(issue_id) else {
+            return false;
+        };
+        matches!(
+            loaded.journal_states.remote_state(journal_id.into()),
+            Some(RemoteJournalState::Synced | RemoteJournalState::Edited { .. })
+        ) && !matches!(self.entries.get(&issue_id), Some(IssueEntry::Uploading(_)))
+            && !loaded.journal_states.has_uploading()
+            && !self.attachment_uploads.contains_key(&issue_id)
+    }
+
     pub(in crate::stores) fn try_get_remote_journal_upload_conflict(
         &self,
         issue_id: impl Into<IssueId>,

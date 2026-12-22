@@ -31,6 +31,7 @@ value-yes = Yes
 value-no = No
 button-cancel = Cancel
 button-continue = Continue
+button-delete = Delete
 add-file = + Add file
 
 ## Issue
@@ -169,6 +170,14 @@ journal-conflict-title = Journal conflict
 journal-conflict-message = The journal notes conflict with the server. Choose which to keep.
 journal-conflict-local = LOCAL · Your changes
 journal-conflict-remote = REMOTE · Server changes
+
+## Journal delete popup
+
+journal-delete-title = Delete comment
+journal-delete-message = Delete this comment?
+journal-delete-message-with-details = Delete only the comment? The change history will remain.
+journal-delete-unsaved-edit = Your unsaved edit will also be discarded.
+journal-delete-hint = h/l: move / Enter: select / Esc: cancel
 
 ## Toasts
 

@@ -1,4 +1,6 @@
-use super::{Action, IssueAction, IssueState, JournalAction, JournalFetchedAction, Store};
+use super::{
+    Action, AttachmentAction, IssueAction, IssueState, JournalAction, JournalFetchedAction, Store,
+};
 use crate::entities::{IssueAggregate, IssueChild, Journal};
 use crate::stores::journal_state::{
     DeletedJournalEntry, DeletedJournalState, JournalUploadFailure, LocalJournalState,
@@ -1860,6 +1862,76 @@ fn has_uploading_journal_detects_a_deleting_journal() {
     let store = deleting_store(&[10], 10);
 
     assert!(store.has_uploading_journal(ISSUE_ID));
+}
+
+#[test]
+fn synced_and_edited_journals_can_be_deleted() {
+    let store = edited_store(&[10, 11], 11);
+
+    assert!(store.can_delete_remote_journal(ISSUE_ID, 10));
+    assert!(store.can_delete_remote_journal(ISSUE_ID, 11));
+}
+
+#[test]
+fn a_missing_journal_cannot_be_deleted() {
+    let store = store_with(&[10]);
+
+    assert!(!store.can_delete_remote_journal(ISSUE_ID, 99));
+    assert!(!store.can_delete_remote_journal(OTHER_ISSUE_ID, 10));
+}
+
+#[test]
+fn no_journal_can_be_deleted_while_a_journal_of_the_issue_is_being_saved() {
+    let mut local_uploading = store_with(&[10, 11]);
+    create_local(&mut local_uploading);
+    start_local(&mut local_uploading);
+
+    for (state, store) in [
+        ("uploading", uploading_store(&[10, 11], 10)),
+        ("conflicted", conflicted_store(&[10, 11], 10)),
+        ("deleting", deleting_store(&[10, 11], 10)),
+        ("local uploading", local_uploading),
+    ] {
+        assert!(!store.can_delete_remote_journal(ISSUE_ID, 10), "{state}");
+        assert!(!store.can_delete_remote_journal(ISSUE_ID, 11), "{state}");
+    }
+}
+
+#[test]
+fn no_journal_can_be_deleted_while_the_issue_is_uploading() {
+    let mut store = store_with(&[10]);
+    apply(
+        &mut store,
+        IssueAction::UpdateDescription {
+            id: ISSUE_ID.into(),
+            body: "local body".to_string(),
+        },
+    );
+    assert!(store.can_delete_remote_journal(ISSUE_ID, 10));
+
+    apply(
+        &mut store,
+        IssueAction::StartUpload {
+            id: ISSUE_ID.into(),
+        },
+    );
+
+    assert!(!store.can_delete_remote_journal(ISSUE_ID, 10));
+}
+
+#[test]
+fn no_journal_can_be_deleted_while_an_attachment_is_uploading() {
+    let mut store = store_with(&[10]);
+
+    apply(
+        &mut store,
+        AttachmentAction::StartUpload {
+            issue_id: ISSUE_ID.into(),
+            filename: "sample.png".to_string(),
+        },
+    );
+
+    assert!(!store.can_delete_remote_journal(ISSUE_ID, 10));
 }
 
 #[test]

@@ -10,6 +10,7 @@ use crate::components::issue::IssueComponent;
 use crate::components::issue::NewIssueComponent;
 use crate::components::issue_property_conflict_popup::IssuePropertyConflictComponent;
 use crate::components::issue_select_popup::component::IssueSelectPopupComponent;
+use crate::components::journal_delete_popup::JournalDeletePopupComponent;
 use crate::components::remote_journal_conflict_popup::RemoteJournalConflictComponent;
 use crate::components::{
     ComponentRequest, EditorIntent, EditorTarget, NavigationRequest, RequestSink, ToastRequest,
@@ -41,6 +42,7 @@ enum PopupComponent<'a> {
     IssueSelect(IssueSelectPopupComponent),
     IssuePropertyConflict(IssuePropertyConflictComponent),
     RemoteJournalConflict(RemoteJournalConflictComponent),
+    JournalDelete(JournalDeletePopupComponent),
 }
 
 pub struct AppComponent<'a> {
@@ -289,6 +291,7 @@ impl<'a> AppComponent<'a> {
                 PopupComponent::IssueSelect(_) => None,
                 PopupComponent::IssuePropertyConflict(component) => component.cursor_position(area),
                 PopupComponent::RemoteJournalConflict(component) => component.cursor_position(area),
+                PopupComponent::JournalDelete(component) => component.cursor_position(area),
             }
         } else {
             self.main_component
@@ -1677,6 +1680,39 @@ mod tests {
                 issue_id: 3.into(),
                 filename: "a.png".to_string(),
                 path: std::path::PathBuf::from("/tmp/a.png"),
+            }]
+        );
+    }
+
+    #[test]
+    fn confirming_a_journal_deletion_requests_it_and_closes_the_popup() {
+        use crate::components::{JournalDeleteTarget, PopupRequest};
+
+        let mut sink = RequestSink::default();
+        let dispatcher = loaded_dispatcher_with_journals();
+        let mut app = AppComponent::new(
+            dispatcher.clone(),
+            Some(3.into()),
+            CursorRendering::Terminal,
+            &mut sink,
+        );
+        sink.take_usecases();
+        app.push_popup(PopupRequest::JournalDelete(JournalDeleteTarget::Remote {
+            issue_id: 3.into(),
+            journal_id: 1.into(),
+            has_details: true,
+            has_unsaved_edit: false,
+        }));
+        for code in [KeyCode::Char('l'), KeyCode::Enter] {
+            app.handle_key_event(key_event(code), dispatcher.clone(), &mut sink);
+        }
+
+        assert!(app.popup_components.is_empty());
+        assert_eq!(
+            sink.take_usecases(),
+            vec![UsecaseRequest::DeleteRemoteJournal {
+                issue_id: 3.into(),
+                journal_id: 1.into(),
             }]
         );
     }

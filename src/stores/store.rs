@@ -286,6 +286,18 @@ impl Store {
         self.issue_store.has_uploading_journal(issue_id)
     }
 
+    /// `StartRemoteDeletion`の事前条件を満たすかを返す。
+    ///
+    /// 対象が未登録の場合は`false`を返す。
+    pub fn can_delete_remote_journal(
+        &self,
+        issue_id: impl Into<IssueId>,
+        journal_id: impl Into<JournalId>,
+    ) -> bool {
+        self.issue_store
+            .can_delete_remote_journal(issue_id, journal_id)
+    }
+
     pub fn try_get_attachment_upload(
         &self,
         issue_id: impl Into<IssueId>,

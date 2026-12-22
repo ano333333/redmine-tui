@@ -31,6 +31,7 @@ value-yes = はい
 value-no = いいえ
 button-cancel = キャンセル
 button-continue = 続行
+button-delete = 削除
 add-file = ＋ ファイルを追加
 
 ## Issue
@@ -169,6 +170,14 @@ journal-conflict-title = Journalの競合
 journal-conflict-message = Journal本文が競合しています。採用する方を選択してください。
 journal-conflict-local = LOCAL · あなたの変更
 journal-conflict-remote = REMOTE · サーバーの変更
+
+## Journal delete popup
+
+journal-delete-title = コメントの削除
+journal-delete-message = このコメントを削除しますか？
+journal-delete-message-with-details = コメントだけを削除しますか？変更履歴は残ります。
+journal-delete-unsaved-edit = 未保存の編集も破棄されます。
+journal-delete-hint = h/l: 移動 / Enter: 決定 / Esc: 取消
 
 ## Toasts
 
