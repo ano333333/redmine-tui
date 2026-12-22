@@ -1,16 +1,48 @@
+use ratatui::layout::Position;
+
+use crate::platform::input::InputEvent;
 use crate::stores::Store;
 use crate::vos::IssueId;
 
 use super::super::custom_field_display::{custom_field_name, format_custom_value};
+use super::super::field_grid::focus_state::{EventProcessResult, FieldGridFocusState, FocusEvent};
+use super::super::field_grid::widget::is_two_column;
 use super::widget::{CustomFieldEntry, CustomFieldsWidget};
 
 pub struct CustomFieldsComponent {
     id: IssueId,
+    focus_state: FieldGridFocusState,
 }
 
 impl CustomFieldsComponent {
     pub fn new(id: impl Into<IssueId>) -> Self {
-        Self { id: id.into() }
+        Self {
+            id: id.into(),
+            focus_state: FieldGridFocusState::new(0),
+        }
+    }
+
+    pub fn process_event(&mut self, event: InputEvent) -> Option<EventProcessResult> {
+        self.focus_state.process_event(event)
+    }
+
+    pub fn focus_event(&mut self, event: FocusEvent) {
+        self.focus_state.focus_event(event);
+    }
+
+    pub fn update(&mut self, store: &Store, width: u16) {
+        let (issue, _) = store.get_issue(self.id);
+        self.focus_state
+            .update(issue.custom_values().len(), is_two_column(width));
+    }
+
+    /// 最後の`update`の時点で、focusを受け取れるフィールドがあるかを返す。
+    pub fn has_fields(&self) -> bool {
+        self.focus_state.has_fields()
+    }
+
+    pub fn get_cursor_position(&self, width: u16) -> Position {
+        self.focus_state.get_cursor_position(width)
     }
 
     pub fn line_count(&self, store: &Store, width: u16) -> u16 {
@@ -27,7 +59,7 @@ impl CustomFieldsComponent {
                 value: format_custom_value(store, custom_value.id, &custom_value.value),
             })
             .collect();
-        CustomFieldsWidget::new(fields)
+        CustomFieldsWidget::new(fields, self.focus_state.focused_index())
     }
 }
 
@@ -37,6 +69,7 @@ mod tests {
     use crate::entities::{
         CustomField, CustomFieldFormat, CustomFieldPossibleValue, CustomValue, IssueCustomValue,
     };
+    use crate::platform::input::{KeyCode, KeyEvent, KeyModifiers};
     use crate::stores::Action;
     use crate::test_support::{
         load_issue, render_snapshot, sample_open_child_issue, sync_sample_masters,
@@ -107,9 +140,8 @@ mod tests {
         store
     }
 
-    #[test]
-    fn snapshot_values_are_resolved_with_definitions_and_masters() {
-        let store = store_with_custom_values(vec![
+    fn store_with_six_fields() -> Store {
+        store_with_custom_values(vec![
             value(
                 1,
                 CustomValue::Multiple(vec!["1001".to_string(), "1002".to_string()]),
@@ -119,13 +151,46 @@ mod tests {
             value(4, single("2")),
             value(5, single("first line\nsecond line")),
             value(99, single("raw")),
-        ]);
+        ])
+    }
+
+    #[test]
+    fn snapshot_values_are_resolved_with_definitions_and_masters() {
+        let store = store_with_six_fields();
         let component = CustomFieldsComponent::new(ISSUE_ID);
 
         // 6フィールドを3行に畳み、余白1行。
         assert_eq!(component.line_count(&store, WIDTH), 4);
         render_snapshot(
             "custom_fields_component_resolved_values",
+            WIDTH,
+            4,
+            component.create_widget(&store),
+        );
+    }
+
+    #[test]
+    fn snapshot_focused_field_is_highlighted_with_the_cursor_on_its_value() {
+        let store = store_with_six_fields();
+        let mut component = CustomFieldsComponent::new(ISSUE_ID);
+        component.update(&store, WIDTH);
+        component.focus_event(FocusEvent::CursorEnteredFromAbove);
+
+        for key in ['j', 'l'] {
+            assert_eq!(
+                component.process_event(InputEvent::Key(KeyEvent::new(
+                    KeyCode::Char(key),
+                    KeyModifiers::none(),
+                ))),
+                Some(EventProcessResult::Handled)
+            );
+        }
+
+        // 幅80の本文78桁は、間の2桁を除いて38桁ずつに分かれる。
+        // 右カラムの値は、縦線2 + 38 + 2 + ラベル14 = 56桁目から始まる。
+        assert_eq!(component.get_cursor_position(WIDTH), Position::new(56, 1));
+        render_snapshot(
+            "custom_fields_component_focused_field",
             WIDTH,
             4,
             component.create_widget(&store),

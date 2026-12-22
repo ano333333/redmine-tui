@@ -24,7 +24,6 @@ pub struct FieldGridFocusState {
 }
 
 impl FieldGridFocusState {
-    /// focusを受け取るには、`field_count`が1以上でなければならない。
     pub fn new(field_count: usize) -> Self {
         Self {
             field_count,
@@ -33,8 +32,14 @@ impl FieldGridFocusState {
         }
     }
 
-    pub fn update(&mut self, is_two_column: bool) {
+    /// focus中の項目がなくなったときは最後の項目へ寄せ、項目が0件ならfocusを外す。
+    pub fn update(&mut self, field_count: usize, is_two_column: bool) {
+        self.field_count = field_count;
         self.is_two_column = is_two_column;
+        self.focused_index = self
+            .focused_index
+            .zip(field_count.checked_sub(1))
+            .map(|(index, last_index)| index.min(last_index));
     }
 
     pub fn process_event(&mut self, event: InputEvent) -> Option<EventProcessResult> {
@@ -65,12 +70,13 @@ impl FieldGridFocusState {
         Some(EventProcessResult::Handled)
     }
 
+    /// 項目が0件のときはfocusを受け取らない。
     pub fn focus_event(&mut self, event: FocusEvent) {
         self.focused_index = match event {
             FocusEvent::Unfocused => None,
-            FocusEvent::CursorEnteredFromAbove => Some(0),
+            FocusEvent::CursorEnteredFromAbove => self.has_fields().then_some(0),
             // 2カラム時は左カラムの最下行へ入る
-            FocusEvent::CursorEnteredFromBelow => Some(self.first_column_len() - 1),
+            FocusEvent::CursorEnteredFromBelow => self.first_column_len().checked_sub(1),
         };
     }
 
@@ -88,6 +94,10 @@ impl FieldGridFocusState {
 
     pub fn focused_index(&self) -> Option<usize> {
         self.focused_index
+    }
+
+    pub fn has_fields(&self) -> bool {
+        self.field_count > 0
     }
 
     fn first_column_len(&self) -> usize {
@@ -168,7 +178,7 @@ mod tests {
     fn entering_from_above_focuses_the_first_field() {
         for is_two_column in [false, true] {
             let mut state = FieldGridFocusState::new(15);
-            state.update(is_two_column);
+            state.update(15, is_two_column);
 
             state.focus_event(FocusEvent::CursorEnteredFromAbove);
 
@@ -187,7 +197,7 @@ mod tests {
             (1, true, 0),
         ] {
             let mut state = FieldGridFocusState::new(field_count);
-            state.update(is_two_column);
+            state.update(field_count, is_two_column);
 
             state.focus_event(FocusEvent::CursorEnteredFromBelow);
 
@@ -197,6 +207,50 @@ mod tests {
                 "{field_count} fields, two columns: {is_two_column}"
             );
         }
+    }
+
+    #[test]
+    fn entering_a_grid_without_fields_does_not_focus() {
+        for is_two_column in [false, true] {
+            let mut state = FieldGridFocusState::new(0);
+            state.update(0, is_two_column);
+
+            state.focus_event(FocusEvent::CursorEnteredFromAbove);
+            assert_eq!(state.focused_index(), None);
+
+            state.focus_event(FocusEvent::CursorEnteredFromBelow);
+            assert_eq!(state.focused_index(), None);
+        }
+    }
+
+    #[test]
+    fn update_keeps_focus_within_the_new_field_count() {
+        for (from, field_count, expected) in [
+            (4, 3, Some(2)),
+            (2, 3, Some(2)),
+            (4, 1, Some(0)),
+            (4, 8, Some(4)),
+            (4, 0, None),
+        ] {
+            let mut state = state(5, false, from);
+
+            state.update(field_count, false);
+
+            assert_eq!(
+                state.focused_index(),
+                expected,
+                "{from} of 5 fields, updated to {field_count}"
+            );
+        }
+    }
+
+    #[test]
+    fn update_does_not_focus_an_unfocused_grid() {
+        let mut state = FieldGridFocusState::new(0);
+
+        state.update(5, false);
+
+        assert_eq!(state.focused_index(), None);
     }
 
     #[test]

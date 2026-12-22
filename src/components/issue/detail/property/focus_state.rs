@@ -50,7 +50,7 @@ impl FocusState {
     }
 
     pub fn update(&mut self, is_two_column: bool) {
-        self.grid.update(is_two_column);
+        self.grid.update(self.rows.len(), is_two_column);
     }
 
     pub fn process_event(&mut self, event: InputEvent) -> Option<EventProcessResult> {

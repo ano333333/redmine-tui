@@ -23,9 +23,9 @@ pub struct CustomFieldsWidget {
 }
 
 impl CustomFieldsWidget {
-    pub fn new(fields: Vec<CustomFieldEntry>) -> Self {
+    pub fn new(fields: Vec<CustomFieldEntry>, focused_index: Option<usize>) -> Self {
         Self {
-            grid: FieldGridWidget::new(fields, None),
+            grid: FieldGridWidget::new(fields, focused_index),
         }
     }
 
@@ -108,7 +108,7 @@ mod tests {
 
     #[test]
     fn snapshot_fields_fill_the_left_column_first_in_two_columns() {
-        let widget = CustomFieldsWidget::new(five_fields());
+        let widget = CustomFieldsWidget::new(five_fields(), None);
 
         // 5フィールドを3行に畳み、末尾に余白1行。
         assert_eq!(widget.line_count(WIDE), 4);
@@ -117,7 +117,7 @@ mod tests {
 
     #[test]
     fn snapshot_fields_fall_back_to_one_column_on_narrow_width() {
-        let widget = CustomFieldsWidget::new(five_fields());
+        let widget = CustomFieldsWidget::new(five_fields(), None);
 
         // 5フィールド + 末尾の余白1行。
         assert_eq!(widget.line_count(NARROW), 6);
@@ -126,7 +126,8 @@ mod tests {
 
     #[test]
     fn snapshot_long_name_is_truncated_to_the_label_width() {
-        let widget = CustomFieldsWidget::new(vec![entry("Very long field name", Some("value"))]);
+        let widget =
+            CustomFieldsWidget::new(vec![entry("Very long field name", Some("value"))], None);
 
         render_snapshot("custom_fields_long_name", NARROW, 2, widget);
     }
@@ -137,10 +138,13 @@ mod tests {
 
     #[test]
     fn snapshot_long_full_width_name_keeps_values_visible_in_two_columns() {
-        let widget = CustomFieldsWidget::new(vec![
-            entry(LONG_FULL_WIDTH_NAME, Some("left value")),
-            entry(LONG_FULL_WIDTH_NAME, Some("right value")),
-        ]);
+        let widget = CustomFieldsWidget::new(
+            vec![
+                entry(LONG_FULL_WIDTH_NAME, Some("left value")),
+                entry(LONG_FULL_WIDTH_NAME, Some("right value")),
+            ],
+            None,
+        );
 
         render_snapshot(
             "custom_fields_long_full_width_name_two_columns",
@@ -152,7 +156,8 @@ mod tests {
 
     #[test]
     fn snapshot_long_full_width_name_keeps_the_value_visible_in_one_column() {
-        let widget = CustomFieldsWidget::new(vec![entry(LONG_FULL_WIDTH_NAME, Some("value"))]);
+        let widget =
+            CustomFieldsWidget::new(vec![entry(LONG_FULL_WIDTH_NAME, Some("value"))], None);
 
         render_snapshot(
             "custom_fields_long_full_width_name_one_column",
@@ -164,7 +169,8 @@ mod tests {
 
     #[test]
     fn snapshot_full_width_name_cut_with_a_spare_column_is_padded() {
-        let widget = CustomFieldsWidget::new(vec![entry("Aとても長い名前です", Some("value"))]);
+        let widget =
+            CustomFieldsWidget::new(vec![entry("Aとても長い名前です", Some("value"))], None);
 
         render_snapshot("custom_fields_full_width_name_padded", NARROW, 2, widget);
     }
@@ -172,7 +178,7 @@ mod tests {
     #[test]
     fn snapshot_narrow_non_ascii_name_is_not_truncated() {
         // `é`は非ASCIIだが1桁で表示されるので、7文字の名前は7桁でラベル幅に収まる。
-        let widget = CustomFieldsWidget::new(vec![entry("ééééééé", Some("value"))]);
+        let widget = CustomFieldsWidget::new(vec![entry("ééééééé", Some("value"))], None);
 
         render_snapshot("custom_fields_narrow_non_ascii_name", NARROW, 2, widget);
     }
@@ -193,21 +199,21 @@ mod tests {
 
     #[test]
     fn snapshot_long_values_are_truncated_in_two_columns() {
-        let widget = CustomFieldsWidget::new(long_value_fields());
+        let widget = CustomFieldsWidget::new(long_value_fields(), None);
 
         render_snapshot("custom_fields_long_values_two_columns", WIDE, 3, widget);
     }
 
     #[test]
     fn snapshot_long_values_are_truncated_in_one_column() {
-        let widget = CustomFieldsWidget::new(long_value_fields());
+        let widget = CustomFieldsWidget::new(long_value_fields(), None);
 
         render_snapshot("custom_fields_long_values_one_column", NARROW, 5, widget);
     }
 
     #[test]
     fn snapshot_one_column_for_the_value_shows_only_an_ellipsis() {
-        let widget = CustomFieldsWidget::new(vec![entry("Release", Some("v2.0"))]);
+        let widget = CustomFieldsWidget::new(vec![entry("Release", Some("v2.0"))], None);
 
         render_snapshot("custom_fields_one_cell_value", 17, 2, widget);
     }
