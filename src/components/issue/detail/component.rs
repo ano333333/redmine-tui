@@ -21,6 +21,7 @@ use super::children_list::ChildrenListComponent;
 use super::children_list::EventProcessResult as ChildrenListEventProcessResult;
 use super::children_list::FocusEvent as ChildrenListFocusEvent;
 use super::custom_fields::CustomFieldsComponent;
+use super::field_grid::focus_state::FocusEvent as FieldGridFocusEvent;
 use super::header::EventProcessResult as HeaderEventProcessResult;
 use super::header::FocusEvent as HeaderFocusEvent;
 use super::header::HeaderComponent;
@@ -29,7 +30,6 @@ use super::journals_list::FocusEvent as JournalsListFocusEvent;
 use super::journals_list::JournalsListComponent;
 use super::markdown_view::MarkdownImages;
 use super::property::EventProcessResult as PropertyEventProcessResult;
-use super::property::FocusEvent as PropertyFocusTransitionEvent;
 use super::property::{PropertyComponent, popup_request as property_popup_request};
 use super::{IssueDetailWidget, IssueDetailWidgetState};
 
@@ -940,7 +940,7 @@ impl IssueDetailComponent {
                         self.header.focus_event(HeaderFocusEvent::Unfocused);
                         self.focused_component = FocusedComponent::Property;
                         self.property
-                            .focus_event(PropertyFocusTransitionEvent::CursorEnteredFromAbove);
+                            .focus_event(FieldGridFocusEvent::CursorEnteredFromAbove);
                         return Some(ComponentRequest::Handled);
                     }
                     Some(HeaderEventProcessResult::OpenIssueRequested { id }) => {
@@ -960,16 +960,14 @@ impl IssueDetailComponent {
                 let result = self.property.process_event(event, dispatcher.clone());
                 match result {
                     Some(PropertyEventProcessResult::CursorLeavedFromAbove) => {
-                        self.property
-                            .focus_event(PropertyFocusTransitionEvent::Unfocused);
+                        self.property.focus_event(FieldGridFocusEvent::Unfocused);
                         self.focused_component = FocusedComponent::Header;
                         self.header
                             .focus_event(HeaderFocusEvent::CursorEnteredFromBelow);
                         return Some(ComponentRequest::Handled);
                     }
                     Some(PropertyEventProcessResult::CursorLeavedFromBelow) => {
-                        self.property
-                            .focus_event(PropertyFocusTransitionEvent::Unfocused);
+                        self.property.focus_event(FieldGridFocusEvent::Unfocused);
                         self.focused_component = FocusedComponent::Body;
                         self.body
                             .focus_event(BodyFocusEvent::CursorEnteredFromAbove);
@@ -1001,7 +999,7 @@ impl IssueDetailComponent {
                         self.body.focus_event(BodyFocusEvent::Unfocused);
                         self.focused_component = FocusedComponent::Property;
                         self.property
-                            .focus_event(PropertyFocusTransitionEvent::CursorEnteredFromBelow);
+                            .focus_event(FieldGridFocusEvent::CursorEnteredFromBelow);
                         return Some(ComponentRequest::Handled);
                     }
                     Some(BodyEventProcessResult::CursorLeavedFromBelow) => {

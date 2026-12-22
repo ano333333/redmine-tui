@@ -2,8 +2,9 @@ use std::borrow::Cow;
 use std::cell::RefCell;
 use std::rc::Rc;
 
+use super::super::field_grid::focus_state::FocusEvent;
 use super::super::field_grid::widget::is_two_column;
-use super::focus_state::{ComputedProperty, EventProcessResult, FocusEvent, FocusState};
+use super::focus_state::{ComputedProperty, EventProcessResult, FocusState};
 use super::row::{DETAIL_ROWS, PropertyRow};
 use super::widget::{PropertyValue, PropertyWidget};
 use ratatui::layout::Position;
@@ -103,7 +104,7 @@ impl PropertyComponent {
             issue,
             store,
             store.get_issue_status(issue.status_id()),
-            self.focus_state.focused_y(),
+            self.focus_state.focused_index(),
         )
     }
 
@@ -120,7 +121,7 @@ fn create_property_widget<'a>(
     issue: IssueView<'a>,
     store: &'a Store,
     issue_status: Option<&'a IssueStatus>,
-    focused_y: Option<u16>,
+    focused_index: Option<usize>,
 ) -> PropertyWidget<'a> {
     let author = store
         .get_user(issue.author_id())
@@ -194,7 +195,7 @@ fn create_property_widget<'a>(
         ),
         (PropertyRow::Category, PropertyValue::Text(Some(category))),
     ];
-    PropertyWidget::new(rows, focused_y)
+    PropertyWidget::new(rows, focused_index)
 }
 
 #[cfg(test)]

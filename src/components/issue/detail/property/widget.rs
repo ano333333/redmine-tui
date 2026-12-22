@@ -26,9 +26,9 @@ pub struct PropertyWidget<'a> {
 }
 
 impl<'a> PropertyWidget<'a> {
-    pub fn new(rows: Vec<(PropertyRow, PropertyValue<'a>)>, focused_y: Option<u16>) -> Self {
+    pub fn new(rows: Vec<(PropertyRow, PropertyValue<'a>)>, focused_index: Option<usize>) -> Self {
         Self {
-            grid: FieldGridWidget::new(rows, focused_y.map(usize::from)),
+            grid: FieldGridWidget::new(rows, focused_index),
         }
     }
 

@@ -18,6 +18,7 @@ use crate::components::issue::detail::attachments_list::widget::{
 use crate::components::issue::detail::body::{
     BodyComponent, EventProcessResult as BodyEventProcessResult, FocusEvent as BodyFocusEvent,
 };
+use crate::components::issue::detail::field_grid::focus_state::FocusEvent as FieldGridFocusEvent;
 use crate::components::issue::detail::field_grid::widget::is_two_column;
 use crate::components::issue::detail::header::component::parent_issue;
 use crate::components::issue::detail::header::focus_state::{
@@ -28,8 +29,7 @@ use crate::components::issue::detail::header::widget::{HeaderBadge, HeaderWidget
 use crate::components::issue::detail::markdown_view::MarkdownImages;
 use crate::components::issue::detail::property::PropertyRow;
 use crate::components::issue::detail::property::focus_state::{
-    EventProcessResult as PropertyEventProcessResult, FocusEvent as PropertyFocusEvent,
-    FocusState as PropertyFocusState,
+    EventProcessResult as PropertyEventProcessResult, FocusState as PropertyFocusState,
 };
 use crate::components::issue::detail::property::row::DRAFT_ROWS;
 use crate::components::issue::detail::property::widget::{PropertyValue, PropertyWidget};
@@ -194,7 +194,7 @@ impl NewIssueComponent {
                     self.header.focus_event(HeaderFocusEvent::Unfocused);
                     self.focused_component = FocusedComponent::Property;
                     self.property
-                        .focus_event(PropertyFocusEvent::CursorEnteredFromAbove);
+                        .focus_event(FieldGridFocusEvent::CursorEnteredFromAbove);
                     ComponentRequest::Handled
                 }
                 // 親を開くと下書きを失うため、押下を消費するだけにする
@@ -206,14 +206,14 @@ impl NewIssueComponent {
             },
             FocusedComponent::Property => match self.property.process_event(*event)? {
                 PropertyEventProcessResult::CursorLeavedFromAbove => {
-                    self.property.focus_event(PropertyFocusEvent::Unfocused);
+                    self.property.focus_event(FieldGridFocusEvent::Unfocused);
                     self.focused_component = FocusedComponent::Header;
                     self.header
                         .focus_event(HeaderFocusEvent::CursorEnteredFromBelow);
                     ComponentRequest::Handled
                 }
                 PropertyEventProcessResult::CursorLeavedFromBelow => {
-                    self.property.focus_event(PropertyFocusEvent::Unfocused);
+                    self.property.focus_event(FieldGridFocusEvent::Unfocused);
                     self.focused_component = FocusedComponent::Body;
                     self.body
                         .focus_event(BodyFocusEvent::CursorEnteredFromAbove);
@@ -231,7 +231,7 @@ impl NewIssueComponent {
                     self.body.focus_event(BodyFocusEvent::Unfocused);
                     self.focused_component = FocusedComponent::Property;
                     self.property
-                        .focus_event(PropertyFocusEvent::CursorEnteredFromBelow);
+                        .focus_event(FieldGridFocusEvent::CursorEnteredFromBelow);
                     ComponentRequest::Handled
                 }
                 BodyEventProcessResult::CursorLeavedFromBelow => {
@@ -502,7 +502,7 @@ impl NewIssueComponent {
                 .iter()
                 .map(|row| (*row, property_value(*row, draft, store)))
                 .collect(),
-            self.property.focused_y(),
+            self.property.focused_index(),
         )
     }
 }

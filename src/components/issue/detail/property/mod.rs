@@ -5,6 +5,6 @@ pub mod row;
 pub mod widget;
 
 pub use component::PropertyComponent;
-pub use focus_state::{EventProcessResult, FocusEvent};
+pub use focus_state::EventProcessResult;
 pub use popup::popup_request;
 pub use row::PropertyRow;
