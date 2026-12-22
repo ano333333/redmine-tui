@@ -44,14 +44,14 @@ impl JournalDeletePopupWidget {
         }
     }
 
-    /// ボタンが収まらない高さでは`None`を返す。
+    /// ボタンの枠の内側が残らない大きさでは`None`を返す。
     pub fn cursor_position(&self, area: Rect) -> Option<Position> {
         let areas = self.content_areas(Block::bordered().inner(self.popup_area(area)));
         let button = match self.focused_button {
             JournalDeleteButton::Cancel => areas.cancel,
             JournalDeleteButton::Delete => areas.delete,
         };
-        (button.height == BUTTON_HEIGHT).then_some(Position {
+        (button.height == BUTTON_HEIGHT && button.width > 2).then_some(Position {
             x: button.x + 1,
             y: button.y + 1,
         })
@@ -248,5 +248,6 @@ mod tests {
         let widget = JournalDeletePopupWidget::new(texts("message"), JournalDeleteButton::Cancel);
 
         assert_eq!(widget.cursor_position(Rect::new(0, 0, 30, 4)), None);
+        assert_eq!(widget.cursor_position(Rect::new(0, 0, 1, 10)), None);
     }
 }
