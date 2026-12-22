@@ -225,7 +225,7 @@ where
 }
 
 /// notesの保存に成功した後のRedmineの状態を、保存前に取得した`journals`へ反映する。
-fn apply_saved_notes(journals: &mut Vec<Journal>, journal_id: JournalId, notes: &str) {
+pub(super) fn apply_saved_notes(journals: &mut Vec<Journal>, journal_id: JournalId, notes: &str) {
     let index = journals
         .iter()
         .position(|journal| journal.id == journal_id)
@@ -240,7 +240,7 @@ fn apply_saved_notes(journals: &mut Vec<Journal>, journal_id: JournalId, notes: 
     }
 }
 
-fn mismatched_issue_message(requested: IssueId, returned: IssueId) -> String {
+pub(super) fn mismatched_issue_message(requested: IssueId, returned: IssueId) -> String {
     format!(
         "requested issue {} but Redmine returned issue {}",
         requested.get(),
@@ -384,7 +384,10 @@ pub(super) mod tests {
         assert!(result.is_err());
     }
 
-    fn dispatch_all(dispatcher: &Rc<RefCell<Dispatcher>>, actions: Vec<Action>) {
+    pub(in crate::usecases::redmine) fn dispatch_all(
+        dispatcher: &Rc<RefCell<Dispatcher>>,
+        actions: Vec<Action>,
+    ) {
         for action in actions {
             dispatcher.borrow_mut().dispatch(action);
         }
@@ -676,13 +679,16 @@ pub(super) mod tests {
         assert!(client.put_notes.lock().unwrap().is_empty());
     }
 
-    fn with_image(mut fetched: FetchedIssue, attachment_id: u32) -> FetchedIssue {
+    pub(in crate::usecases::redmine) fn with_image(
+        mut fetched: FetchedIssue,
+        attachment_id: u32,
+    ) -> FetchedIssue {
         fetched.aggregate.attachments =
             vec![sample_attachment(attachment_id, Some("image/png"), true)];
         fetched
     }
 
-    fn image_request(attachment_id: u32) -> UsecaseRequest {
+    pub(in crate::usecases::redmine) fn image_request(attachment_id: u32) -> UsecaseRequest {
         UsecaseRequest::DownloadAttachmentImage {
             attachment_id: AttachmentId::new(attachment_id),
             thumbnailable: true,

@@ -56,6 +56,19 @@ pub enum UsecaseFailure {
         journal_id: JournalId,
         reason: String,
     },
+    RemoteJournalDelete {
+        journal_id: JournalId,
+        reason: String,
+    },
+    /// 削除は成功し、確認の取得だけが失敗した。
+    RemoteJournalDeleteConfirm {
+        journal_id: JournalId,
+        reason: String,
+    },
+    /// 最後の取得の後にサーバーでnotesが変わっていたため、削除しなかった。
+    RemoteJournalDeleteAborted {
+        journal_id: JournalId,
+    },
     LocalJournalUpload {
         issue_id: IssueId,
         reason: String,

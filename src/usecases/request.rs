@@ -11,7 +11,7 @@ use crate::usecases::image::prepare_image;
 use crate::usecases::redmine::{
     cancel_issue_upload, cancel_remote_journal_upload, confirm_attachment_upload,
     confirm_issue_upload, continue_issue_upload, continue_remote_journal_upload, create_issue,
-    download_attachment_image, download_attachment_original, fetch_issue,
+    delete_remote_journal, download_attachment_image, download_attachment_original, fetch_issue,
     fetch_project_issues_page, put_attachment_upload, put_issue_upload,
     retry_issue_upload_confirmation, start_attachment_upload, start_deleted_journal_upload,
     start_issue_upload, start_local_journal_upload, start_remote_journal_upload,
@@ -68,6 +68,11 @@ pub enum UsecaseRequest {
         issue_id: IssueId,
         journal_id: JournalId,
         resolved_notes: String,
+    },
+    #[cfg_attr(not(test), expect(dead_code, reason = "削除のUIが未実装のため"))]
+    DeleteRemoteJournal {
+        issue_id: IssueId,
+        journal_id: JournalId,
     },
     StartLocalJournalUpload {
         issue_id: IssueId,
@@ -162,6 +167,10 @@ where
         } => {
             continue_remote_journal_upload(dispatcher, client, issue_id, journal_id, resolved_notes)
         }
+        UsecaseRequest::DeleteRemoteJournal {
+            issue_id,
+            journal_id,
+        } => delete_remote_journal(dispatcher, client, issue_id, journal_id),
         UsecaseRequest::StartLocalJournalUpload { issue_id } => {
             start_local_journal_upload(dispatcher, client, issue_id)
         }
@@ -649,6 +658,28 @@ mod tests {
         assert_eq!(
             *client.journal_notes.lock().unwrap(),
             vec!["resolved notes".to_string()]
+        );
+    }
+
+    #[test]
+    fn delete_remote_journal_starts_deleting() {
+        let dispatcher = dispatcher_with(issue_with_journal_notes("remote notes"), vec![]);
+
+        assert!(start(
+            UsecaseRequest::DeleteRemoteJournal {
+                issue_id: ISSUE_ID,
+                journal_id: JOURNAL_ID,
+            },
+            &dispatcher,
+        ));
+
+        assert_eq!(
+            *dispatcher
+                .borrow()
+                .store()
+                .get_remote_journal(ISSUE_ID, JOURNAL_ID)
+                .state,
+            RemoteJournalState::Deleting
         );
     }
 

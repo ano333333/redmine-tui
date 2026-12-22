@@ -76,7 +76,6 @@ pub enum JournalAction {
     ///
     /// 対象が未登録の場合、SyncedとEdited以外の状態の場合はpanicする。
     /// Issue属性、添付ファイル、同じIssueの別Journalがupload中の場合もpanicする。
-    #[cfg_attr(not(test), expect(dead_code, reason = "削除のUsecaseが未実装のため"))]
     StartRemoteDeletion {
         issue_id: IssueId,
         journal_id: JournalId,
@@ -84,7 +83,6 @@ pub enum JournalAction {
     /// 削除の失敗後、対象を最後の取得値のSyncedへ戻す。
     ///
     /// 対象が未登録の場合、またはDeleting以外の状態の場合はpanicする。
-    #[cfg_attr(not(test), expect(dead_code, reason = "削除のUsecaseが未実装のため"))]
     FailRemoteDeletion {
         issue_id: IssueId,
         journal_id: JournalId,
@@ -174,7 +172,6 @@ pub enum JournalFetchedAction {
     /// 取得結果に対象がなければ、退避せずに一覧から外す。
     /// Issueが取得済みでSyncedかEditedでない場合はpanicする。
     /// 対象が未登録の場合、またはDeleting以外の状態の場合もpanicする。
-    #[cfg_attr(not(test), expect(dead_code, reason = "削除のUsecaseが未実装のため"))]
     CompleteRemoteDeletion {
         journal_id: JournalId,
         issue: IssueAggregate,
@@ -185,7 +182,6 @@ pub enum JournalFetchedAction {
     /// 対象は取得値のSyncedにする。
     /// Issueが取得済みでSyncedかEditedでない場合はpanicする。
     /// 対象が未登録か、Deleting以外の状態か、取得結果にない場合もpanicする。
-    #[cfg_attr(not(test), expect(dead_code, reason = "削除のUsecaseが未実装のため"))]
     AbortRemoteDeletion {
         journal_id: JournalId,
         issue: IssueAggregate,
