@@ -88,6 +88,52 @@ fn issue_detail_shows_custom_fields() {
     );
 }
 
+// Scenario: Propertyの下端から下へ進むと、カスタムフィールドを1件ずつフォーカスできる
+#[test]
+fn custom_fields_are_focused_one_at_a_time_below_the_properties() {
+    // Given Issue 1の詳細で、Propertyの左列の最下行がフォーカスされている
+    reseed_redmine();
+    let mut ui = spawn_app();
+    ui.open_issue_at_startup(IssueRow::id(1), Move::Down);
+    ui.focus(PropertyField("Assignee"), Move::Down);
+
+    // When 下へ1歩進む
+    ui.step(Move::Down);
+
+    // Then カスタムフィールドの先頭がフォーカスされる
+    ui.expect(PropertyField("Reviewers")).to_be_focused();
+
+    // When 下へ1歩、右へ1歩進む
+    ui.step(Move::Down);
+    ui.step(Move::Right);
+
+    // Then 右列の2件目だけがフォーカスされる
+    ui.expect(PropertyField("Component")).to_be_focused();
+    // And RedmineのIssue 1は、カスタムフィールドを画面の左列、右列の順に持っている
+    let issue = redmine_get_json("/issues/1.json");
+    let names: Vec<_> = issue["issue"]["custom_fields"]
+        .as_array()
+        .expect("Issue 1 has custom fields")
+        .iter()
+        .map(|field| field["name"].clone())
+        .collect();
+    assert_eq!(
+        json!(names),
+        json!([
+            "Reviewers",
+            "Release",
+            "Severity",
+            "Labels",
+            "Deadline",
+            "Approved",
+            "Component",
+            "Story points",
+            "Memo",
+            "Build",
+        ])
+    );
+}
+
 // Scenario: Issueを開くと、履歴にカスタムフィールドの変更を表示する
 #[test]
 fn issue_history_shows_custom_field_changes() {
