@@ -70,6 +70,7 @@ The app is keyboard-driven. The focused panel handles input, and available actio
 | `e`       | Edit the focused field or text                       |
 | `y`       | Open the issue picker                                |
 | `Ctrl-S`  | Save the current issue or journal entry to Redmine   |
+| `d`       | Delete the focused journal entry or discard a draft  |
 | `Enter`   | Confirm a selection                                  |
 | `q`       | Quit from the main screen or close the focused popup |
 

@@ -22,7 +22,8 @@ pub use detail::{
 };
 pub use issue_select::{IssueRow, IssueSelectPopup, Preview, ProjectRow};
 pub use operations::{
-    Activate, Close, Dismiss, Edit, Move, NewIssue, OpenIssueSelect, Retry, UiOperations, Upload,
+    Activate, Close, Delete, Dismiss, Edit, Move, NewIssue, OpenIssueSelect, Retry, UiOperations,
+    Upload,
 };
 pub use popup::{Button, Popup, SelectOption, TextField};
 pub use text::Text;
