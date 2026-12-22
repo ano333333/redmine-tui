@@ -18,6 +18,7 @@ use crate::components::issue::detail::attachments_list::widget::{
 use crate::components::issue::detail::body::{
     BodyComponent, EventProcessResult as BodyEventProcessResult, FocusEvent as BodyFocusEvent,
 };
+use crate::components::issue::detail::field_grid::widget::is_two_column;
 use crate::components::issue::detail::header::component::parent_issue;
 use crate::components::issue::detail::header::focus_state::{
     EventProcessResult as HeaderEventProcessResult, FocusEvent as HeaderFocusEvent,
@@ -140,8 +141,7 @@ impl NewIssueComponent {
             .zip(header.parent_id_position(area.width));
         let header_height = header.line_count(area.width) as u16;
         self.header.update(title_position, parent);
-        self.property
-            .update(PropertyWidget::is_two_column(area.width));
+        self.property.update(is_two_column(area.width));
         self.body
             .update(&draft.description, area.width, &MarkdownImages::none());
         self.attachments_list

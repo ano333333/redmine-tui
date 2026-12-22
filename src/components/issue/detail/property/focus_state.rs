@@ -1,7 +1,7 @@
 use ratatui::layout::Position;
 
+use super::super::field_grid::widget::{VALUE_X, is_two_column, left_column_len, right_column_x};
 use super::row::PropertyRow;
-use super::widget::PropertyWidget;
 use crate::platform::input::{InputEvent, KeyCode};
 use crate::widgets::gutter::GUTTER_WIDTH;
 
@@ -87,9 +87,9 @@ impl FocusState {
         let index = self.focused_y.unwrap_or(0);
 
         // 左カラムの値は、縦線の字下げ分だけ右へずれる
-        let left_column_x = GUTTER_WIDTH + PropertyWidget::VALUE_X;
+        let left_column_x = GUTTER_WIDTH + VALUE_X;
 
-        if !PropertyWidget::is_two_column(width) {
+        if !is_two_column(width) {
             return Position {
                 x: left_column_x,
                 y: index,
@@ -105,7 +105,7 @@ impl FocusState {
         } else {
             Position {
                 // right_column_x は字下げを含んだ桁を返す
-                x: PropertyWidget::right_column_x(width) + PropertyWidget::VALUE_X,
+                x: right_column_x(width) + VALUE_X,
                 y: index - split_at,
             }
         }
@@ -121,7 +121,7 @@ impl FocusState {
 
     /// 2カラム表示で右カラムの先頭になる項目インデックス。
     fn right_column_first_line(&self) -> u16 {
-        PropertyWidget::left_column_len(self.rows.len()) as u16
+        left_column_len(self.rows.len()) as u16
     }
 
     fn action_from_event(&self, event: InputEvent) -> Option<Action> {
@@ -224,7 +224,7 @@ mod tests {
     /// 2カラムに畳まない幅。
     const NARROW_WIDTH: u16 = 40;
     /// 左カラムの値が始まる桁(縦線の字下げ + ラベル幅)。
-    const LEFT_COLUMN_VALUE_X: u16 = GUTTER_WIDTH + PropertyWidget::VALUE_X;
+    const LEFT_COLUMN_VALUE_X: u16 = GUTTER_WIDTH + VALUE_X;
     /// 2カラムに畳む幅。
     const WIDE_WIDTH: u16 = 100;
 
@@ -256,7 +256,7 @@ mod tests {
         assert_eq!(
             state.get_cursor_position(WIDE_WIDTH),
             Position {
-                x: PropertyWidget::right_column_x(WIDE_WIDTH) + PropertyWidget::VALUE_X,
+                x: right_column_x(WIDE_WIDTH) + VALUE_X,
                 y: 0,
             }
         );
