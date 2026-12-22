@@ -65,13 +65,14 @@ pub fn state_marker(state: &RemoteJournalState) -> String {
         RemoteJournalState::Uploading { .. } | RemoteJournalState::Conflicted { .. } => {
             tr!("journal-state-uploading")
         }
+        RemoteJournalState::Deleting => tr!("journal-state-deleting"),
     }
 }
 
-/// 同期済みなら取得時のnotes、編集済みまたはupload中なら未保存の編集結果を返す。
+/// 未保存の編集があればその結果、なければ取得時のnotesを返す。
 pub fn display_notes<'a>(journal_notes: &'a str, state: &'a RemoteJournalState) -> &'a str {
     match state {
-        RemoteJournalState::Synced => journal_notes,
+        RemoteJournalState::Synced | RemoteJournalState::Deleting => journal_notes,
         RemoteJournalState::Edited { diff, .. } => &diff.after,
         RemoteJournalState::Uploading { diff } | RemoteJournalState::Conflicted { diff, .. } => {
             &diff.after

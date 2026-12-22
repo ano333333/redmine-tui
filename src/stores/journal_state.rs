@@ -33,6 +33,8 @@ pub enum RemoteJournalState {
         diff: JournalNotesDiff,
         conflict: RemoteJournalUploadConflict,
     },
+    /// サーバーからの削除を待っている。編集や保存の可否では、upload中と同じに扱う。
+    Deleting,
 }
 
 /// Issueが保持するRemote Journal本体と、そのJournalに固有の編集・保存状態への参照。

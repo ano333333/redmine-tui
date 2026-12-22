@@ -278,7 +278,7 @@ impl Store {
         }
     }
 
-    /// 対象IssueのRemote Journal、Local Journal、退避したJournalのいずれかがupload中かを返す。
+    /// Remote・Local・退避したJournalのいずれかが、upload中か削除中かを返す。
     ///
     /// 取得済みでないIssue、およびJournalがすべて待機中のIssueでは`false`を返す。
     /// usecaseから同一Issue内のJournal upload排他を検査するために使用する。

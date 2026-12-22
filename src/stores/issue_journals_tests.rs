@@ -5,7 +5,9 @@ use crate::stores::journal_state::{
     RemoteJournalState, RemoteJournalUploadConflict,
 };
 use crate::test_support::{local_datetime, sample_issue_aggregate};
-use crate::vos::{EntityIdValue, IssueId, JournalId, JournalNotesDiff};
+use crate::vos::{
+    EntityIdValue, IssueId, JournalDetail, JournalDetailAttr, JournalId, JournalNotesDiff,
+};
 
 const ISSUE_ID: u32 = 1;
 const OTHER_ISSUE_ID: u32 = 2;
@@ -66,6 +68,16 @@ fn start_remote(store: &mut Store, journal_id: u32) {
     apply(
         store,
         JournalAction::StartRemoteUpload {
+            issue_id: ISSUE_ID.into(),
+            journal_id: journal_id.into(),
+        },
+    );
+}
+
+fn start_deletion(store: &mut Store, journal_id: u32) {
+    apply(
+        store,
+        JournalAction::StartRemoteDeletion {
             issue_id: ISSUE_ID.into(),
             journal_id: journal_id.into(),
         },
@@ -1783,4 +1795,390 @@ fn complete_deleted_upload_with_fetched_takes_in_the_issue_and_children_and_keep
     );
 
     assert_issue_taken_in_with_local_edits(&store);
+}
+
+/// 指定したJournalを削除し始めたStore。
+fn deleting_store(journal_ids: &[u32], deleting_id: u32) -> Store {
+    let mut store = store_with(journal_ids);
+    start_deletion(&mut store, deleting_id);
+    store
+}
+
+/// Journal 10を削除中で、Journal 11とIssue属性に編集があるStore。
+fn deleting_store_with_other_edits() -> Store {
+    let mut store = deleting_store(&[10, 11], 10);
+    edit_remote(&mut store, 11, "other edit");
+    store.consume_action(
+        IssueAction::UpdateDescription {
+            id: ISSUE_ID.into(),
+            body: "local body".to_string(),
+        }
+        .into(),
+    );
+    store
+}
+
+fn status_change() -> JournalDetail {
+    JournalDetail::Attr(JournalDetailAttr::StatusId {
+        old: 1.into(),
+        new: 2.into(),
+    })
+}
+
+fn fail_deletion(store: &mut Store, journal_id: u32) {
+    apply(
+        store,
+        JournalAction::FailRemoteDeletion {
+            issue_id: ISSUE_ID.into(),
+            journal_id: journal_id.into(),
+        },
+    );
+}
+
+#[test]
+fn start_remote_deletion_moves_a_synced_journal_to_deleting() {
+    let mut store = store_with(&[10]);
+
+    start_deletion(&mut store, 10);
+
+    assert_eq!(state(&store, 10), RemoteJournalState::Deleting);
+}
+
+#[test]
+fn start_remote_deletion_discards_the_unsent_edit() {
+    let mut store = edited_store(&[10], 10);
+
+    start_deletion(&mut store, 10);
+
+    let deleting = store.get_remote_journal(ISSUE_ID, 10);
+    assert_eq!(*deleting.state, RemoteJournalState::Deleting);
+    assert_eq!(deleting.journal.notes, "remote notes 10");
+}
+
+#[test]
+fn has_uploading_journal_detects_a_deleting_journal() {
+    let store = deleting_store(&[10], 10);
+
+    assert!(store.has_uploading_journal(ISSUE_ID));
+}
+
+#[test]
+fn fail_remote_deletion_returns_an_edited_journal_to_synced_with_the_fetched_notes() {
+    let mut store = edited_store(&[10], 10);
+    start_deletion(&mut store, 10);
+
+    fail_deletion(&mut store, 10);
+
+    let failed = store.get_remote_journal(ISSUE_ID, 10);
+    assert_eq!(*failed.state, RemoteJournalState::Synced);
+    assert_eq!(failed.journal.notes, "remote notes 10");
+}
+
+#[test]
+fn complete_remote_deletion_removes_the_missing_target_without_evacuating_it() {
+    let mut store = deleting_store_with_other_edits();
+
+    apply(
+        &mut store,
+        JournalFetchedAction::CompleteRemoteDeletion {
+            journal_id: 10.into(),
+            issue: server_issue(vec![journal(11), journal(12)]),
+            children: vec![child(2, "fetched child")],
+        },
+    );
+
+    assert_eq!(journal_ids(&store), vec![11, 12]);
+    assert!(deleted_journals(&store).is_empty());
+    assert!(!store.has_uploading_journal(ISSUE_ID));
+    assert_eq!(
+        state(&store, 11),
+        edited_state("remote notes 11", "other edit")
+    );
+    assert_issue_taken_in_with_local_edits(&store);
+}
+
+#[test]
+fn complete_remote_deletion_keeps_a_target_with_details_as_synced_with_empty_notes() {
+    let mut store = deleting_store(&[10], 10);
+
+    apply(
+        &mut store,
+        JournalFetchedAction::CompleteRemoteDeletion {
+            journal_id: 10.into(),
+            issue: issue_with_journals(
+                ISSUE_ID,
+                vec![Journal {
+                    details: vec![status_change()],
+                    ..journal_with_notes(10, "")
+                }],
+            ),
+            children: vec![],
+        },
+    );
+
+    let emptied = store.get_remote_journal(ISSUE_ID, 10);
+    assert_eq!(*emptied.state, RemoteJournalState::Synced);
+    assert_eq!(emptied.journal.notes, "");
+    assert_eq!(emptied.journal.details.len(), 1);
+    assert!(deleted_journals(&store).is_empty());
+}
+
+#[test]
+fn abort_remote_deletion_shows_the_fetched_notes_and_takes_in_the_rest() {
+    let mut store = deleting_store_with_other_edits();
+
+    apply(
+        &mut store,
+        JournalFetchedAction::AbortRemoteDeletion {
+            journal_id: 10.into(),
+            issue: server_issue(vec![journal_with_notes(10, "server notes"), journal(11)]),
+            children: vec![child(2, "fetched child")],
+        },
+    );
+
+    let aborted = store.get_remote_journal(ISSUE_ID, 10);
+    assert_eq!(*aborted.state, RemoteJournalState::Synced);
+    assert_eq!(aborted.journal.notes, "server notes");
+    assert_eq!(
+        state(&store, 11),
+        edited_state("remote notes 11", "other edit")
+    );
+    assert_issue_taken_in_with_local_edits(&store);
+}
+
+remote_action_panics! {
+    start_remote_deletion_panics_when_the_journal_is_uploading:
+        uploading_store(&[10], 10),
+        JournalAction::StartRemoteDeletion {
+            issue_id: ISSUE_ID.into(),
+            journal_id: 10.into(),
+        } => "cannot start remote journal deletion while it is uploading";
+    start_remote_deletion_panics_when_the_journal_is_conflicted:
+        conflicted_store(&[10], 10),
+        JournalAction::StartRemoteDeletion {
+            issue_id: ISSUE_ID.into(),
+            journal_id: 10.into(),
+        } => "cannot start remote journal deletion while it is conflicted";
+    start_remote_deletion_panics_when_the_journal_is_deleting:
+        deleting_store(&[10], 10),
+        JournalAction::StartRemoteDeletion {
+            issue_id: ISSUE_ID.into(),
+            journal_id: 10.into(),
+        } => "cannot start remote journal deletion while it is deleting";
+    start_remote_deletion_panics_when_the_journal_is_not_registered:
+        store_with(&[10]),
+        JournalAction::StartRemoteDeletion {
+            issue_id: ISSUE_ID.into(),
+            journal_id: 11.into(),
+        } => "remote journal 11 is not registered for issue 1";
+    start_remote_deletion_panics_when_another_remote_journal_is_uploading:
+        uploading_store(&[10, 11], 10),
+        JournalAction::StartRemoteDeletion {
+            issue_id: ISSUE_ID.into(),
+            journal_id: 11.into(),
+        } => "cannot start remote journal deletion while another journal of issue 1 is uploading";
+    start_remote_deletion_panics_when_another_remote_journal_is_conflicted:
+        conflicted_store(&[10, 11], 10),
+        JournalAction::StartRemoteDeletion {
+            issue_id: ISSUE_ID.into(),
+            journal_id: 11.into(),
+        } => "cannot start remote journal deletion while another journal of issue 1 is uploading";
+    start_remote_deletion_panics_when_another_remote_journal_is_deleting:
+        deleting_store(&[10, 11], 10),
+        JournalAction::StartRemoteDeletion {
+            issue_id: ISSUE_ID.into(),
+            journal_id: 11.into(),
+        } => "cannot start remote journal deletion while another journal of issue 1 is uploading";
+    start_remote_deletion_panics_when_the_local_journal_is_uploading:
+        {
+            let mut store = store_with(&[10]);
+            create_local(&mut store);
+            start_local(&mut store);
+            store
+        },
+        JournalAction::StartRemoteDeletion {
+            issue_id: ISSUE_ID.into(),
+            journal_id: 10.into(),
+        } => "cannot start remote journal deletion while another journal of issue 1 is uploading";
+    start_remote_deletion_panics_when_a_deleted_journal_is_uploading:
+        {
+            let mut store = store_with_deleted_10();
+            start_deleted(&mut store, 10);
+            store
+        },
+        JournalAction::StartRemoteDeletion {
+            issue_id: ISSUE_ID.into(),
+            journal_id: 11.into(),
+        } => "cannot start remote journal deletion while another journal of issue 1 is uploading";
+    start_remote_deletion_panics_while_the_issue_is_uploading:
+        uploading_issue_store(),
+        JournalAction::StartRemoteDeletion {
+            issue_id: ISSUE_ID.into(),
+            journal_id: 11.into(),
+        } => "cannot start remote journal deletion while issue 1 is uploading";
+    start_remote_upload_panics_when_another_remote_journal_is_deleting:
+        {
+            let mut store = deleting_store(&[10, 11], 10);
+            edit_remote(&mut store, 11, "edited notes");
+            store
+        },
+        JournalAction::StartRemoteUpload {
+            issue_id: ISSUE_ID.into(),
+            journal_id: 11.into(),
+        } => "cannot start remote journal upload while another journal of issue 1 is uploading";
+    start_remote_upload_panics_when_the_journal_is_deleting:
+        deleting_store(&[10], 10),
+        JournalAction::StartRemoteUpload {
+            issue_id: ISSUE_ID.into(),
+            journal_id: 10.into(),
+        } => "cannot start remote journal upload while it is deleting";
+    edit_remote_notes_panics_while_the_journal_is_deleting:
+        deleting_store(&[10], 10),
+        JournalAction::EditRemoteNotes {
+            issue_id: ISSUE_ID.into(),
+            journal_id: 10.into(),
+            notes: "late edit".to_string(),
+        } => "cannot edit remote journal 10 while it is deleting";
+    start_local_upload_panics_when_a_remote_journal_is_deleting:
+        {
+            let mut store = deleting_store(&[10], 10);
+            create_local(&mut store);
+            store
+        },
+        JournalAction::StartLocalUpload {
+            issue_id: ISSUE_ID.into(),
+        } => "cannot start local journal upload while another journal of issue 1 is uploading";
+    start_deleted_upload_panics_when_a_remote_journal_is_deleting:
+        {
+            let mut store = store_with_deleted_10();
+            start_deletion(&mut store, 11);
+            store
+        },
+        JournalAction::StartDeletedUpload {
+            issue_id: ISSUE_ID.into(),
+            original_id: 10.into(),
+        } => "cannot start deleted journal upload while another journal of issue 1 is uploading";
+    issue_upload_start_panics_while_a_journal_of_the_issue_is_deleting:
+        {
+            let mut store = deleting_store(&[10], 10);
+            edit_issue_description(&mut store);
+            store
+        },
+        IssueAction::StartUpload {
+            id: ISSUE_ID.into(),
+        } => "cannot start issue upload while a journal of issue 1 is uploading";
+    fail_remote_deletion_panics_when_the_journal_is_synced:
+        store_with(&[10, 11]),
+        JournalAction::FailRemoteDeletion {
+            issue_id: ISSUE_ID.into(),
+            journal_id: 10.into(),
+        } => "cannot fail remote journal 10 deletion while it is synced";
+    fail_remote_deletion_panics_when_the_journal_is_edited:
+        edited_store(&[10, 11], 10),
+        JournalAction::FailRemoteDeletion {
+            issue_id: ISSUE_ID.into(),
+            journal_id: 10.into(),
+        } => "cannot fail remote journal 10 deletion while it is edited";
+    fail_remote_deletion_panics_when_the_journal_is_uploading:
+        uploading_store(&[10, 11], 10),
+        JournalAction::FailRemoteDeletion {
+            issue_id: ISSUE_ID.into(),
+            journal_id: 10.into(),
+        } => "cannot fail remote journal 10 deletion while it is uploading";
+    fail_remote_deletion_panics_when_the_journal_is_conflicted:
+        conflicted_store(&[10, 11], 10),
+        JournalAction::FailRemoteDeletion {
+            issue_id: ISSUE_ID.into(),
+            journal_id: 10.into(),
+        } => "cannot fail remote journal 10 deletion while it is conflicted";
+    fail_remote_deletion_panics_when_the_journal_is_not_registered:
+        store_with(&[10]),
+        JournalAction::FailRemoteDeletion {
+            issue_id: ISSUE_ID.into(),
+            journal_id: 11.into(),
+        } => "remote journal 11 is not registered for issue 1";
+    complete_remote_deletion_panics_when_the_journal_is_synced:
+        store_with(&[10, 11]),
+        JournalFetchedAction::CompleteRemoteDeletion {
+            journal_id: 10.into(),
+            issue: issue_with_journals(ISSUE_ID, vec![journal(10), journal(11)]),
+            children: vec![],
+        } => "cannot complete remote journal 10 deletion while it is synced";
+    complete_remote_deletion_panics_when_the_journal_is_edited:
+        edited_store(&[10, 11], 10),
+        JournalFetchedAction::CompleteRemoteDeletion {
+            journal_id: 10.into(),
+            issue: issue_with_journals(ISSUE_ID, vec![journal(10), journal(11)]),
+            children: vec![],
+        } => "cannot complete remote journal 10 deletion while it is edited";
+    complete_remote_deletion_panics_when_the_journal_is_uploading:
+        uploading_store(&[10, 11], 10),
+        JournalFetchedAction::CompleteRemoteDeletion {
+            journal_id: 10.into(),
+            issue: issue_with_journals(ISSUE_ID, vec![journal(10), journal(11)]),
+            children: vec![],
+        } => "cannot complete remote journal 10 deletion while it is uploading";
+    complete_remote_deletion_panics_when_the_journal_is_conflicted:
+        conflicted_store(&[10, 11], 10),
+        JournalFetchedAction::CompleteRemoteDeletion {
+            journal_id: 10.into(),
+            issue: issue_with_journals(ISSUE_ID, vec![journal(10), journal(11)]),
+            children: vec![],
+        } => "cannot complete remote journal 10 deletion while it is conflicted";
+    complete_remote_deletion_panics_when_the_journal_is_not_registered:
+        store_with(&[10]),
+        JournalFetchedAction::CompleteRemoteDeletion {
+            journal_id: 11.into(),
+            issue: issue_with_journals(ISSUE_ID, vec![journal(10), journal(11)]),
+            children: vec![],
+        } => "remote journal 11 is not registered for issue 1";
+    abort_remote_deletion_panics_when_the_journal_is_synced:
+        store_with(&[10, 11]),
+        JournalFetchedAction::AbortRemoteDeletion {
+            journal_id: 10.into(),
+            issue: issue_with_journals(ISSUE_ID, vec![journal(10), journal(11)]),
+            children: vec![],
+        } => "cannot abort remote journal 10 deletion while it is synced";
+    abort_remote_deletion_panics_when_the_journal_is_edited:
+        edited_store(&[10, 11], 10),
+        JournalFetchedAction::AbortRemoteDeletion {
+            journal_id: 10.into(),
+            issue: issue_with_journals(ISSUE_ID, vec![journal(10), journal(11)]),
+            children: vec![],
+        } => "cannot abort remote journal 10 deletion while it is edited";
+    abort_remote_deletion_panics_when_the_journal_is_uploading:
+        uploading_store(&[10, 11], 10),
+        JournalFetchedAction::AbortRemoteDeletion {
+            journal_id: 10.into(),
+            issue: issue_with_journals(ISSUE_ID, vec![journal(10), journal(11)]),
+            children: vec![],
+        } => "cannot abort remote journal 10 deletion while it is uploading";
+    abort_remote_deletion_panics_when_the_journal_is_conflicted:
+        conflicted_store(&[10, 11], 10),
+        JournalFetchedAction::AbortRemoteDeletion {
+            journal_id: 10.into(),
+            issue: issue_with_journals(ISSUE_ID, vec![journal(10), journal(11)]),
+            children: vec![],
+        } => "cannot abort remote journal 10 deletion while it is conflicted";
+    abort_remote_deletion_panics_when_the_journal_is_not_registered:
+        store_with(&[10]),
+        JournalFetchedAction::AbortRemoteDeletion {
+            journal_id: 11.into(),
+            issue: issue_with_journals(ISSUE_ID, vec![journal(10), journal(11)]),
+            children: vec![],
+        } => "remote journal 11 is not registered for issue 1";
+    abort_remote_deletion_panics_when_the_fetched_issue_lacks_the_journal:
+        deleting_store(&[10], 10),
+        JournalFetchedAction::AbortRemoteDeletion {
+            journal_id: 10.into(),
+            issue: issue_with_journals(ISSUE_ID, vec![]),
+            children: vec![],
+        } => "fetched issue 1 does not contain journal 10";
+    complete_remote_upload_panics_when_the_journal_is_deleting:
+        deleting_store(&[10], 10),
+        JournalFetchedAction::CompleteRemoteUpload {
+            journal_id: 10.into(),
+            issue: issue_with_journals(ISSUE_ID, vec![journal(10)]),
+            children: vec![],
+        } => "cannot complete remote journal 10 upload while it is deleting";
 }

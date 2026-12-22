@@ -36,7 +36,7 @@ pub enum JournalAction {
     FailLocalUpload { issue_id: IssueId, message: String },
     /// Remote Journalのnotes編集結果を状態へ反映する。
     ///
-    /// 対象が未登録の場合、またはupload中の場合はpanicする。
+    /// 対象が未登録の場合、またはupload中か削除中の場合はpanicする。
     EditRemoteNotes {
         issue_id: IssueId,
         journal_id: JournalId,
@@ -69,6 +69,23 @@ pub enum JournalAction {
     ///
     /// 対象が未登録の場合、またはConflicted以外の状態の場合はpanicする。
     ResumeRemoteUpload {
+        issue_id: IssueId,
+        journal_id: JournalId,
+    },
+    /// Remote Journalの未送信の編集を破棄し、Deletingへ遷移する。
+    ///
+    /// 対象が未登録の場合、SyncedとEdited以外の状態の場合はpanicする。
+    /// Issue属性、添付ファイル、同じIssueの別Journalがupload中の場合もpanicする。
+    #[cfg_attr(not(test), expect(dead_code, reason = "削除のUsecaseが未実装のため"))]
+    StartRemoteDeletion {
+        issue_id: IssueId,
+        journal_id: JournalId,
+    },
+    /// 削除の失敗後、対象を最後の取得値のSyncedへ戻す。
+    ///
+    /// 対象が未登録の場合、またはDeleting以外の状態の場合はpanicする。
+    #[cfg_attr(not(test), expect(dead_code, reason = "削除のUsecaseが未実装のため"))]
+    FailRemoteDeletion {
         issue_id: IssueId,
         journal_id: JournalId,
     },
@@ -152,6 +169,28 @@ pub enum JournalFetchedAction {
         issue: IssueAggregate,
         children: Vec<IssueChild>,
     },
+    /// 削除の完了後、取得したIssueを取り込み、対象を取得値のSyncedにする。
+    ///
+    /// 取得結果に対象がなければ、退避せずに一覧から外す。
+    /// Issueが取得済みでSyncedかEditedでない場合はpanicする。
+    /// 対象が未登録の場合、またはDeleting以外の状態の場合もpanicする。
+    #[cfg_attr(not(test), expect(dead_code, reason = "削除のUsecaseが未実装のため"))]
+    CompleteRemoteDeletion {
+        journal_id: JournalId,
+        issue: IssueAggregate,
+        children: Vec<IssueChild>,
+    },
+    /// サーバーでnotesが変わっていたため、取得したIssueを取り込んで削除を中止する。
+    ///
+    /// 対象は取得値のSyncedにする。
+    /// Issueが取得済みでSyncedかEditedでない場合はpanicする。
+    /// 対象が未登録か、Deleting以外の状態か、取得結果にない場合もpanicする。
+    #[cfg_attr(not(test), expect(dead_code, reason = "削除のUsecaseが未実装のため"))]
+    AbortRemoteDeletion {
+        journal_id: JournalId,
+        issue: IssueAggregate,
+        children: Vec<IssueChild>,
+    },
     /// Local Journalのupload成功後、取得したIssueの取り込みとLocal Journalの削除を一度に行う。
     ///
     /// 作成されたJournalはRemote側にしか現れないため、取得結果を取り込みつつ、同じAction内で
@@ -181,6 +220,8 @@ impl JournalFetchedAction {
             JournalFetchedAction::CompleteRemoteUpload { issue, .. }
             | JournalFetchedAction::DetectRemoteUploadConflict { issue, .. }
             | JournalFetchedAction::EvacuateMissingRemoteUpload { issue, .. }
+            | JournalFetchedAction::CompleteRemoteDeletion { issue, .. }
+            | JournalFetchedAction::AbortRemoteDeletion { issue, .. }
             | JournalFetchedAction::CompleteLocalUploadWithFetched { issue, .. }
             | JournalFetchedAction::CompleteDeletedUploadWithFetched { issue, .. } => {
                 issue.issue.id
@@ -201,6 +242,8 @@ impl JournalAction {
             | JournalAction::FailRemoteUpload { issue_id, .. }
             | JournalAction::CancelRemoteUploadConflict { issue_id, .. }
             | JournalAction::ResumeRemoteUpload { issue_id, .. }
+            | JournalAction::StartRemoteDeletion { issue_id, .. }
+            | JournalAction::FailRemoteDeletion { issue_id, .. }
             | JournalAction::CompleteLocalUploadWithoutFetch { issue_id }
             | JournalAction::EditDeletedNotes { issue_id, .. }
             | JournalAction::StartDeletedUpload { issue_id, .. }
@@ -246,7 +289,7 @@ impl IssueJournalStates {
         &self.deleted
     }
 
-    /// Remote JournalまたはLocal Journalのいずれかがupload中かを返す。
+    /// いずれかのJournalがupload中か削除中かを返す。
     pub(super) fn has_uploading(&self) -> bool {
         self.has_uploading_except(None)
     }
@@ -265,6 +308,7 @@ impl IssueJournalStates {
                         state,
                         RemoteJournalState::Uploading { .. }
                             | RemoteJournalState::Conflicted { .. }
+                            | RemoteJournalState::Deleting
                     )
             })
     }
@@ -284,7 +328,11 @@ impl IssueJournalStates {
         if let Some(journal) = current.iter().find(|journal| {
             matches!(
                 self.remote.get(&journal.id),
-                Some(RemoteJournalState::Uploading { .. } | RemoteJournalState::Conflicted { .. })
+                Some(
+                    RemoteJournalState::Uploading { .. }
+                        | RemoteJournalState::Conflicted { .. }
+                        | RemoteJournalState::Deleting
+                )
             ) && !fetched_ids.contains(&journal.id)
         }) {
             panic!("fetched journals lack uploading journal {}", journal.id);
@@ -330,6 +378,7 @@ impl IssueJournalStates {
                         Some(
                             RemoteJournalState::Uploading { .. }
                                 | RemoteJournalState::Conflicted { .. }
+                                | RemoteJournalState::Deleting
                         )
                     ) =>
                 {
@@ -374,6 +423,9 @@ impl IssueJournalStates {
             RemoteJournalState::Conflicted { .. } => {
                 panic!("cannot complete remote journal {journal_id} upload while it is conflicted");
             }
+            RemoteJournalState::Deleting => {
+                panic!("cannot complete remote journal {journal_id} upload while it is deleting");
+            }
             RemoteJournalState::Edited { .. } => {
                 panic!("cannot complete remote journal {journal_id} upload while it is edited");
             }
@@ -402,6 +454,11 @@ impl IssueJournalStates {
             RemoteJournalState::Synced => {
                 panic!(
                     "cannot detect remote journal {journal_id} upload conflict while it is synced"
+                );
+            }
+            RemoteJournalState::Deleting => {
+                panic!(
+                    "cannot detect remote journal {journal_id} upload conflict while it is deleting"
                 );
             }
             RemoteJournalState::Edited { .. } => {
@@ -436,10 +493,36 @@ impl IssueJournalStates {
             RemoteJournalState::Edited { .. } => {
                 panic!("cannot evacuate remote journal {journal_id} upload while it is edited");
             }
+            RemoteJournalState::Deleting => {
+                panic!("cannot evacuate remote journal {journal_id} upload while it is deleting");
+            }
             RemoteJournalState::Conflicted { .. } => {
                 panic!("cannot evacuate remote journal {journal_id} upload while it is conflicted");
             }
         }
+    }
+
+    /// 削除中の対象をSyncedへ遷移する。
+    ///
+    /// `operation`は、Deleting以外の状態で拒否するときのmessageに使う。
+    pub(super) fn end_remote_deletion(
+        &mut self,
+        issue_id: IssueId,
+        journal_id: JournalId,
+        operation: &str,
+    ) {
+        let state = self.remote_mut(issue_id, journal_id);
+        let state_name = match state {
+            RemoteJournalState::Deleting => {
+                *state = RemoteJournalState::Synced;
+                return;
+            }
+            RemoteJournalState::Synced => "synced",
+            RemoteJournalState::Edited { .. } => "edited",
+            RemoteJournalState::Uploading { .. } => "uploading",
+            RemoteJournalState::Conflicted { .. } => "conflicted",
+        };
+        panic!("cannot {operation} remote journal {journal_id} deletion while it is {state_name}");
     }
 
     /// upload中のLocal Journalを削除する。続く取り込みで、作成されたJournalが一覧に現れる。
@@ -534,6 +617,9 @@ impl IssueJournalStates {
                     RemoteJournalState::Uploading { .. } => {
                         panic!("cannot edit remote journal {journal_id} while it is uploading");
                     }
+                    RemoteJournalState::Deleting => {
+                        panic!("cannot edit remote journal {journal_id} while it is deleting");
+                    }
                     RemoteJournalState::Conflicted { .. } => {
                         panic!("cannot edit remote journal {journal_id} while it is conflicted");
                     }
@@ -558,6 +644,9 @@ impl IssueJournalStates {
                     }
                     RemoteJournalState::Uploading { .. } => {
                         panic!("cannot start remote journal upload while it is uploading")
+                    }
+                    RemoteJournalState::Deleting => {
+                        panic!("cannot start remote journal upload while it is deleting")
                     }
                     RemoteJournalState::Conflicted { .. } => {
                         panic!("cannot start remote journal upload while it is conflicted")
@@ -592,6 +681,11 @@ impl IssueJournalStates {
                             "cannot fail remote journal {journal_id} upload while it is conflicted"
                         );
                     }
+                    RemoteJournalState::Deleting => {
+                        panic!(
+                            "cannot fail remote journal {journal_id} upload while it is deleting"
+                        );
+                    }
                     RemoteJournalState::Edited { .. } => {
                         panic!("cannot fail remote journal {journal_id} upload while it is edited");
                     }
@@ -617,6 +711,11 @@ impl IssueJournalStates {
                     RemoteJournalState::Synced => {
                         panic!(
                             "cannot cancel remote journal {journal_id} upload conflict while it is synced"
+                        );
+                    }
+                    RemoteJournalState::Deleting => {
+                        panic!(
+                            "cannot cancel remote journal {journal_id} upload conflict while it is deleting"
                         );
                     }
                     RemoteJournalState::Edited { .. } => {
@@ -645,6 +744,11 @@ impl IssueJournalStates {
                             "cannot resume remote journal {journal_id} upload while it is edited"
                         );
                     }
+                    RemoteJournalState::Deleting => {
+                        panic!(
+                            "cannot resume remote journal {journal_id} upload while it is deleting"
+                        );
+                    }
                     RemoteJournalState::Uploading { .. } => {
                         panic!(
                             "cannot resume remote journal {journal_id} upload while it is uploading"
@@ -652,6 +756,33 @@ impl IssueJournalStates {
                     }
                 }
             }
+            JournalAction::StartRemoteDeletion {
+                issue_id,
+                journal_id,
+            } => {
+                match self.remote_mut(issue_id, journal_id) {
+                    RemoteJournalState::Synced | RemoteJournalState::Edited { .. } => {}
+                    RemoteJournalState::Uploading { .. } => {
+                        panic!("cannot start remote journal deletion while it is uploading")
+                    }
+                    RemoteJournalState::Conflicted { .. } => {
+                        panic!("cannot start remote journal deletion while it is conflicted")
+                    }
+                    RemoteJournalState::Deleting => {
+                        panic!("cannot start remote journal deletion while it is deleting")
+                    }
+                }
+                if self.has_uploading_except(Some(journal_id)) {
+                    panic!(
+                        "cannot start remote journal deletion while another journal of issue {issue_id} is uploading"
+                    );
+                }
+                *self.remote_mut(issue_id, journal_id) = RemoteJournalState::Deleting;
+            }
+            JournalAction::FailRemoteDeletion {
+                issue_id,
+                journal_id,
+            } => self.end_remote_deletion(issue_id, journal_id, "fail"),
             JournalAction::EditDeletedNotes {
                 issue_id,
                 original_id,

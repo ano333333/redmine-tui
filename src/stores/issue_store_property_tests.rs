@@ -117,6 +117,7 @@ enum RemoteStage {
     Conflicted {
         server_notes: String,
     },
+    Deleting,
 }
 
 #[derive(Debug)]
@@ -212,6 +213,20 @@ enum Op {
     ResumeRemoteUpload {
         issue: usize,
         journal_id: u32,
+    },
+    StartRemoteDeletion {
+        issue: usize,
+        journal_id: u32,
+    },
+    FailRemoteDeletion {
+        issue: usize,
+        journal_id: u32,
+    },
+    FinishRemoteDeletion {
+        issue: usize,
+        journal_id: u32,
+        /// 属性の変更履歴を持つJournalとして、notesだけを空にしてサーバーに残すか。
+        has_details: bool,
     },
     EditDeleted {
         issue: usize,
@@ -682,6 +697,35 @@ impl World {
                 .map(|(issue, journal_id)| Op::ResumeRemoteUpload {
                     issue: *issue,
                     journal_id: *journal_id,
+                })
+                .collect(),
+        );
+
+        push(
+            remotes(&|client, _| client.can_start_journal_upload())
+                .into_iter()
+                .map(|(issue, journal_id)| Op::StartRemoteDeletion { issue, journal_id })
+                .collect(),
+        );
+        let remote_deleting = remotes(&|_, remote| matches!(remote.stage, RemoteStage::Deleting));
+        push(
+            remote_deleting
+                .iter()
+                .map(|(issue, journal_id)| Op::FailRemoteDeletion {
+                    issue: *issue,
+                    journal_id: *journal_id,
+                })
+                .collect(),
+        );
+        push(
+            remote_deleting
+                .iter()
+                .flat_map(|(issue, journal_id)| {
+                    [true, false].map(|has_details| Op::FinishRemoteDeletion {
+                        issue: *issue,
+                        journal_id: *journal_id,
+                        has_details,
+                    })
                 })
                 .collect(),
         );
@@ -1206,6 +1250,34 @@ impl World {
                     .into(),
                 ]
             }
+            Op::StartRemoteDeletion { issue, journal_id } => {
+                let remote = self.client_mut(issue).remote_mut(journal_id);
+                remote.edit = None;
+                remote.stage = RemoteStage::Deleting;
+                vec![
+                    JournalAction::StartRemoteDeletion {
+                        issue_id: id(issue),
+                        journal_id: JournalId::new(journal_id),
+                    }
+                    .into(),
+                ]
+            }
+            Op::FailRemoteDeletion { issue, journal_id } => {
+                self.client_mut(issue).remote_mut(journal_id).stage =
+                    RemoteStage::Idle { failed: false };
+                vec![
+                    JournalAction::FailRemoteDeletion {
+                        issue_id: id(issue),
+                        journal_id: JournalId::new(journal_id),
+                    }
+                    .into(),
+                ]
+            }
+            Op::FinishRemoteDeletion {
+                issue,
+                journal_id,
+                has_details,
+            } => self.finish_remote_deletion(issue, journal_id, has_details),
             Op::EditDeleted {
                 issue,
                 original_id,
@@ -1369,6 +1441,49 @@ impl World {
         }
     }
 
+    /// 削除前の取得でnotesが最後の取得値から変わっていれば中止し、それ以外は削除を完了する。
+    fn finish_remote_deletion(
+        &mut self,
+        issue: usize,
+        journal_id: u32,
+        has_details: bool,
+    ) -> Vec<Action> {
+        let journals = &mut self.servers[issue].journals;
+        let index = journals.iter().position(|(id, _)| *id == journal_id);
+        let server_notes = index.map(|index| journals[index].1.clone());
+        let remote = self.client_mut(issue).remote_mut(journal_id);
+        remote.stage = RemoteStage::Idle { failed: false };
+        let aborted = server_notes.is_some_and(|notes| notes != remote.body);
+        if !aborted {
+            let journals = &mut self.servers[issue].journals;
+            match index {
+                Some(index) if has_details => journals[index].1 = String::new(),
+                Some(index) => {
+                    journals.remove(index);
+                }
+                None => {}
+            }
+        }
+        let server = self.servers[issue].clone();
+        let snapshot = self.snapshot(issue);
+        self.client_mut(issue).take_in_journal_upload_fetch(&server);
+        let journal_id = JournalId::new(journal_id);
+        let action = if aborted {
+            JournalFetchedAction::AbortRemoteDeletion {
+                journal_id,
+                issue: snapshot,
+                children: vec![],
+            }
+        } else {
+            JournalFetchedAction::CompleteRemoteDeletion {
+                journal_id,
+                issue: snapshot,
+                children: vec![],
+            }
+        };
+        vec![action.into()]
+    }
+
     fn check(&self, store: &Store) -> Result<(), TestCaseError> {
         for (issue, fetch) in self.fetches.iter().enumerate() {
             let id = id(issue);
@@ -1529,6 +1644,7 @@ fn check_journals(store: &Store, id: IssueId, client: &Client) -> Result<(), Tes
                 prop_assert_eq!(&diff.after, &edit.after);
                 prop_assert_eq!(&conflict.server_notes, server_notes);
             }
+            (RemoteJournalState::Deleting, None, RemoteStage::Deleting) => {}
             (actual, edit, stage) => prop_assert!(
                 false,
                 "remote journal {}: expected {:?} {:?}, got {:?}",

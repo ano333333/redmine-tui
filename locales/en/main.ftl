@@ -81,6 +81,7 @@ children-status-unknown = Unknown
 journals-add = + Add comment
 journal-state-edited = (edited)
 journal-state-uploading = (uploading)
+journal-state-deleting = (deleting)
 journal-state-local = (local)
 journal-state-deleted = (deleted #{ $id })
 journal-header-updated = { $user } updated on { $date }

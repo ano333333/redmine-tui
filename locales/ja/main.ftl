@@ -81,6 +81,7 @@ children-status-unknown = (不明)
 journals-add = ＋ コメントを追加
 journal-state-edited = (edited)
 journal-state-uploading = (uploading)
+journal-state-deleting = (deleting)
 journal-state-local = (local)
 journal-state-deleted = (deleted #{ $id })
 journal-header-updated = { $user }が{ $date }に更新

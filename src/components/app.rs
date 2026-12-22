@@ -437,6 +437,29 @@ mod tests {
     }
 
     #[test]
+    fn cannot_start_editing_a_remote_journal_while_it_is_deleting() {
+        let issue_id = IssueId::new(3);
+        let journal_id = JournalId::new(1);
+        let mut store = Store::new();
+        let mut issue = crate::test_support::sample_parent_issue();
+        issue.journals = vec![crate::test_support::sample_parent_issue_journals().remove(0)];
+        crate::test_support::load_issue(&mut store, issue);
+        store.consume_action(
+            JournalAction::StartRemoteDeletion {
+                issue_id,
+                journal_id,
+            }
+            .into(),
+        );
+
+        let context = EditorTarget::RemoteJournal {
+            issue_id,
+            journal_id,
+        };
+        assert!(!can_start_editing(&context, false, &store));
+    }
+
+    #[test]
     fn can_start_editing_local_journal_only_when_it_is_local_only() {
         let issue_id = IssueId::new(3);
         let context = EditorTarget::LocalJournal { issue_id };

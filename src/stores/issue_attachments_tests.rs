@@ -318,3 +318,35 @@ fn journal_upload_during_attachment_upload_is_rejected() {
         },
     );
 }
+
+#[test]
+#[should_panic(
+    expected = "cannot start journal upload while an attachment of issue 1 is uploading"
+)]
+fn journal_deletion_during_attachment_upload_is_rejected() {
+    let mut store = loaded_store();
+    start(&mut store);
+
+    apply(
+        &mut store,
+        JournalAction::StartRemoteDeletion {
+            issue_id: ISSUE_ID.into(),
+            journal_id: 10.into(),
+        },
+    );
+}
+
+#[test]
+#[should_panic(expected = "cannot start attachment upload while a journal of issue 1 is uploading")]
+fn starting_during_journal_deletion_is_rejected() {
+    let mut store = loaded_store();
+    apply(
+        &mut store,
+        JournalAction::StartRemoteDeletion {
+            issue_id: ISSUE_ID.into(),
+            journal_id: 10.into(),
+        },
+    );
+
+    start(&mut store);
+}
