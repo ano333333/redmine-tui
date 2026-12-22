@@ -97,18 +97,31 @@ fn custom_fields_are_focused_one_at_a_time_below_the_properties() {
     ui.open_issue_at_startup(IssueRow::id(1), Move::Down);
     ui.focus(PropertyField("Assignee"), Move::Down);
 
-    // When 下へ1歩進む
+    // When 下へ1歩ずつ進む
+    // Then カスタムフィールドの左列が、上から1件ずつフォーカスされる
     ui.step(Move::Down);
-
-    // Then カスタムフィールドの先頭がフォーカスされる
     ui.expect(PropertyField("Reviewers")).to_be_focused();
-
-    // When 下へ1歩、右へ1歩進む
     ui.step(Move::Down);
-    ui.step(Move::Right);
+    ui.expect(PropertyField("Release")).to_be_focused();
+    ui.step(Move::Down);
+    ui.expect(PropertyField("Severity")).to_be_focused();
+    ui.step(Move::Down);
+    ui.expect(PropertyField("Labels")).to_be_focused();
+    ui.step(Move::Down);
+    ui.expect(PropertyField("Deadline")).to_be_focused();
 
-    // Then 右列の2件目だけがフォーカスされる
+    // When 右へ1歩進み、上へ1歩ずつ戻る
+    // Then 右列が、下から1件ずつフォーカスされる
+    ui.step(Move::Right);
+    ui.expect(PropertyField("Build")).to_be_focused();
+    ui.step(Move::Up);
+    ui.expect(PropertyField("Memo")).to_be_focused();
+    ui.step(Move::Up);
+    ui.expect(PropertyField("Story points")).to_be_focused();
+    ui.step(Move::Up);
     ui.expect(PropertyField("Component")).to_be_focused();
+    ui.step(Move::Up);
+    ui.expect(PropertyField("Approved")).to_be_focused();
     // And RedmineのIssue 1は、カスタムフィールドを画面の左列、右列の順に持っている
     let issue = redmine_get_json("/issues/1.json");
     let names: Vec<_> = issue["issue"]["custom_fields"]
