@@ -4,6 +4,7 @@ mod attachment;
 mod children;
 mod conflict;
 mod create;
+mod custom_field_edit;
 mod editing;
 mod issue_fetch;
 mod issue_select_popup;

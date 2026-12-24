@@ -187,8 +187,8 @@ mod tests {
         assert_eq!(state.categories[2].project_id.get(), 2);
         assert_eq!(state.time_entity_activities[0].name, "設計");
         assert!(state.time_entity_activities[0].is_default);
-        // custom_fields.ymlの11件から、user用の1件を除く。
-        assert_eq!(state.custom_fields.len(), 10);
+        // custom_fields.ymlの12件から、user用の1件を除く。
+        assert_eq!(state.custom_fields.len(), 11);
         let issue_ids: BTreeSet<_> = state.issues.keys().map(|id| id.get()).collect();
         assert_eq!(issue_ids, BTreeSet::from([1, 2, 3, 4]));
 

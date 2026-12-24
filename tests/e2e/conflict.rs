@@ -2,9 +2,10 @@ use reqwest::{Method, StatusCode};
 use serde_json::json;
 
 use crate::support::{
-    Activate, Button, Close, ConflictChoice, ConflictRow, Dismiss, Edit, FakeEditor, IssueRow,
-    Journal, Move, Popup, PropertyField, SelectOption, Side, Ui, UiOperations, Upload, redmine_api,
-    redmine_get_json, reseed_redmine, spawn_app, wait_for_redmine,
+    Activate, Button, Close, ConflictChoice, ConflictRow, DetailHeader, Dismiss, Edit, FakeEditor,
+    IssueRow, Journal, Move, Popup, PropertyField, SelectOption, Side, TextField, Ui, UiOperations,
+    Upload, custom_field_value, redmine_api, redmine_get_json, reseed_redmine, spawn_app,
+    wait_for_redmine,
 };
 
 const ISSUE_3_WITH_JOURNALS: &str = "/issues/3.json?include=journals";
@@ -168,6 +169,55 @@ fn q_cancels_an_issue_conflict() {
     ui.expect(PropertyField("Priority")).to_have_value("minor");
     // And Redmineの優先度はcritical（ID 3）のまま
     assert_eq!(server_priority_id(), 3);
+}
+
+// Scenario: カスタムフィールドの競合は名前と表示用の値で示され、続行するとローカルの値がRedmineに反映される
+#[test]
+fn continuing_a_custom_field_conflict_uploads_the_local_value() {
+    // Given Issue 1のDeadline（2026-01-20）を、ローカルで翌日に、サーバーで2026-02-01に変えている
+    reseed_redmine();
+    let mut ui = spawn_app();
+    ui.open_issue_at_startup(IssueRow::id(1), Move::Down);
+    ui.focus(PropertyField("Deadline"), Move::Down);
+    ui.perform(Edit);
+    ui.focus(TextField("Calendar"), Move::Down);
+    ui.perform(Activate);
+    ui.step(Move::Right);
+    ui.perform(Activate);
+    ui.expect(PropertyField("Deadline"))
+        .to_have_value("2026/01/21");
+    assert_eq!(
+        redmine_api(
+            Method::PUT,
+            "/issues/1.json",
+            Some(json!({"issue": {"custom_fields": [{"id": 5, "value": "2026-02-01"}]}})),
+        ),
+        StatusCode::NO_CONTENT
+    );
+
+    // When uploadする
+    ui.perform(Upload);
+
+    // Then Issue競合popupに、フィールドの名前と、編集前・編集後・サーバーの日付が並ぶ
+    ui.expect(ConflictRow("Deadline"))
+        .to_have_value("Deadline | 2026/01/20 | 2026/01/21 | 2026/02/01");
+    ui.expect(ConflictRow("Deadline").choice(Side::Local).selected())
+        .to_be_visible();
+
+    // When 編集後の値を選んだまま、表の下の続行ボタンを押す
+    ui.focus(Button("Continue"), Move::Down);
+    ui.perform(Activate);
+
+    // Then RedmineのDeadlineがローカルの値になる
+    wait_for_redmine("/issues/1.json", "uploading the local deadline", |issue| {
+        custom_field_value(issue, 5) == "2026-01-21"
+    });
+    // And popupが閉じ、詳細にも保存済みのローカルの値が表示される
+    ui.expect(Popup(PROPERTY_CONFLICT)).to_be_hidden();
+    ui.expect(DetailHeader::issue(1))
+        .not_to_contain_text("*Unsaved");
+    ui.expect(PropertyField("Deadline"))
+        .to_have_value("2026/01/21");
 }
 
 // Scenario: Journalの競合で続行すると、ローカルのnotesがRedmineに反映される

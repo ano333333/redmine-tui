@@ -71,6 +71,10 @@ async fn assert_get_custom_fields_200(base_url: &str) -> Result<(), Box<dyn std:
             field(8, "Story points", CustomFieldFormat::Int, false, vec![]),
             field(9, "Memo", CustomFieldFormat::Text, false, vec![]),
             field(10, "Build", CustomFieldFormat::String, false, vec![]),
+            CustomField {
+                is_required: true,
+                ..field(12, "Platform", CustomFieldFormat::String, false, vec![])
+            },
         ]
     );
 

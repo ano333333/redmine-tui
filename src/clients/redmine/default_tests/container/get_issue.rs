@@ -217,7 +217,7 @@ async fn assert_get_issue_returns_seeded_custom_values(
     Ok(())
 }
 
-/// seedのIssue 3（Supportトラッカー）は`Severity`と`Approved`だけに値を持ち、
+/// seedのIssue 3（Supportトラッカー）は`Severity`、`Approved`、`Platform`だけに値を持ち、
 /// Bugトラッカーだけで有効な`Build`(ID 10)を含まない。
 async fn assert_get_issue_returns_empty_custom_values_for_unset_fields(
     base_url: &str,
@@ -239,6 +239,7 @@ async fn assert_get_issue_returns_empty_custom_values_for_unset_fields(
             single(7, ""),
             single(8, ""),
             single(9, ""),
+            single(12, "linux"),
         ]
     );
     Ok(())
