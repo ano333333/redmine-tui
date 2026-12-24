@@ -54,9 +54,8 @@ fn change_priority_locally_and_on_the_server() -> Ui {
 fn expect_priority_conflict(ui: &mut Ui) {
     ui.expect(Popup(PROPERTY_CONFLICT))
         .to_contain_text("Your edits conflict with the server. Choose which to keep.");
-    // FIXME: popupがIDで表示している。名前で表示するようになったら major / minor / critical に変える。
     ui.expect(ConflictRow("Priority"))
-        .to_have_value("Priority | 1 | 2 | 3");
+        .to_have_value("Priority | major | minor | critical");
     ui.expect(ConflictRow("Priority").choice(Side::Local).selected())
         .to_be_visible();
     ui.expect(Button("Cancel")).to_be_visible();

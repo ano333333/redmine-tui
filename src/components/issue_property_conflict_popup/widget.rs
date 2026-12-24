@@ -9,6 +9,9 @@ use crate::i18n::tr;
 use crate::widgets::VerticalScrollWidget;
 use crate::widgets::theme::{ACCENT, FOCUS_BG};
 
+/// スクロールはセルの先頭行に合わせるため、これより長い値は途中を画面に出せないことがある。
+const PLAIN_TEXT_MAX_LINES: usize = 3;
+
 /// 描画と行数の計算で同じ折り返しを使うため、説明文の`Paragraph`はここで作る。
 fn message_paragraph() -> Paragraph<'static> {
     Paragraph::new(message()).wrap(Wrap { trim: false })
@@ -369,9 +372,8 @@ fn render_cell(
 
     match value_format {
         IssuePropertyConflictValueFormat::PlainText => {
-            Paragraph::new(text)
+            plain_text_paragraph(text, area.width)
                 .style(style)
-                .wrap(Wrap { trim: false })
                 .render(area, buf);
         }
         IssuePropertyConflictValueFormat::Markdown => {
@@ -457,13 +459,35 @@ fn cell_line_count(
     }
 
     match value_format {
-        IssuePropertyConflictValueFormat::PlainText => Paragraph::new(text)
-            .wrap(Wrap { trim: false })
-            .line_count(width),
+        IssuePropertyConflictValueFormat::PlainText => {
+            plain_text_paragraph(text, width).line_count(width)
+        }
         IssuePropertyConflictValueFormat::Markdown => {
             Paragraph::new(tui_markdown::from_str(&popup_markdown(text)))
                 .wrap(Wrap { trim: false })
                 .line_count(width)
+        }
+    }
+}
+
+/// `width`で折り返して`PLAIN_TEXT_MAX_LINES`行を超える文字列は、末尾を`…`にして行数内に収める。
+fn plain_text_paragraph(text: &str, width: u16) -> Paragraph<'_> {
+    let paragraph = Paragraph::new(text).wrap(Wrap { trim: false });
+    if paragraph.line_count(width) <= PLAIN_TEXT_MAX_LINES {
+        return paragraph;
+    }
+    // 単語単位で折り返すため、収まる長さは文字幅の合計からは決まらない。収まるまで1文字ずつ削る。
+    let line = Line::raw(text);
+    let mut kept: Vec<&str> = line
+        .styled_graphemes(Style::default())
+        .map(|grapheme| grapheme.symbol)
+        .take(PLAIN_TEXT_MAX_LINES * usize::from(width))
+        .collect();
+    loop {
+        let truncated =
+            Paragraph::new(format!("{}…", kept.concat().trim_end())).wrap(Wrap { trim: false });
+        if truncated.line_count(width) <= PLAIN_TEXT_MAX_LINES || kept.pop().is_none() {
+            return truncated;
         }
     }
 }
@@ -621,21 +645,61 @@ mod tests {
         assert!(find_text(&buffer, "TAIL").is_some());
     }
 
-    #[test]
-    fn long_plain_text_cell_is_rendered_to_its_last_wrapped_line() {
+    /// 80桁で値の列幅は19桁になる。
+    fn render_plain_server_value(value: &str) -> Buffer {
         let rows = vec![IssuePropertyConflictRow::new(
-            "題名",
+            "name",
             "before",
             "after",
-            LONG_VALUE,
+            value,
             IssuePropertyConflictFocus::Server,
         )];
         let area = Rect::new(0, 0, 80, 28);
         let mut buffer = Buffer::empty(area);
-
         IssuePropertyConflictWidget::new(&rows).render(area, &mut buffer);
+        buffer
+    }
+
+    #[test]
+    fn plain_text_cell_of_three_lines_is_not_truncated() {
+        let buffer = render_plain_server_value("customer portal renewal, second phase, TAIL");
 
         assert!(find_text(&buffer, "TAIL").is_some());
+        assert!(find_text(&buffer, "…").is_none());
+    }
+
+    #[test]
+    fn plain_text_cell_longer_than_three_lines_ends_with_an_ellipsis_in_the_third_line() {
+        let buffer = render_plain_server_value(LONG_VALUE);
+
+        let (_, first_y) = find_text(&buffer, "word").expect("value should be rendered");
+        let (_, ellipsis_y) = find_text(&buffer, "…").expect("value should be truncated");
+        assert_eq!(ellipsis_y, first_y + 2);
+        assert!(find_text(&buffer, "TAIL").is_none());
+    }
+
+    #[test]
+    fn full_width_plain_text_cell_is_truncated_within_three_lines() {
+        let buffer = render_plain_server_value(&"東".repeat(97));
+
+        let (_, first_y) = find_text(&buffer, "東").expect("value should be rendered");
+        let (_, ellipsis_y) = find_text(&buffer, "…").expect("value should be truncated");
+        assert_eq!(ellipsis_y, first_y + 2);
+    }
+
+    #[test]
+    fn truncation_does_not_split_a_combining_character() {
+        // 「é」は2文字なので、切る位置が偶数でも奇数でも、どちらかは「é」の途中に当たる。
+        for prefix in ["", "a"] {
+            let buffer = render_plain_server_value(&format!("{prefix}{}", "e\u{301}".repeat(100)));
+
+            let ellipsis = buffer
+                .content
+                .iter()
+                .position(|cell| cell.symbol() == "…")
+                .expect("value should be truncated");
+            assert_eq!(buffer.content[ellipsis - 1].symbol(), "e\u{301}");
+        }
     }
 
     #[test]
