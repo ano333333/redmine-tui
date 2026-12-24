@@ -689,14 +689,17 @@ mod tests {
 
     #[test]
     fn truncation_does_not_split_a_combining_character() {
-        let buffer = render_plain_server_value(&"e\u{301}".repeat(100));
+        // 「é」は2文字なので、切る位置が偶数でも奇数でも、どちらかは「é」の途中に当たる。
+        for prefix in ["", "a"] {
+            let buffer = render_plain_server_value(&format!("{prefix}{}", "e\u{301}".repeat(100)));
 
-        let ellipsis = buffer
-            .content
-            .iter()
-            .position(|cell| cell.symbol() == "…")
-            .expect("value should be truncated");
-        assert_eq!(buffer.content[ellipsis - 1].symbol(), "e\u{301}");
+            let ellipsis = buffer
+                .content
+                .iter()
+                .position(|cell| cell.symbol() == "…")
+                .expect("value should be truncated");
+            assert_eq!(buffer.content[ellipsis - 1].symbol(), "e\u{301}");
+        }
     }
 
     #[test]
