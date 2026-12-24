@@ -798,6 +798,56 @@ mod tests {
         );
     }
 
+    #[test]
+    fn e_on_a_custom_field_during_issue_upload_returns_handled() {
+        use crate::entities::{CustomField, CustomFieldFormat};
+        use crate::vos::CustomFieldId;
+
+        const SIZE: (u16, u16) = (80, 60);
+        for format in [
+            CustomFieldFormat::List,
+            CustomFieldFormat::Date,
+            CustomFieldFormat::Int,
+            CustomFieldFormat::String,
+        ] {
+            let dispatcher = dispatcher_with_custom_fields(1);
+            {
+                let mut d = dispatcher.borrow_mut();
+                d.dispatch(Action::SyncCustomFields {
+                    custom_fields: vec![CustomField {
+                        id: CustomFieldId::new(1),
+                        name: "Field".to_string(),
+                        format: format.clone(),
+                        multiple: false,
+                        is_required: false,
+                        possible_values: vec![],
+                    }],
+                });
+                d.consume_action();
+                d.dispatch(IssueAction::UpdateDescription {
+                    id: IssueId::new(3),
+                    body: "edited body".to_string(),
+                });
+                d.consume_action();
+                d.dispatch(IssueAction::StartUpload {
+                    id: IssueId::new(3),
+                });
+                d.consume_action();
+            }
+            let mut component = IssueDetailComponent::new(3);
+            component.update(dispatcher.clone(), dispatcher.borrow().store(), SIZE);
+            cursors_after_keys(&mut component, &dispatcher, KEYS_TO_PROPERTY_BOTTOM, SIZE);
+            cursors_after_keys(&mut component, &dispatcher, "j", SIZE);
+
+            let result = component.process_event(key_event(KeyCode::Char('e')), dispatcher);
+
+            assert!(
+                matches!(result, Some(ComponentRequest::Handled)),
+                "{format:?}: {result:?}"
+            );
+        }
+    }
+
     /// 子もJournalもないIssue 2で、Header -> 親Issue -> Property(左カラム8行) -> Body(空の1行)
     /// -> AttachmentsList(追加行) -> ChildrenList(追加行)の順にフォーカスを送る
     const J_PRESSES_TO_CHILDLESS_ADD_CHILD_ROW: usize = 12;
@@ -1321,6 +1371,13 @@ impl IssueDetailComponent {
                         return Some(ComponentRequest::Handled);
                     }
                     Some(FieldGridEventProcessResult::EditRequested(index)) => {
+                        // 保存中のIssueに値を積むと、Storeが不正な遷移としてpanicする。
+                        if matches!(
+                            dispatcher.borrow().store().try_get_issue_state(self.id),
+                            Some(IssueState::Uploading)
+                        ) {
+                            return Some(ComponentRequest::Handled);
+                        }
                         return custom_field_edit_request(index, self.id, &dispatcher);
                     }
                     Some(FieldGridEventProcessResult::Handled) => {
