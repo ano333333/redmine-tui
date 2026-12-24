@@ -88,6 +88,65 @@ fn issue_detail_shows_custom_fields() {
     );
 }
 
+// Scenario: Propertyの下端から下へ進むと、カスタムフィールドを1件ずつフォーカスできる
+#[test]
+fn custom_fields_are_focused_one_at_a_time_below_the_properties() {
+    // Given Issue 1の詳細で、Propertyの左列の最下行がフォーカスされている
+    reseed_redmine();
+    let mut ui = spawn_app();
+    ui.open_issue_at_startup(IssueRow::id(1), Move::Down);
+    ui.focus(PropertyField("Assignee"), Move::Down);
+
+    // When 下へ1歩ずつ進む
+    // Then カスタムフィールドの左列が、上から1件ずつフォーカスされる
+    ui.step(Move::Down);
+    ui.expect(PropertyField("Reviewers")).to_be_focused();
+    ui.step(Move::Down);
+    ui.expect(PropertyField("Release")).to_be_focused();
+    ui.step(Move::Down);
+    ui.expect(PropertyField("Severity")).to_be_focused();
+    ui.step(Move::Down);
+    ui.expect(PropertyField("Labels")).to_be_focused();
+    ui.step(Move::Down);
+    ui.expect(PropertyField("Deadline")).to_be_focused();
+
+    // When 右へ1歩進み、上へ1歩ずつ戻る
+    // Then 右列が、下から1件ずつフォーカスされる
+    ui.step(Move::Right);
+    ui.expect(PropertyField("Build")).to_be_focused();
+    ui.step(Move::Up);
+    ui.expect(PropertyField("Memo")).to_be_focused();
+    ui.step(Move::Up);
+    ui.expect(PropertyField("Story points")).to_be_focused();
+    ui.step(Move::Up);
+    ui.expect(PropertyField("Component")).to_be_focused();
+    ui.step(Move::Up);
+    ui.expect(PropertyField("Approved")).to_be_focused();
+    // And RedmineのIssue 1は、カスタムフィールドを画面の左列、右列の順に持っている
+    let issue = redmine_get_json("/issues/1.json");
+    let names: Vec<_> = issue["issue"]["custom_fields"]
+        .as_array()
+        .expect("Issue 1 has custom fields")
+        .iter()
+        .map(|field| field["name"].clone())
+        .collect();
+    assert_eq!(
+        json!(names),
+        json!([
+            "Reviewers",
+            "Release",
+            "Severity",
+            "Labels",
+            "Deadline",
+            "Approved",
+            "Component",
+            "Story points",
+            "Memo",
+            "Build",
+        ])
+    );
+}
+
 // Scenario: Issueを開くと、履歴にカスタムフィールドの変更を表示する
 #[test]
 fn issue_history_shows_custom_field_changes() {

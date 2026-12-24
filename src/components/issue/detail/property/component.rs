@@ -2,7 +2,9 @@ use std::borrow::Cow;
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use super::focus_state::{ComputedProperty, EventProcessResult, FocusEvent, FocusState};
+use super::super::field_grid::focus_state::FocusEvent;
+use super::super::field_grid::widget::is_two_column;
+use super::focus_state::{ComputedProperty, EventProcessResult, FocusState};
 use super::row::{DETAIL_ROWS, PropertyRow};
 use super::widget::{PropertyValue, PropertyWidget};
 use ratatui::layout::Position;
@@ -82,8 +84,7 @@ impl PropertyComponent {
     }
 
     pub fn update(&mut self, width: u16) {
-        self.focus_state
-            .update(PropertyWidget::is_two_column(width));
+        self.focus_state.update(is_two_column(width));
     }
 
     pub fn line_count(&self, store: &Store, width: u16) -> u16 {
@@ -103,7 +104,7 @@ impl PropertyComponent {
             issue,
             store,
             store.get_issue_status(issue.status_id()),
-            self.focus_state.focused_y(),
+            self.focus_state.focused_index(),
         )
     }
 
@@ -120,7 +121,7 @@ fn create_property_widget<'a>(
     issue: IssueView<'a>,
     store: &'a Store,
     issue_status: Option<&'a IssueStatus>,
-    focused_y: Option<u16>,
+    focused_index: Option<usize>,
 ) -> PropertyWidget<'a> {
     let author = store
         .get_user(issue.author_id())
@@ -194,12 +195,13 @@ fn create_property_widget<'a>(
         ),
         (PropertyRow::Category, PropertyValue::Text(Some(category))),
     ];
-    PropertyWidget::new(rows, focused_y)
+    PropertyWidget::new(rows, focused_index)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::components::issue::detail::field_grid;
     use crate::platform::input::{InputEvent, KeyCode, KeyEvent, KeyModifiers};
     use crate::stores::Action;
     use crate::test_support::{dispatch_sample_masters, render_snapshot, sync_sample_masters};
@@ -208,7 +210,7 @@ mod tests {
 
     /// 値列の開始桁。WIDTH(=40)は2カラムに畳まない幅なので、常に左カラム。
     /// 縦線の字下げ分を含む。
-    const VALUE_X: u16 = GUTTER_WIDTH + PropertyWidget::VALUE_X;
+    const VALUE_X: u16 = GUTTER_WIDTH + field_grid::widget::VALUE_X;
 
     const ISSUE_ID: u32 = 1;
     const WIDTH: u16 = 40;

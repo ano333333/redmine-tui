@@ -4,15 +4,12 @@ use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use ratatui::style::Stylize;
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Paragraph, Widget};
+use ratatui::widgets::Widget;
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
-use crate::widgets::gutter::{Gutter, indented_area};
 use crate::widgets::theme::MUTED;
 
-use super::super::property::widget::{
-    GUTTER_TRAILING_LINES, LABEL_WIDTH, PropertyWidget, pad_label, split_columns,
-};
+use super::super::field_grid::widget::{FieldGridWidget, GridField, LABEL_WIDTH, pad_label};
 
 /// 名前と値を表示用の文字列にした1フィールド。値が空なら`None`。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -22,75 +19,34 @@ pub struct CustomFieldEntry {
 }
 
 pub struct CustomFieldsWidget {
-    fields: Vec<CustomFieldEntry>,
+    grid: FieldGridWidget<CustomFieldEntry>,
 }
 
 impl CustomFieldsWidget {
-    pub fn new(fields: Vec<CustomFieldEntry>) -> Self {
-        Self { fields }
+    pub fn new(fields: Vec<CustomFieldEntry>, focused_index: Option<usize>) -> Self {
+        Self {
+            grid: FieldGridWidget::new(fields, focused_index),
+        }
     }
 
     pub fn line_count(&self, width: u16) -> usize {
-        if self.fields.is_empty() {
-            return 0;
-        }
-        // 最終行は縦線を引かない余白として使う
-        self.field_row_count(width) + GUTTER_TRAILING_LINES as usize
-    }
-
-    fn field_row_count(&self, width: u16) -> usize {
-        if PropertyWidget::is_two_column(width) {
-            self.fields.len().div_ceil(2)
-        } else {
-            self.fields.len()
-        }
+        self.grid.line_count(width)
     }
 }
 
 impl Widget for CustomFieldsWidget {
     fn render(self, area: Rect, buf: &mut Buffer) {
-        let line_count = self.line_count(area.width) as u16;
-        if line_count == 0 {
-            return;
-        }
-
-        let gutter_area = Rect::new(
-            area.x,
-            area.y,
-            area.width,
-            area.height
-                .min(line_count.saturating_sub(GUTTER_TRAILING_LINES)),
-        );
-        Gutter::line().render(gutter_area, buf);
-        let content = indented_area(area);
-
-        if PropertyWidget::is_two_column(area.width) {
-            let columns = split_columns(content);
-            // 左カラムから埋める。並び順は1カラム時と変えない。
-            let (left, right) = self.fields.split_at(self.fields.len().div_ceil(2));
-            render_column(left, columns[0], buf);
-            render_column(right, columns[1], buf);
-        } else {
-            render_column(&self.fields, content, buf);
-        }
+        self.grid.render(area, buf);
     }
 }
 
-fn render_column(fields: &[CustomFieldEntry], area: Rect, buf: &mut Buffer) {
-    for (row, field) in fields.iter().enumerate() {
-        let row = row as u16;
-        if row >= area.height {
-            return;
-        }
-        let value_width = (area.width as usize).saturating_sub(LABEL_WIDTH);
-        let line = Line::from(vec![
-            Span::from(label(&field.name)).fg(MUTED),
-            Span::from(fit_width(
-                field.value.as_deref().unwrap_or("-"),
-                value_width,
-            )),
-        ]);
-        Paragraph::new(line).render(Rect::new(area.x, area.y + row, area.width, 1), buf);
+impl GridField for CustomFieldEntry {
+    fn to_line(&self, width: u16) -> Line<'_> {
+        let value_width = usize::from(width).saturating_sub(LABEL_WIDTH);
+        Line::from(vec![
+            Span::from(label(&self.name)).fg(MUTED),
+            Span::from(fit_width(self.value.as_deref().unwrap_or("-"), value_width)),
+        ])
     }
 }
 
@@ -152,7 +108,7 @@ mod tests {
 
     #[test]
     fn snapshot_fields_fill_the_left_column_first_in_two_columns() {
-        let widget = CustomFieldsWidget::new(five_fields());
+        let widget = CustomFieldsWidget::new(five_fields(), None);
 
         // 5フィールドを3行に畳み、末尾に余白1行。
         assert_eq!(widget.line_count(WIDE), 4);
@@ -161,7 +117,7 @@ mod tests {
 
     #[test]
     fn snapshot_fields_fall_back_to_one_column_on_narrow_width() {
-        let widget = CustomFieldsWidget::new(five_fields());
+        let widget = CustomFieldsWidget::new(five_fields(), None);
 
         // 5フィールド + 末尾の余白1行。
         assert_eq!(widget.line_count(NARROW), 6);
@@ -170,7 +126,8 @@ mod tests {
 
     #[test]
     fn snapshot_long_name_is_truncated_to_the_label_width() {
-        let widget = CustomFieldsWidget::new(vec![entry("Very long field name", Some("value"))]);
+        let widget =
+            CustomFieldsWidget::new(vec![entry("Very long field name", Some("value"))], None);
 
         render_snapshot("custom_fields_long_name", NARROW, 2, widget);
     }
@@ -181,10 +138,13 @@ mod tests {
 
     #[test]
     fn snapshot_long_full_width_name_keeps_values_visible_in_two_columns() {
-        let widget = CustomFieldsWidget::new(vec![
-            entry(LONG_FULL_WIDTH_NAME, Some("left value")),
-            entry(LONG_FULL_WIDTH_NAME, Some("right value")),
-        ]);
+        let widget = CustomFieldsWidget::new(
+            vec![
+                entry(LONG_FULL_WIDTH_NAME, Some("left value")),
+                entry(LONG_FULL_WIDTH_NAME, Some("right value")),
+            ],
+            None,
+        );
 
         render_snapshot(
             "custom_fields_long_full_width_name_two_columns",
@@ -196,7 +156,8 @@ mod tests {
 
     #[test]
     fn snapshot_long_full_width_name_keeps_the_value_visible_in_one_column() {
-        let widget = CustomFieldsWidget::new(vec![entry(LONG_FULL_WIDTH_NAME, Some("value"))]);
+        let widget =
+            CustomFieldsWidget::new(vec![entry(LONG_FULL_WIDTH_NAME, Some("value"))], None);
 
         render_snapshot(
             "custom_fields_long_full_width_name_one_column",
@@ -208,7 +169,8 @@ mod tests {
 
     #[test]
     fn snapshot_full_width_name_cut_with_a_spare_column_is_padded() {
-        let widget = CustomFieldsWidget::new(vec![entry("Aとても長い名前です", Some("value"))]);
+        let widget =
+            CustomFieldsWidget::new(vec![entry("Aとても長い名前です", Some("value"))], None);
 
         render_snapshot("custom_fields_full_width_name_padded", NARROW, 2, widget);
     }
@@ -216,7 +178,7 @@ mod tests {
     #[test]
     fn snapshot_narrow_non_ascii_name_is_not_truncated() {
         // `é`は非ASCIIだが1桁で表示されるので、7文字の名前は7桁でラベル幅に収まる。
-        let widget = CustomFieldsWidget::new(vec![entry("ééééééé", Some("value"))]);
+        let widget = CustomFieldsWidget::new(vec![entry("ééééééé", Some("value"))], None);
 
         render_snapshot("custom_fields_narrow_non_ascii_name", NARROW, 2, widget);
     }
@@ -237,30 +199,22 @@ mod tests {
 
     #[test]
     fn snapshot_long_values_are_truncated_in_two_columns() {
-        let widget = CustomFieldsWidget::new(long_value_fields());
+        let widget = CustomFieldsWidget::new(long_value_fields(), None);
 
         render_snapshot("custom_fields_long_values_two_columns", WIDE, 3, widget);
     }
 
     #[test]
     fn snapshot_long_values_are_truncated_in_one_column() {
-        let widget = CustomFieldsWidget::new(long_value_fields());
+        let widget = CustomFieldsWidget::new(long_value_fields(), None);
 
         render_snapshot("custom_fields_long_values_one_column", NARROW, 5, widget);
     }
 
     #[test]
     fn snapshot_one_column_for_the_value_shows_only_an_ellipsis() {
-        let widget = CustomFieldsWidget::new(vec![entry("Release", Some("v2.0"))]);
+        let widget = CustomFieldsWidget::new(vec![entry("Release", Some("v2.0"))], None);
 
         render_snapshot("custom_fields_one_cell_value", 17, 2, widget);
-    }
-
-    #[test]
-    fn no_fields_has_no_height() {
-        let widget = CustomFieldsWidget::new(vec![]);
-
-        assert_eq!(widget.line_count(WIDE), 0);
-        assert_eq!(widget.line_count(NARROW), 0);
     }
 }

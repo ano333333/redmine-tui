@@ -102,7 +102,7 @@ mod tests {
         PropertyValue::Text(Some(Cow::Borrowed(value)))
     }
 
-    fn property(focused_y: Option<u16>) -> PropertyWidget<'static> {
+    fn property(focused_index: Option<usize>) -> PropertyWidget<'static> {
         PropertyWidget::new(
             vec![
                 (PropertyRow::Status, text("(default)")),
@@ -110,7 +110,7 @@ mod tests {
                 (PropertyRow::Project, text("Sample Project")),
                 (PropertyRow::EstimatedHours, PropertyValue::Hours(None)),
             ],
-            focused_y,
+            focused_index,
         )
     }
 

@@ -402,7 +402,7 @@ mod tests {
         }
 
         fn custom_fields_widget(&self) -> CustomFieldsWidget {
-            CustomFieldsWidget::new(vec![])
+            CustomFieldsWidget::new(vec![], None)
         }
 
         fn body_widget(&self) -> BodyWidget<'_> {

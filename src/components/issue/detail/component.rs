@@ -21,6 +21,8 @@ use super::children_list::ChildrenListComponent;
 use super::children_list::EventProcessResult as ChildrenListEventProcessResult;
 use super::children_list::FocusEvent as ChildrenListFocusEvent;
 use super::custom_fields::CustomFieldsComponent;
+use super::field_grid::focus_state::EventProcessResult as FieldGridEventProcessResult;
+use super::field_grid::focus_state::FocusEvent as FieldGridFocusEvent;
 use super::header::EventProcessResult as HeaderEventProcessResult;
 use super::header::FocusEvent as HeaderFocusEvent;
 use super::header::HeaderComponent;
@@ -29,7 +31,6 @@ use super::journals_list::FocusEvent as JournalsListFocusEvent;
 use super::journals_list::JournalsListComponent;
 use super::markdown_view::MarkdownImages;
 use super::property::EventProcessResult as PropertyEventProcessResult;
-use super::property::FocusEvent as PropertyFocusTransitionEvent;
 use super::property::{PropertyComponent, popup_request as property_popup_request};
 use super::{IssueDetailWidget, IssueDetailWidgetState};
 
@@ -557,37 +558,171 @@ mod tests {
         assert_eq!(row, "│ Author        (unknown)               ");
     }
 
-    /// Header -> Property(2カラム時の左カラム8行) -> Bodyの順にフォーカスを送る
-    const J_PRESSES_TO_BODY: usize = 9;
-
-    #[test]
-    fn cursor_moving_down_from_property_skips_custom_fields_into_body() {
+    fn issue_with_custom_fields(field_count: u32) -> crate::entities::IssueAggregate {
         use crate::entities::{CustomValue, IssueCustomValue};
         use crate::vos::CustomFieldId;
 
-        let dispatcher = dispatcher();
         let mut issue = crate::test_support::sample_parent_issue();
-        issue.custom_values = [1, 2, 3]
+        issue.custom_values = (1..=field_count)
             .map(|id| IssueCustomValue {
                 id: CustomFieldId::new(id),
-                value: CustomValue::Single("value".to_string()),
+                value: CustomValue::Single(format!("value{id}")),
             })
-            .into();
-        crate::test_support::dispatch_loaded_issue(&mut dispatcher.borrow_mut(), issue);
-        let mut component = IssueDetailComponent::new(3);
-        component.update(dispatcher.clone(), dispatcher.borrow().store(), (80, 60));
+            .collect();
+        issue
+    }
 
-        for _ in 0..J_PRESSES_TO_BODY {
-            component.process_event(key_event(KeyCode::Char('j')), dispatcher.clone());
-            component.update(dispatcher.clone(), dispatcher.borrow().store(), (80, 60));
-        }
-
-        // Header 4行 + Property 9行 + カスタムフィールド3行（3フィールドを2行に畳み、余白1行）
-        // + SectionHeader 3行の次の行が、Bodyの先頭。xは縦線の字下げ分。
-        assert_eq!(
-            component.calc_cursor_position(dispatcher.borrow().store(), Rect::new(0, 0, 80, 60)),
-            Position::new(2, 19)
+    fn dispatcher_with_custom_fields(field_count: u32) -> Rc<RefCell<Dispatcher>> {
+        let dispatcher = dispatcher();
+        crate::test_support::dispatch_loaded_issue(
+            &mut dispatcher.borrow_mut(),
+            issue_with_custom_fields(field_count),
         );
+        dispatcher
+    }
+
+    /// Issueを保存し、保存後の再取得でカスタムフィールドを`from`件から`to`件にする。
+    fn upload_issue_changing_custom_fields(
+        dispatcher: &Rc<RefCell<Dispatcher>>,
+        from: u32,
+        to: u32,
+    ) {
+        let mut d = dispatcher.borrow_mut();
+        d.dispatch(IssueAction::UpdateDescription {
+            id: IssueId::new(3),
+            body: "saved body".to_string(),
+        });
+        d.consume_action();
+        crate::test_support::dispatch_issue_upload_until_confirming(
+            &mut d,
+            issue_with_custom_fields(from),
+        );
+        d.dispatch(IssueAction::UploadSucceeded {
+            issue: issue_with_custom_fields(to),
+            children: vec![],
+        });
+        d.consume_action();
+    }
+
+    /// `keys`を順に押し、各キーの後のカーソル位置を返す。
+    fn cursors_after_keys(
+        component: &mut IssueDetailComponent,
+        dispatcher: &Rc<RefCell<Dispatcher>>,
+        keys: &str,
+        (width, height): (u16, u16),
+    ) -> Vec<Position> {
+        keys.chars()
+            .map(|key| {
+                component.process_event(key_event(KeyCode::Char(key)), dispatcher.clone());
+                component.update(
+                    dispatcher.clone(),
+                    dispatcher.borrow().store(),
+                    (width, height),
+                );
+                component.calc_cursor_position(
+                    dispatcher.borrow().store(),
+                    Rect::new(0, 0, width, height),
+                )
+            })
+            .collect()
+    }
+
+    /// 幅80で、Header -> Property(左カラム8行)の最下行の順にフォーカスを送るキー。
+    const KEYS_TO_PROPERTY_BOTTOM: &str = "jjjjjjjj";
+
+    #[test]
+    fn j_and_k_move_between_property_custom_fields_and_body() {
+        const SIZE: (u16, u16) = (80, 60);
+        // Header 4行の下に、Property 8行 + 余白1行、カスタムフィールド、SectionHeader 3行、Bodyが並ぶ。
+        // xは、値が縦線2桁 + ラベル14桁の16桁目、Bodyが縦線の字下げの2桁目。
+        let property_bottom = Position::new(16, 11);
+        for (field_count, keys, expected) in [
+            // 3フィールドは左2行・右1行に分かれ、余白1行が続く。
+            (
+                3,
+                "jjjkkk",
+                vec![
+                    Position::new(16, 13),
+                    Position::new(16, 14),
+                    Position::new(2, 19),
+                    Position::new(16, 14),
+                    Position::new(16, 13),
+                    property_bottom,
+                ],
+            ),
+            (0, "jk", vec![Position::new(2, 16), property_bottom]),
+        ] {
+            let dispatcher = dispatcher_with_custom_fields(field_count);
+            let mut component = IssueDetailComponent::new(3);
+            component.update(dispatcher.clone(), dispatcher.borrow().store(), SIZE);
+            cursors_after_keys(&mut component, &dispatcher, KEYS_TO_PROPERTY_BOTTOM, SIZE);
+
+            let cursors = cursors_after_keys(&mut component, &dispatcher, keys, SIZE);
+
+            assert_eq!(cursors, expected, "{field_count} fields");
+        }
+    }
+
+    #[test]
+    fn refetch_changing_the_field_count_keeps_focus_on_an_existing_field_or_property() {
+        const SIZE: (u16, u16) = (80, 60);
+        for (field_count, expected, after_k) in [
+            // 1フィールドだけ残ると、カスタムフィールドの1行目に寄せる。
+            (1, Position::new(16, 13), Position::new(16, 11)),
+            // すべてなくなると、Propertyの左カラムの最下行に移る。
+            (0, Position::new(16, 11), Position::new(16, 10)),
+        ] {
+            let dispatcher = dispatcher_with_custom_fields(3);
+            let mut component = IssueDetailComponent::new(3);
+            component.update(dispatcher.clone(), dispatcher.borrow().store(), SIZE);
+            cursors_after_keys(&mut component, &dispatcher, KEYS_TO_PROPERTY_BOTTOM, SIZE);
+            cursors_after_keys(&mut component, &dispatcher, "jj", SIZE);
+
+            upload_issue_changing_custom_fields(&dispatcher, 3, field_count);
+            component.update(dispatcher.clone(), dispatcher.borrow().store(), SIZE);
+
+            assert_eq!(
+                component.calc_cursor_position(
+                    dispatcher.borrow().store(),
+                    Rect::new(0, 0, SIZE.0, SIZE.1)
+                ),
+                expected,
+                "{field_count} fields remain"
+            );
+            assert_eq!(
+                cursors_after_keys(&mut component, &dispatcher, "k", SIZE),
+                [after_k],
+                "{field_count} fields remain"
+            );
+        }
+    }
+
+    #[test]
+    fn each_custom_field_scrolls_into_view_on_a_screen_shorter_than_the_block() {
+        // 1カラムの幅。Header 4行を固定した残りの6行に、12フィールドは収まらない。
+        const SIZE: (u16, u16) = (40, 10);
+        let dispatcher = dispatcher_with_custom_fields(12);
+        let mut component = IssueDetailComponent::new(3);
+        component.update(dispatcher.clone(), dispatcher.borrow().store(), SIZE);
+        // Header -> Property 15行の最下行
+        cursors_after_keys(&mut component, &dispatcher, &"j".repeat(15), SIZE);
+
+        for value in [
+            "value1", "value2", "value3", "value4", "value5", "value6", "value7", "value8",
+            "value9", "value10", "value11", "value12",
+        ] {
+            let cursor = cursors_after_keys(&mut component, &dispatcher, "j", SIZE)[0];
+
+            let screen = render_issue_detail(&dispatcher, &component, SIZE.1);
+            let from_cursor: String = screen
+                .lines()
+                .nth(usize::from(cursor.y))
+                .unwrap()
+                .chars()
+                .skip(usize::from(cursor.x))
+                .collect();
+            assert_eq!(from_cursor.trim_end(), value, "{screen}");
+        }
     }
 
     /// 子もJournalもないIssue 2で、Header -> 親Issue -> Property(左カラム8行) -> Body(空の1行)
@@ -830,6 +965,7 @@ const SECTION_HEADER_LINES: i32 = 3;
 enum FocusedComponent {
     Header,
     Property,
+    CustomFields,
     Body,
     AttachmentsList,
     ChildrenList,
@@ -940,7 +1076,7 @@ impl IssueDetailComponent {
                         self.header.focus_event(HeaderFocusEvent::Unfocused);
                         self.focused_component = FocusedComponent::Property;
                         self.property
-                            .focus_event(PropertyFocusTransitionEvent::CursorEnteredFromAbove);
+                            .focus_event(FieldGridFocusEvent::CursorEnteredFromAbove);
                         return Some(ComponentRequest::Handled);
                     }
                     Some(HeaderEventProcessResult::OpenIssueRequested { id }) => {
@@ -960,19 +1096,18 @@ impl IssueDetailComponent {
                 let result = self.property.process_event(event, dispatcher.clone());
                 match result {
                     Some(PropertyEventProcessResult::CursorLeavedFromAbove) => {
-                        self.property
-                            .focus_event(PropertyFocusTransitionEvent::Unfocused);
+                        self.property.focus_event(FieldGridFocusEvent::Unfocused);
                         self.focused_component = FocusedComponent::Header;
                         self.header
                             .focus_event(HeaderFocusEvent::CursorEnteredFromBelow);
                         return Some(ComponentRequest::Handled);
                     }
                     Some(PropertyEventProcessResult::CursorLeavedFromBelow) => {
-                        self.property
-                            .focus_event(PropertyFocusTransitionEvent::Unfocused);
-                        self.focused_component = FocusedComponent::Body;
-                        self.body
-                            .focus_event(BodyFocusEvent::CursorEnteredFromAbove);
+                        self.property.focus_event(FieldGridFocusEvent::Unfocused);
+                        self.focus_custom_fields_or(
+                            FieldGridFocusEvent::CursorEnteredFromAbove,
+                            Self::focus_body_from_above,
+                        );
                         return Some(ComponentRequest::Handled);
                     }
                     Some(PropertyEventProcessResult::ComputedPropertyNotEditable { property }) => {
@@ -993,15 +1128,37 @@ impl IssueDetailComponent {
                     None => {}
                 }
             }
+            FocusedComponent::CustomFields => {
+                let result = self.custom_fields.process_event(event);
+                match result {
+                    Some(FieldGridEventProcessResult::CursorLeavedFromAbove) => {
+                        self.custom_fields
+                            .focus_event(FieldGridFocusEvent::Unfocused);
+                        self.focus_property_from_below();
+                        return Some(ComponentRequest::Handled);
+                    }
+                    Some(FieldGridEventProcessResult::CursorLeavedFromBelow) => {
+                        self.custom_fields
+                            .focus_event(FieldGridFocusEvent::Unfocused);
+                        self.focus_body_from_above();
+                        return Some(ComponentRequest::Handled);
+                    }
+                    Some(FieldGridEventProcessResult::Handled) => {
+                        return Some(ComponentRequest::Handled);
+                    }
+                    None => {}
+                }
+            }
             FocusedComponent::Body => {
                 // FIXME: widthの受け渡し方、StoreにIssueDetailCompnent用の子Storeを作成？
                 let result = self.body.process_event(event);
                 match result {
                     Some(BodyEventProcessResult::CursorLeavedFromAbove) => {
                         self.body.focus_event(BodyFocusEvent::Unfocused);
-                        self.focused_component = FocusedComponent::Property;
-                        self.property
-                            .focus_event(PropertyFocusTransitionEvent::CursorEnteredFromBelow);
+                        self.focus_custom_fields_or(
+                            FieldGridFocusEvent::CursorEnteredFromBelow,
+                            Self::focus_property_from_below,
+                        );
                         return Some(ComponentRequest::Handled);
                     }
                     Some(BodyEventProcessResult::CursorLeavedFromBelow) => {
@@ -1187,6 +1344,28 @@ impl IssueDetailComponent {
         None
     }
 
+    /// カスタムフィールドがなければ、代わりに`focus_next`でその先のブロックへfocusを移す。
+    fn focus_custom_fields_or(&mut self, event: FieldGridFocusEvent, focus_next: fn(&mut Self)) {
+        if self.custom_fields.has_fields() {
+            self.focused_component = FocusedComponent::CustomFields;
+            self.custom_fields.focus_event(event);
+        } else {
+            focus_next(self);
+        }
+    }
+
+    fn focus_property_from_below(&mut self) {
+        self.focused_component = FocusedComponent::Property;
+        self.property
+            .focus_event(FieldGridFocusEvent::CursorEnteredFromBelow);
+    }
+
+    fn focus_body_from_above(&mut self) {
+        self.focused_component = FocusedComponent::Body;
+        self.body
+            .focus_event(BodyFocusEvent::CursorEnteredFromAbove);
+    }
+
     /// 編集済みのRemote Journalだけ保存を要求し、それ以外の状態では保存キーを消費するだけにする。
     ///
     /// Journalの子Componentは最後の`update`で見た状態で判定するため、Storeの今の状態で確かめ直す。
@@ -1219,6 +1398,12 @@ impl IssueDetailComponent {
         let (issue, _) = store.get_issue(self.id);
         self.header.update(store, self.width);
         self.property.update(self.width);
+        self.custom_fields.update(store, self.width);
+        if self.focused_component == FocusedComponent::CustomFields
+            && !self.custom_fields.has_fields()
+        {
+            self.focus_property_from_below();
+        }
         self.body.update(
             issue.description(),
             self.width,
@@ -1278,9 +1463,12 @@ impl IssueDetailComponent {
         if self.focused_component == FocusedComponent::Property {
             return self.property.get_cursor_position(self.width) + offset;
         }
-        offset.y += self.property.line_count(store, self.width) as i32
-            + self.custom_fields.line_count(store, self.width) as i32
-            + SECTION_HEADER_LINES;
+        offset.y += self.property.line_count(store, self.width) as i32;
+
+        if self.focused_component == FocusedComponent::CustomFields {
+            return self.custom_fields.get_cursor_position(self.width) + offset;
+        }
+        offset.y += self.custom_fields.line_count(store, self.width) as i32 + SECTION_HEADER_LINES;
 
         if self.focused_component == FocusedComponent::Body {
             return self.body.get_cursor_position() + offset;
