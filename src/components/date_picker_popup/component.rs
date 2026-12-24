@@ -195,7 +195,7 @@ fn start_of_local_day(date: DateTime<Local>) -> DateTime<Local> {
 
 fn local_date(year: i32, month: u32, day: u32) -> Option<DateTime<Local>> {
     let date = NaiveDate::from_ymd_opt(year, month, day)?;
-    // 夏時間の切り替えで午前0時が存在しない日は、同じ日の午前1時で表す。
+    // 夏時間の切り替えで午前0時が2回ある日は早い方を、午前0時が存在しない日は午前1時を使う。
     [0, 1].into_iter().find_map(|hour| {
         Local
             .from_local_datetime(&date.and_hms_opt(hour, 0, 0)?)
