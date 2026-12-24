@@ -580,15 +580,12 @@ mod tests {
     }
 
     fn issue_with_custom_fields(field_count: u32) -> crate::entities::IssueAggregate {
-        use crate::entities::{CustomValue, IssueCustomValue};
+        use crate::entities::IssueCustomValue;
         use crate::vos::CustomFieldId;
 
         let mut issue = crate::test_support::sample_parent_issue();
         issue.custom_values = (1..=field_count)
-            .map(|id| IssueCustomValue {
-                id: CustomFieldId::new(id),
-                value: CustomValue::Single(format!("value{id}")),
-            })
+            .map(|id| IssueCustomValue::single(CustomFieldId::new(id), Some(format!("value{id}"))))
             .collect();
         issue
     }

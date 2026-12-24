@@ -56,22 +56,77 @@ pub struct CustomFieldPossibleValue {
     pub label: String,
 }
 
+/// Issueが持つ1つのカスタムフィールドの値。値がなければ空になる。
+///
+/// 空文字列と重複は持たない。単一の値のフィールドでは、値は1つまでになる。
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct IssueCustomValue {
     pub id: CustomFieldId,
-    pub value: CustomValue,
+    multiple: bool,
+    values: Vec<String>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum CustomValue {
-    /// 値がなければ空文字列。
-    Single(String),
-    Multiple(Vec<String>),
+impl IssueCustomValue {
+    /// 単一の値のフィールドの値を作る。空文字列は値がないものとして扱う。
+    pub fn single(id: CustomFieldId, value: Option<String>) -> Self {
+        Self {
+            id,
+            multiple: false,
+            values: normalize(value),
+        }
+    }
+
+    /// 複数の値を持てるフィールドの値を作る。空文字列と、2回目以降に現れた同じ値を除き、順序は保つ。
+    pub fn multiple(id: CustomFieldId, values: impl IntoIterator<Item = String>) -> Self {
+        Self {
+            id,
+            multiple: true,
+            values: normalize(values),
+        }
+    }
+
+    pub fn values(&self) -> &[String] {
+        &self.values
+    }
+}
+
+fn normalize(values: impl IntoIterator<Item = String>) -> Vec<String> {
+    let mut kept: Vec<String> = Vec::new();
+    for value in values {
+        if !value.is_empty() && !kept.contains(&value) {
+            kept.push(value);
+        }
+    }
+    kept
 }
 
 #[cfg(test)]
 mod tests {
-    use super::CustomFieldFormat;
+    use super::{CustomFieldFormat, IssueCustomValue};
+    use crate::vos::CustomFieldId;
+
+    #[test]
+    fn multiple_drops_empty_strings_and_repeated_values_keeping_the_order() {
+        let value = IssueCustomValue::multiple(
+            CustomFieldId::new(1),
+            ["ui", "", "api", "ui"].map(String::from),
+        );
+
+        assert_eq!(value.values(), ["ui".to_string(), "api".to_string()]);
+    }
+
+    #[test]
+    fn single_treats_an_empty_string_as_no_value() {
+        let cases: [(Option<&str>, &[&str]); 3] =
+            [(Some("High"), &["High"]), (Some(""), &[]), (None, &[])];
+
+        for (value, expected) in cases {
+            let custom_value =
+                IssueCustomValue::single(CustomFieldId::new(1), value.map(String::from));
+
+            assert_eq!(custom_value.values(), expected, "{value:?}");
+        }
+    }
 
     #[test]
     fn converts_known_field_formats() {

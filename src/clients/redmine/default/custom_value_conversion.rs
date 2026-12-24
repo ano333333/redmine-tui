@@ -3,7 +3,7 @@
 use serde::Deserialize;
 
 use crate::clients::redmine::RedmineClientError;
-use crate::entities::{CustomValue, IssueCustomValue};
+use crate::entities::IssueCustomValue;
 use crate::vos::CustomFieldId;
 
 #[derive(Deserialize)]
@@ -27,11 +27,16 @@ pub(super) enum RedmineCustomValue {
 pub(super) fn convert_custom_value(
     field: RedmineIssueCustomField,
 ) -> Result<IssueCustomValue, RedmineClientError> {
-    let value = match (field.multiple, field.value) {
-        (false, None) => CustomValue::Single(String::new()),
-        (false, Some(RedmineCustomValue::Single(value))) => CustomValue::Single(value),
-        (true, None) => CustomValue::Multiple(vec![]),
-        (true, Some(RedmineCustomValue::Multiple(values))) => CustomValue::Multiple(values),
+    let id = CustomFieldId::new(field.id);
+    Ok(match (field.multiple, field.value) {
+        (false, None) => IssueCustomValue::single(id, None),
+        (false, Some(RedmineCustomValue::Single(value))) => {
+            IssueCustomValue::single(id, Some(value))
+        }
+        (true, None) => IssueCustomValue::multiple(id, []),
+        (true, Some(RedmineCustomValue::Multiple(values))) => {
+            IssueCustomValue::multiple(id, values)
+        }
         (multiple, Some(_)) => {
             return Err(RedmineClientError::Client {
                 reason: format!(
@@ -40,9 +45,5 @@ pub(super) fn convert_custom_value(
                 ),
             });
         }
-    };
-    Ok(IssueCustomValue {
-        id: CustomFieldId::new(field.id),
-        value,
     })
 }

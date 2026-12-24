@@ -8,8 +8,8 @@ use fixture_data::{
 };
 
 use crate::entities::{
-    Attachment, CustomField, CustomFieldFormat, CustomFieldPossibleValue, CustomValue, Issue,
-    IssueAggregate, IssueCustomValue, Journal,
+    Attachment, CustomField, CustomFieldFormat, CustomFieldPossibleValue, Issue, IssueAggregate,
+    IssueCustomValue, Journal,
 };
 use crate::vos::{
     AttachmentId, CategoryId, CustomFieldId, IssueId, IssueStatusId, JournalId, PriorityId,
@@ -79,12 +79,12 @@ impl From<IssueRecord> for IssueAggregate {
             custom_values: record
                 .custom_values
                 .into_iter()
-                .map(|field| IssueCustomValue {
-                    id: CustomFieldId::new(field.custom_field_id),
-                    value: match field.value {
-                        Value::Single(value) => CustomValue::Single(value),
-                        Value::Multiple(values) => CustomValue::Multiple(values),
-                    },
+                .map(|field| {
+                    let id = CustomFieldId::new(field.custom_field_id);
+                    match field.value {
+                        Value::Single(value) => IssueCustomValue::single(id, Some(value)),
+                        Value::Multiple(values) => IssueCustomValue::multiple(id, values),
+                    }
                 })
                 .collect(),
         }
@@ -146,7 +146,7 @@ pub fn issue_custom_fields(
 mod tests {
     use super::issue_custom_fields;
     use crate::entities::{
-        CustomField, CustomFieldFormat, CustomFieldPossibleValue, CustomValue, IssueCustomValue,
+        CustomField, CustomFieldFormat, CustomFieldPossibleValue, IssueCustomValue,
     };
     use crate::entities::{IssueAggregate, Journal};
     use crate::vos::TrackerId;
@@ -304,14 +304,11 @@ custom_fields:
         assert_eq!(
             aggregate.custom_values,
             vec![
-                IssueCustomValue {
-                    id: CustomFieldId::new(4),
-                    value: CustomValue::Multiple(vec!["ui".to_string(), "api".to_string()]),
-                },
-                IssueCustomValue {
-                    id: CustomFieldId::new(3),
-                    value: CustomValue::Single("High".to_string()),
-                },
+                IssueCustomValue::multiple(
+                    CustomFieldId::new(4),
+                    vec!["ui".to_string(), "api".to_string()]
+                ),
+                IssueCustomValue::single(CustomFieldId::new(3), Some("High".to_string())),
             ]
         );
     }

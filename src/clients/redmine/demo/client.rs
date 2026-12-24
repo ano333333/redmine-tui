@@ -5,9 +5,9 @@ use std::sync::{Arc, Mutex};
 use crate::clients::redmine::base::{FetchedIssue, PROJECT_ISSUES_PAGE_LIMIT, RedmineHttpError};
 use crate::clients::redmine::{IssueUpdate, NewIssue, RedmineClient, RedmineClientError};
 use crate::entities::{
-    Attachment, Category, CustomField, CustomValue, Issue, IssueAggregate, IssueChild,
-    IssueCustomValue, IssueStatus, Journal, Priority, Project, ProjectIssuesPage, TargetVersion,
-    TimeEntityActivity, Tracker, User,
+    Attachment, Category, CustomField, Issue, IssueAggregate, IssueChild, IssueCustomValue,
+    IssueStatus, Journal, Priority, Project, ProjectIssuesPage, TargetVersion, TimeEntityActivity,
+    Tracker, User,
 };
 use crate::vos::{
     AttachmentId, CustomFieldId, EntityIdValue, IssueId, JournalDetail, JournalDetailAttachment,
@@ -208,13 +208,12 @@ impl DemoRedmineClient {
                     .iter()
                     .find(|value| value.id == field.id)
                     .cloned()
-                    .unwrap_or_else(|| IssueCustomValue {
-                        id: field.id,
-                        value: if field.multiple {
-                            CustomValue::Multiple(Vec::new())
+                    .unwrap_or_else(|| {
+                        if field.multiple {
+                            IssueCustomValue::multiple(field.id, [])
                         } else {
-                            CustomValue::Single(String::new())
-                        },
+                            IssueCustomValue::single(field.id, None)
+                        }
                     })
             })
             .collect()
@@ -624,7 +623,7 @@ mod tests {
     use crate::clients::redmine::demo::fixture::DemoFixtureState;
     use crate::clients::redmine::{IssueUpdate, NewIssue};
     use crate::clients::redmine::{RedmineClient, RedmineClientError};
-    use crate::entities::{CustomValue, IssueCustomValue};
+    use crate::entities::IssueCustomValue;
     use crate::libs::yaml;
     use crate::stores::{
         Action, Dispatcher, IssueAction, IssueState, JournalAction, JournalFetchedAction,
@@ -969,17 +968,14 @@ custom_fields:
 "#;
 
     fn single(id: u32, value: &str) -> IssueCustomValue {
-        IssueCustomValue {
-            id: CustomFieldId::new(id),
-            value: CustomValue::Single(value.to_string()),
-        }
+        IssueCustomValue::single(CustomFieldId::new(id), Some(value.to_string()))
     }
 
     fn multiple(id: u32, values: &[&str]) -> IssueCustomValue {
-        IssueCustomValue {
-            id: CustomFieldId::new(id),
-            value: CustomValue::Multiple(values.iter().map(|value| value.to_string()).collect()),
-        }
+        IssueCustomValue::multiple(
+            CustomFieldId::new(id),
+            values.iter().map(|value| value.to_string()),
+        )
     }
 
     fn available_custom_values_for_tracker_1(values: &[IssueCustomValue]) -> Vec<IssueCustomValue> {

@@ -1,6 +1,6 @@
 use super::{block_on, expect_error, mount_get};
 use crate::clients::redmine::{DefaultRedmineClient, RedmineClient, RedmineClientError};
-use crate::entities::{CustomValue, IssueCustomValue};
+use crate::entities::IssueCustomValue;
 use crate::vos::{
     AttachmentId, CustomFieldId, IssueId, JournalDetail, JournalDetailAttachment,
     JournalDetailAttachmentChange, JournalDetailAttr, JournalId, UserId,
@@ -248,10 +248,7 @@ fn get_issue_converts_null_multiple_custom_value_to_empty_values() {
 
     assert_eq!(
         fetched.aggregate.custom_values,
-        vec![IssueCustomValue {
-            id: CustomFieldId::new(1),
-            value: CustomValue::Multiple(vec![]),
-        }]
+        vec![IssueCustomValue::multiple(CustomFieldId::new(1), [])]
     );
 }
 

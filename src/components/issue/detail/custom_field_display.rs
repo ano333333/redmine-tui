@@ -2,7 +2,7 @@
 
 use chrono::NaiveDate;
 
-use crate::entities::{CustomField, CustomFieldFormat, CustomValue};
+use crate::entities::{CustomField, CustomFieldFormat};
 use crate::stores::Store;
 use crate::vos::{CustomFieldId, EntityIdValue, TargetVersionId, UserId};
 
@@ -20,24 +20,14 @@ pub fn format_custom_value_item(store: &Store, id: CustomFieldId, raw: &str) -> 
     Some(format_item(store, store.get_custom_field(id), raw))
 }
 
-/// `Multiple`は空の要素を飛ばし、すべて空なら`None`を返す。
-pub fn format_custom_value(
-    store: &Store,
-    id: CustomFieldId,
-    value: &CustomValue,
-) -> Option<String> {
-    match value {
-        CustomValue::Single(raw) => format_custom_value_item(store, id, raw),
-        CustomValue::Multiple(raws) => {
-            let field = store.get_custom_field(id);
-            let items: Vec<String> = raws
-                .iter()
-                .filter(|raw| !raw.is_empty())
-                .map(|raw| format_item(store, field, raw))
-                .collect();
-            (!items.is_empty()).then(|| items.join(", "))
-        }
-    }
+/// 値がなければ`None`を返す。
+pub fn format_custom_value(store: &Store, id: CustomFieldId, values: &[String]) -> Option<String> {
+    let field = store.get_custom_field(id);
+    let items: Vec<String> = values
+        .iter()
+        .map(|raw| format_item(store, field, raw))
+        .collect();
+    (!items.is_empty()).then(|| items.join(", "))
 }
 
 fn format_item(store: &Store, field: Option<&CustomField>, raw: &str) -> String {
@@ -364,25 +354,17 @@ mod tests {
         let store = store_with(vec![field(1, CustomFieldFormat::User)]);
 
         assert_eq!(
-            format_custom_value(
-                &store,
-                CustomFieldId::new(1),
-                &CustomValue::Single("5".to_string())
-            ),
+            format_custom_value(&store, CustomFieldId::new(1), &["5".to_string()]),
             Some("Alice".to_string())
         );
     }
 
     #[test]
-    fn empty_single_value_is_none() {
+    fn no_values_is_none() {
         let store = store_with(vec![field(1, CustomFieldFormat::String)]);
 
         assert_eq!(
-            format_custom_value(
-                &store,
-                CustomFieldId::new(1),
-                &CustomValue::Single(String::new())
-            ),
+            format_custom_value(&store, CustomFieldId::new(1), &[]),
             None
         );
     }
@@ -395,37 +377,9 @@ mod tests {
             format_custom_value(
                 &store,
                 CustomFieldId::new(1),
-                &CustomValue::Multiple(vec!["5".to_string(), "6".to_string()])
+                &["5".to_string(), "6".to_string()]
             ),
             Some("Alice, #6".to_string())
-        );
-    }
-
-    #[test]
-    fn empty_multiple_value_is_none() {
-        let store = store_with(vec![field(1, CustomFieldFormat::User)]);
-
-        assert_eq!(
-            format_custom_value(
-                &store,
-                CustomFieldId::new(1),
-                &CustomValue::Multiple(vec![])
-            ),
-            None
-        );
-    }
-
-    #[test]
-    fn multiple_value_skips_empty_items() {
-        let store = store_with(vec![field(1, CustomFieldFormat::String)]);
-
-        assert_eq!(
-            format_custom_value(
-                &store,
-                CustomFieldId::new(1),
-                &CustomValue::Multiple(vec![String::new(), "a".to_string()])
-            ),
-            Some("a".to_string())
         );
     }
 }
