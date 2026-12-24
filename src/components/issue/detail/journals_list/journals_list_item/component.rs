@@ -847,6 +847,7 @@ mod tests {
             name: name.to_string(),
             format,
             multiple,
+            is_required: false,
             possible_values: vec![],
         }
     }

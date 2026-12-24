@@ -799,6 +799,7 @@ struct RedmineCustomField {
     customized_type: String,
     field_format: String,
     multiple: bool,
+    is_required: bool,
     #[serde(default)]
     possible_values: Vec<RedmineCustomFieldPossibleValue>,
 }
@@ -816,6 +817,7 @@ impl From<RedmineCustomField> for CustomField {
             name: value.name,
             format: value.field_format.as_str().into(),
             multiple: value.multiple,
+            is_required: value.is_required,
             possible_values: value
                 .possible_values
                 .into_iter()

@@ -115,6 +115,7 @@ mod tests {
             name: format!("field {id}"),
             format,
             multiple: false,
+            is_required: false,
             possible_values: vec![],
         }
     }

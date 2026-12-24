@@ -68,6 +68,8 @@ pub struct CustomFieldRecord {
     #[serde(default)]
     pub multiple: bool,
     #[serde(default)]
+    pub is_required: bool,
+    #[serde(default)]
     pub possible_values: Vec<String>,
     #[serde(default)]
     pub enumerations: Vec<NamedRecord>,

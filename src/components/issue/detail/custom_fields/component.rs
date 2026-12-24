@@ -91,6 +91,7 @@ mod tests {
             name: name.to_string(),
             format,
             multiple: false,
+            is_required: false,
             possible_values: possible_values
                 .iter()
                 .map(|(value, label)| CustomFieldPossibleValue {

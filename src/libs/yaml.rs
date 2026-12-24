@@ -126,6 +126,7 @@ pub fn issue_custom_fields(
             name: record.name,
             format,
             multiple: record.multiple,
+            is_required: record.is_required,
             possible_values,
         });
         trackers.insert(
@@ -168,6 +169,7 @@ custom_fields:
     name: Severity
     field_format: list
     tracker_ids: [1]
+    is_required: true
     possible_values: [Low, High]
   - id: 6
     name: Approved
@@ -190,6 +192,7 @@ custom_fields:
                     name: "Reviewers".to_string(),
                     format: CustomFieldFormat::User,
                     multiple: true,
+                    is_required: false,
                     possible_values: vec![],
                 },
                 CustomField {
@@ -197,6 +200,7 @@ custom_fields:
                     name: "Severity".to_string(),
                     format: CustomFieldFormat::List,
                     multiple: false,
+                    is_required: true,
                     possible_values: vec![
                         possible_value("Low", "Low"),
                         possible_value("High", "High")
@@ -207,6 +211,7 @@ custom_fields:
                     name: "Approved".to_string(),
                     format: CustomFieldFormat::Bool,
                     multiple: false,
+                    is_required: false,
                     possible_values: vec![possible_value("1", "Yes"), possible_value("0", "No")],
                 },
                 CustomField {
@@ -214,6 +219,7 @@ custom_fields:
                     name: "Component".to_string(),
                     format: CustomFieldFormat::Enumeration,
                     multiple: false,
+                    is_required: false,
                     possible_values: vec![possible_value("2", "Backend")],
                 },
             ]

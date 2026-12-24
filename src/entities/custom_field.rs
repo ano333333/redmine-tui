@@ -6,6 +6,7 @@ pub struct CustomField {
     pub name: String,
     pub format: CustomFieldFormat,
     pub multiple: bool,
+    pub is_required: bool,
     /// boolとenumerationの値を表示名に変える。他の形式では使わない。
     pub possible_values: Vec<CustomFieldPossibleValue>,
 }
