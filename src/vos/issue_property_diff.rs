@@ -101,10 +101,6 @@ pub enum IssuePropertyDiff {
     EstimatedHours(IssueEstimatedHoursDiff),
     CategoryId(IssueCategoryIdDiff),
     Description(IssueDescriptionDiff),
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "カスタムフィールドを編集する操作がまだない")
-    )]
     CustomField(IssueCustomFieldDiff),
 }
 

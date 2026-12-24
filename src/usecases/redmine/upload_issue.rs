@@ -112,12 +112,14 @@ pub fn put_issue_upload<C>(
 where
     C: RedmineClient + Send + Sync + 'static,
 {
-    assert_uploading_without_conflict(&dispatcher.borrow(), id);
+    let update = {
+        let dispatcher = dispatcher.borrow();
+        assert_uploading_without_conflict(&dispatcher, id);
+        let (issue, _) = dispatcher.store().get_issue(id);
+        IssueUpdate::from_diffs(&diffs, &issue.custom_values())
+    };
     Some(Box::pin(async move {
-        if let Err(error) = client
-            .update_issue(id, &IssueUpdate::from_diffs(&diffs))
-            .await
-        {
+        if let Err(error) = client.update_issue(id, &update).await {
             return issue_upload_failure_output(id, error.to_string());
         }
         UsecaseOutput {
@@ -245,11 +247,11 @@ mod tests {
 
     use crate::clients::redmine::RedmineClientError;
     use crate::clients::redmine::base::FetchedIssue;
-    use crate::entities::{IssueAggregate, IssueChild};
+    use crate::entities::{IssueAggregate, IssueChild, IssueCustomValue};
     use crate::stores::Action;
     use crate::test_support::{RedmineClientStub, sample_attachment, sample_issue_aggregate};
-    use crate::vos::issue_property_diff::IssueDescriptionDiff;
-    use crate::vos::{AttachmentId, IssueStatusId, TrackerId};
+    use crate::vos::issue_property_diff::{IssueCustomFieldDiff, IssueDescriptionDiff};
+    use crate::vos::{AttachmentId, CustomFieldId, IssueStatusId, TrackerId};
 
     use super::*;
 
@@ -549,6 +551,56 @@ mod tests {
             *client.updates.lock().unwrap(),
             vec![IssueUpdate {
                 description: Some("local".to_string()),
+                ..IssueUpdate::default()
+            }]
+        );
+    }
+
+    #[tokio::test]
+    async fn a_put_sends_custom_fields_in_the_form_of_the_issue_fetched_before_it() {
+        const FIELD_ID: CustomFieldId = CustomFieldId::new(4);
+        let mut dispatcher = Dispatcher::new();
+        let mut loaded = issue("server");
+        loaded.custom_values = vec![IssueCustomValue::multiple(FIELD_ID, ["ui".to_string()])];
+        crate::test_support::dispatch_loaded_issue(&mut dispatcher, loaded);
+        let mut server_issue = issue("server");
+        server_issue.custom_values =
+            vec![IssueCustomValue::single(FIELD_ID, Some("ui".to_string()))];
+        let diffs = vec![IssuePropertyDiff::CustomField(IssueCustomFieldDiff {
+            id: FIELD_ID,
+            before: ["ui".to_string()].into(),
+            after: ["api".to_string()].into(),
+        })];
+        for action in [
+            IssueAction::UpdateCustomField {
+                id: ISSUE_ID,
+                custom_field_id: FIELD_ID,
+                values: ["api".to_string()].into(),
+            },
+            IssueAction::StartUpload { id: ISSUE_ID },
+            IssueAction::UploadPreflightSucceeded {
+                server_issue,
+                children: vec![],
+                diffs: diffs.clone(),
+            },
+        ] {
+            dispatcher.dispatch(action);
+            dispatcher.consume_action();
+        }
+        let client = Arc::new(StubClient::new(vec![], Ok(())));
+
+        complete(put_issue_upload(
+            Rc::new(RefCell::new(dispatcher)),
+            client.clone(),
+            ISSUE_ID,
+            diffs,
+        ))
+        .await;
+
+        assert_eq!(
+            *client.updates.lock().unwrap(),
+            vec![IssueUpdate {
+                custom_fields: vec![IssueCustomValue::single(FIELD_ID, Some("api".to_string()))],
                 ..IssueUpdate::default()
             }]
         );

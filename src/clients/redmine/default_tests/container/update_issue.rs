@@ -1,3 +1,5 @@
+use std::collections::BTreeSet;
+
 use chrono::NaiveDate;
 
 use super::integration_support::{
@@ -5,9 +7,11 @@ use super::integration_support::{
     unauthorized_client,
 };
 use crate::clients::redmine::{IssueUpdate, RedmineClient, RedmineClientError};
-use crate::entities::IssueAggregate;
+use crate::entities::{IssueAggregate, IssueCustomValue};
 use crate::test_support::local_date;
-use crate::vos::{EntityIdValue, IssueId, IssueStatusId, PriorityId, TrackerId, UserId};
+use crate::vos::{
+    CustomFieldId, EntityIdValue, IssueId, IssueStatusId, PriorityId, TrackerId, UserId,
+};
 
 #[test]
 fn update_issue_contract_against_redmine_container() {
@@ -15,6 +19,7 @@ fn update_issue_contract_against_redmine_container() {
         assert_update_issue_keeps_unsent_properties(&base_url).await?;
         assert_update_issue_applies_every_property(&base_url).await?;
         assert_update_issue_clears_optional_properties(&base_url).await?;
+        assert_update_issue_sets_and_clears_only_sent_custom_fields(&base_url).await?;
         assert_update_issue_422(&base_url).await?;
         assert_update_issue_401(&base_url).await?;
         assert_update_issue_404(&base_url).await?;
@@ -137,6 +142,76 @@ async fn assert_update_issue_clears_optional_properties(
     assert_eq!(updated.estimated_hours, None);
 
     Ok(())
+}
+
+/// seedのIssue 1は、`Severity`(ID 3)に`High`、`multiple`の`Labels`(ID 4)に`ui`と`api`、
+/// `Deadline`(ID 5)に`2026-01-20`を持つ。
+async fn assert_update_issue_sets_and_clears_only_sent_custom_fields(
+    base_url: &str,
+) -> Result<(), Box<dyn std::error::Error>> {
+    const SEVERITY: CustomFieldId = CustomFieldId::new(3);
+    const LABELS: CustomFieldId = CustomFieldId::new(4);
+    const DEADLINE: CustomFieldId = CustomFieldId::new(5);
+
+    let updated = update_custom_fields_of_issue_1(
+        base_url,
+        vec![
+            IssueCustomValue::single(DEADLINE, Some("2026-02-01".to_string())),
+            IssueCustomValue::multiple(LABELS, ["docs", "ui"].map(String::from)),
+        ],
+    )
+    .await?;
+    assert_eq!(
+        updated.custom_field_values(DEADLINE),
+        BTreeSet::from(["2026-02-01".to_string()])
+    );
+    assert_eq!(
+        updated.custom_field_values(LABELS),
+        BTreeSet::from(["docs".to_string(), "ui".to_string()])
+    );
+    assert_eq!(
+        updated.custom_field_values(SEVERITY),
+        BTreeSet::from(["High".to_string()])
+    );
+
+    let cleared = update_custom_fields_of_issue_1(
+        base_url,
+        vec![
+            IssueCustomValue::single(DEADLINE, None),
+            IssueCustomValue::multiple(LABELS, []),
+        ],
+    )
+    .await?;
+    assert_eq!(cleared.custom_field_values(DEADLINE), BTreeSet::new());
+    assert_eq!(cleared.custom_field_values(LABELS), BTreeSet::new());
+    assert_eq!(
+        cleared.custom_field_values(SEVERITY),
+        BTreeSet::from(["High".to_string()])
+    );
+
+    Ok(())
+}
+
+async fn update_custom_fields_of_issue_1(
+    base_url: &str,
+    custom_fields: Vec<IssueCustomValue>,
+) -> Result<IssueAggregate, Box<dyn std::error::Error>> {
+    let client = authenticated_client(base_url);
+    client
+        .update_issue(
+            IssueId::new(1),
+            &IssueUpdate {
+                custom_fields,
+                ..IssueUpdate::default()
+            },
+        )
+        .await
+        .map_err(|error| test_error(format!("update_issue returned {error:?}")))?;
+    Ok(client
+        .get_issue(IssueId::new(1))
+        .await
+        .map_err(|error| test_error(format!("get_issue(1) returned {error:?}")))?
+        .aggregate)
 }
 
 async fn assert_update_issue_422(base_url: &str) -> Result<(), Box<dyn std::error::Error>> {

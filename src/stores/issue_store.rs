@@ -3,21 +3,21 @@
 //! Actionごとの遷移前提条件は受理時に検査する。
 //! 同じIssueのuploadは、Issue属性、Journal、添付ファイルの追加を合わせて1件に限る。
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use super::image_store::ImageKey;
 use super::issue_attachments::AttachmentUpload;
 use super::issue_journals::IssueJournalStates;
 use crate::entities::{IssueAggregate, IssueChild, IssueView, Journal};
 use crate::vos::issue_property_diff::{
-    IssueAssignedToIdDiff, IssueCategoryIdDiff, IssueDescriptionDiff, IssueDoneRatioDiff,
-    IssueDueDateDiff, IssueEstimatedHoursDiff, IssuePriorityIdDiff, IssueProjectIdDiff,
-    IssueStartDateDiff, IssueStatusIdDiff, IssueTargetVersionIdDiff, IssueTrackerIdDiff,
-    fold_property_diffs,
+    IssueAssignedToIdDiff, IssueCategoryIdDiff, IssueCustomFieldDiff, IssueDescriptionDiff,
+    IssueDoneRatioDiff, IssueDueDateDiff, IssueEstimatedHoursDiff, IssuePriorityIdDiff,
+    IssueProjectIdDiff, IssueStartDateDiff, IssueStatusIdDiff, IssueTargetVersionIdDiff,
+    IssueTrackerIdDiff, fold_property_diffs,
 };
 use crate::vos::{
-    AttachmentId, CategoryId, IssueId, IssuePropertyDiff, IssueStatusId, JournalId, PriorityId,
-    ProjectId, TargetVersionId, TrackerId, UserId,
+    AttachmentId, CategoryId, CustomFieldId, IssueId, IssuePropertyDiff, IssueStatusId, JournalId,
+    PriorityId, ProjectId, TargetVersionId, TrackerId, UserId,
 };
 
 mod attachment;
@@ -274,6 +274,16 @@ pub enum IssueAction {
     UpdateDueDate {
         id: IssueId,
         due_date: Option<chrono::DateTime<chrono::Local>>,
+    },
+    /// 空文字列は値がないものとして扱う。
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "カスタムフィールドを編集する操作がまだない")
+    )]
+    UpdateCustomField {
+        id: IssueId,
+        custom_field_id: CustomFieldId,
+        values: BTreeSet<String>,
     },
 }
 
@@ -603,6 +613,24 @@ impl IssueStore {
                 IssuePropertyDiff::DueDate(IssueDueDateDiff {
                     before,
                     after: due_date,
+                })
+            }),
+            IssueAction::UpdateCustomField {
+                id,
+                custom_field_id,
+                mut values,
+            } => self.update_issue(id, |issue| {
+                let before = issue
+                    .custom_values()
+                    .iter()
+                    .find(|value| value.id == custom_field_id)
+                    .map(|value| value.values().iter().cloned().collect())
+                    .unwrap_or_default();
+                values.remove("");
+                IssuePropertyDiff::CustomField(IssueCustomFieldDiff {
+                    id: custom_field_id,
+                    before,
+                    after: values,
                 })
             }),
         }

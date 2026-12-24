@@ -49,6 +49,7 @@ impl DemoRedmineClient {
             done_ratio,
             estimated_hours,
             category_id,
+            custom_fields,
         } = update;
         if let Some(subject) = subject {
             issue.issue.subject = subject;
@@ -88,6 +89,16 @@ impl DemoRedmineClient {
         }
         if let Some(category_id) = category_id {
             issue.category_id = category_id;
+        }
+        for updated in custom_fields {
+            match issue
+                .custom_values
+                .iter_mut()
+                .find(|value| value.id == updated.id)
+            {
+                Some(value) => *value = updated,
+                None => issue.custom_values.push(updated),
+            }
         }
     }
 
@@ -1027,6 +1038,46 @@ custom_fields:
         assert_eq!(
             created.aggregate.custom_values,
             vec![single(1, ""), single(3, "")]
+        );
+    }
+
+    #[test]
+    fn updated_custom_fields_replace_only_the_sent_fields() {
+        let client = sample_client();
+        {
+            let mut state = client.state.lock().unwrap();
+            (state.custom_fields, state.custom_field_trackers) = yaml::issue_custom_fields(
+                fixture_data::parse_custom_fields(CUSTOM_FIELDS_YAML).unwrap(),
+            );
+            let issue = state.issues.get_mut(&IssueId::new(1)).unwrap();
+            issue.tracker_id = TrackerId::new(1);
+            issue.custom_values = vec![single(1, "High")];
+        }
+        let runtime = Builder::new_current_thread().build().unwrap();
+        let update = |custom_fields| {
+            runtime
+                .block_on(client.update_issue(
+                    IssueId::new(1),
+                    &IssueUpdate {
+                        custom_fields,
+                        ..IssueUpdate::default()
+                    },
+                ))
+                .unwrap();
+            runtime
+                .block_on(client.get_issue(IssueId::new(1)))
+                .unwrap()
+                .aggregate
+                .custom_values
+        };
+
+        assert_eq!(
+            update(vec![multiple(2, &["api", "ui"])]),
+            vec![single(1, "High"), multiple(2, &["api", "ui"])]
+        );
+        assert_eq!(
+            update(vec![single(1, "")]),
+            vec![single(1, ""), multiple(2, &["api", "ui"])]
         );
     }
 

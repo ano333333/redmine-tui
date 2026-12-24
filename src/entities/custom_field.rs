@@ -85,6 +85,10 @@ impl IssueCustomValue {
         }
     }
 
+    pub fn is_multiple(&self) -> bool {
+        self.multiple
+    }
+
     pub fn values(&self) -> &[String] {
         &self.values
     }
