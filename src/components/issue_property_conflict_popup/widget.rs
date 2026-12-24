@@ -477,12 +477,15 @@ fn plain_text_paragraph(text: &str, width: u16) -> Paragraph<'_> {
         return paragraph;
     }
     // 単語単位で折り返すため、収まる長さは文字幅の合計からは決まらない。収まるまで1文字ずつ削る。
-    let mut kept: String = text
-        .chars()
+    let line = Line::raw(text);
+    let mut kept: Vec<&str> = line
+        .styled_graphemes(Style::default())
+        .map(|grapheme| grapheme.symbol)
         .take(PLAIN_TEXT_MAX_LINES * usize::from(width))
         .collect();
     loop {
-        let truncated = Paragraph::new(format!("{}…", kept.trim_end())).wrap(Wrap { trim: false });
+        let truncated =
+            Paragraph::new(format!("{}…", kept.concat().trim_end())).wrap(Wrap { trim: false });
         if truncated.line_count(width) <= PLAIN_TEXT_MAX_LINES || kept.pop().is_none() {
             return truncated;
         }
@@ -682,6 +685,18 @@ mod tests {
         let (_, first_y) = find_text(&buffer, "東").expect("value should be rendered");
         let (_, ellipsis_y) = find_text(&buffer, "…").expect("value should be truncated");
         assert_eq!(ellipsis_y, first_y + 2);
+    }
+
+    #[test]
+    fn truncation_does_not_split_a_combining_character() {
+        let buffer = render_plain_server_value(&"e\u{301}".repeat(100));
+
+        let ellipsis = buffer
+            .content
+            .iter()
+            .position(|cell| cell.symbol() == "…")
+            .expect("value should be truncated");
+        assert_eq!(buffer.content[ellipsis - 1].symbol(), "e\u{301}");
     }
 
     #[test]
