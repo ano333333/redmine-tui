@@ -1265,6 +1265,7 @@ impl IssueDetailComponent {
                         self.focus_body_from_above();
                         return Some(ComponentRequest::Handled);
                     }
+                    Some(FieldGridEventProcessResult::EditRequested(_)) => {}
                     Some(FieldGridEventProcessResult::Handled) => {
                         return Some(ComponentRequest::Handled);
                     }

@@ -14,6 +14,8 @@ pub enum FocusEvent {
 pub enum EventProcessResult {
     CursorLeavedFromAbove,
     CursorLeavedFromBelow,
+    /// focus中の項目の位置を持つ。
+    EditRequested(usize),
     Handled,
 }
 
@@ -64,6 +66,7 @@ impl FieldGridFocusState {
                 (index + first_column_len).min(self.field_count - 1)
             }
             KeyCode::Char('h' | 'l') => index,
+            KeyCode::Char('e') => return Some(EventProcessResult::EditRequested(index)),
             _ => return None,
         };
         self.focused_index = Some(next_index);
@@ -149,7 +152,7 @@ mod tests {
 
     #[test]
     fn keys_are_ignored_when_unfocused() {
-        for key in ['h', 'j', 'k', 'l'] {
+        for key in ['h', 'j', 'k', 'l', 'e'] {
             let mut state = FieldGridFocusState::new(15);
 
             assert_eq!(press(&mut state, key), None);
@@ -163,6 +166,17 @@ mod tests {
 
         assert_eq!(press(&mut state, 'x'), None);
         assert_eq!(state.focused_index(), Some(3));
+    }
+
+    #[test]
+    fn e_requests_editing_the_focused_field_without_moving_focus() {
+        let mut state = state(15, true, 11);
+
+        assert_eq!(
+            press(&mut state, 'e'),
+            Some(EventProcessResult::EditRequested(11))
+        );
+        assert_eq!(state.focused_index(), Some(11));
     }
 
     #[test]
