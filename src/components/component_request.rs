@@ -9,7 +9,7 @@ use std::fmt;
 use chrono::{DateTime, Local};
 
 use crate::usecases::{DraftAttachment, IssueCreationId, UsecaseRequest};
-use crate::vos::{IssueId, JournalId, ProjectId};
+use crate::vos::{CustomFieldId, IssueId, JournalId, ProjectId};
 
 #[derive(Debug)]
 pub enum ComponentRequest {
@@ -105,9 +105,20 @@ pub enum DraftSelection {
     Category,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SelectionTarget {
-    Issue { id: IssueId, field: IssueSelection },
+    Issue {
+        id: IssueId,
+        field: IssueSelection,
+    },
+    CustomField {
+        issue_id: IssueId,
+        id: CustomFieldId,
+        /// popupの枠に出すフィールド名。
+        name: String,
+        /// 選択肢ごとの保存する値。選択肢のIDは、この並びでの位置にする。
+        candidates: Vec<String>,
+    },
     Draft(DraftSelection),
     Activity,
 }

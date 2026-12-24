@@ -276,10 +276,6 @@ pub enum IssueAction {
         due_date: Option<chrono::DateTime<chrono::Local>>,
     },
     /// 空文字列は値がないものとして扱う。
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "カスタムフィールドを編集する操作がまだない")
-    )]
     UpdateCustomField {
         id: IssueId,
         custom_field_id: CustomFieldId,

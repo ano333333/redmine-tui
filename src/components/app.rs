@@ -1172,6 +1172,46 @@ mod tests {
     }
 
     #[test]
+    fn confirming_a_custom_field_selection_writes_the_focused_candidate() {
+        use crate::components::{PopupRequest, SelectionTarget};
+        use crate::entities::IssueCustomValue;
+        use crate::vos::CustomFieldId;
+
+        const SEVERITY: CustomFieldId = CustomFieldId::new(10);
+        let mut sink = RequestSink::default();
+        let dispatcher = Rc::new(RefCell::new(Dispatcher::new()));
+        let mut issue = crate::test_support::sample_parent_issue();
+        issue.custom_values = vec![IssueCustomValue::single(SEVERITY, None)];
+        crate::test_support::dispatch_loaded_issue(&mut dispatcher.borrow_mut(), issue);
+        let mut app = AppComponent::new(
+            dispatcher.clone(),
+            Some(3.into()),
+            CursorRendering::Terminal,
+            &mut sink,
+        );
+        app.push_popup(PopupRequest::SelectBox {
+            items: vec![(0, "Low".into()), (1, "High".into())],
+            focused_index: Some(1),
+            include_none: true,
+            target: SelectionTarget::CustomField {
+                issue_id: 3.into(),
+                id: SEVERITY,
+                name: "Severity".into(),
+                candidates: vec!["Low".into(), "High".into()],
+            },
+        });
+
+        app.handle_key_event(key_event(KeyCode::Enter), dispatcher.clone(), &mut sink);
+
+        assert!(app.popup_components.is_empty());
+        dispatcher.borrow_mut().consume_action();
+        assert_eq!(
+            dispatcher.borrow().store().get_issue(3).0.custom_values(),
+            [IssueCustomValue::single(SEVERITY, Some("High".to_string()))]
+        );
+    }
+
+    #[test]
     fn select_box_popup_sets_the_draft_tracker() {
         let mut sink = RequestSink::default();
         let dispatcher = loaded_dispatcher();

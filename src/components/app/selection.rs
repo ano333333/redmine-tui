@@ -2,13 +2,14 @@ use crate::components::{DraftSelection, IssueSelection, SelectionTarget};
 use crate::i18n::tr;
 use crate::stores::{Dispatcher, IssueAction};
 use crate::vos::{
-    CategoryId, IssueId, IssueStatusId, PriorityId, ProjectId, TargetVersionId, TrackerId, UserId,
+    CategoryId, CustomFieldId, IssueId, IssueStatusId, PriorityId, ProjectId, TargetVersionId,
+    TrackerId, UserId,
 };
 
 /// 選択肢popupの枠に出す、選ぶ値の属性名。
-pub(super) fn selection_title(target: SelectionTarget) -> String {
-    tr!(match target {
-        SelectionTarget::Issue { field, .. } => match field {
+pub(super) fn selection_title(target: &SelectionTarget) -> String {
+    match target {
+        SelectionTarget::Issue { field, .. } => tr!(match field {
             IssueSelection::IssueStatus => "property-status",
             IssueSelection::Tracker => "property-tracker",
             IssueSelection::Priority => "property-priority",
@@ -17,8 +18,9 @@ pub(super) fn selection_title(target: SelectionTarget) -> String {
             IssueSelection::TargetVersion => "property-target-version",
             IssueSelection::DoneRatio => "property-done-ratio",
             IssueSelection::Category => "property-category",
-        },
-        SelectionTarget::Draft(field) => match field {
+        }),
+        SelectionTarget::CustomField { name, .. } => name.clone(),
+        SelectionTarget::Draft(field) => tr!(match field {
             DraftSelection::Status => "property-status",
             DraftSelection::Tracker => "property-tracker",
             DraftSelection::Priority => "property-priority",
@@ -26,9 +28,9 @@ pub(super) fn selection_title(target: SelectionTarget) -> String {
             DraftSelection::TargetVersion => "property-target-version",
             DraftSelection::DoneRatio => "property-done-ratio",
             DraftSelection::Category => "property-category",
-        },
-        SelectionTarget::Activity => "spent-time-activity-title",
-    })
+        }),
+        SelectionTarget::Activity => tr!("spent-time-activity-title"),
+    }
 }
 
 pub(super) fn apply_issue_selection(
@@ -84,9 +86,28 @@ pub(super) fn apply_issue_selection(
     dispatcher.dispatch(action);
 }
 
+/// `selected`は選んだ値の`candidates`での位置。`None`なら値を消す。
+pub(super) fn apply_custom_field_selection(
+    dispatcher: &mut Dispatcher,
+    id: IssueId,
+    custom_field_id: CustomFieldId,
+    candidates: &[String],
+    selected: Option<u32>,
+) {
+    dispatcher.dispatch(IssueAction::UpdateCustomField {
+        id,
+        custom_field_id,
+        values: selected
+            .map(|index| candidates[index as usize].clone())
+            .into_iter()
+            .collect(),
+    });
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::entities::IssueCustomValue;
     use crate::test_support::{dispatch_loaded_issue, sample_issue_aggregate};
 
     fn loaded_dispatcher() -> Dispatcher {
@@ -104,19 +125,31 @@ mod tests {
             field: IssueSelection::AssignedTo,
         };
 
-        assert_eq!(selection_title(target), "Assignee");
+        assert_eq!(selection_title(&target), "Assignee");
+    }
+
+    #[test]
+    fn selection_title_is_the_name_of_the_custom_field_being_selected() {
+        let target = SelectionTarget::CustomField {
+            issue_id: 3.into(),
+            id: CustomFieldId::new(10),
+            name: "Severity".to_string(),
+            candidates: vec![],
+        };
+
+        assert_eq!(selection_title(&target), "Severity");
     }
 
     #[test]
     fn selection_title_names_the_draft_property_being_selected() {
         let target = SelectionTarget::Draft(DraftSelection::DoneRatio);
 
-        assert_eq!(selection_title(target), "% Done");
+        assert_eq!(selection_title(&target), "% Done");
     }
 
     #[test]
     fn selection_title_names_the_activity_for_spent_time() {
-        assert_eq!(selection_title(SelectionTarget::Activity), "Activity");
+        assert_eq!(selection_title(&SelectionTarget::Activity), "Activity");
     }
 
     #[test]
@@ -278,5 +311,34 @@ mod tests {
         assert_eq!(dispatcher.pending_action_count(), 1);
         dispatcher.consume_action();
         assert_eq!(dispatcher.store().get_issue(3).0.category_id(), None);
+    }
+
+    #[test]
+    fn custom_field_selection_writes_the_chosen_candidate_or_clears_the_value() {
+        const SEVERITY: CustomFieldId = CustomFieldId::new(10);
+        for (selected, expected) in [(Some(1), Some("High")), (None, None)] {
+            let mut dispatcher = Dispatcher::new();
+            let mut issue = sample_issue_aggregate(3, "issue", 3.into(), None, None, None, 0);
+            issue.custom_values = vec![IssueCustomValue::single(SEVERITY, Some("Low".to_string()))];
+            dispatch_loaded_issue(&mut dispatcher, issue);
+
+            apply_custom_field_selection(
+                &mut dispatcher,
+                3.into(),
+                SEVERITY,
+                &["Low".to_string(), "High".to_string()],
+                selected,
+            );
+
+            assert_eq!(dispatcher.pending_action_count(), 1);
+            dispatcher.consume_action();
+            assert_eq!(
+                dispatcher.store().get_issue(3).0.custom_values(),
+                [IssueCustomValue::single(
+                    SEVERITY,
+                    expected.map(String::from)
+                )]
+            );
+        }
     }
 }

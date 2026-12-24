@@ -78,6 +78,18 @@ impl AppComponent<'_> {
                 field,
                 value,
             ),
+            SelectionTarget::CustomField {
+                issue_id,
+                id,
+                candidates,
+                ..
+            } => super::selection::apply_custom_field_selection(
+                &mut self.dispatcher.borrow_mut(),
+                issue_id,
+                id,
+                &candidates,
+                value,
+            ),
             SelectionTarget::Draft(field) => {
                 if let Some(component) =
                     self.main_component.as_ref().and_then(IssueComponent::draft)
@@ -104,7 +116,7 @@ impl AppComponent<'_> {
                 target,
             } => PopupComponent::SelectBox(
                 SelectBoxPopupComponent::new(
-                    super::selection::selection_title(target),
+                    super::selection::selection_title(&target),
                     items,
                     focused_index,
                     include_none,
@@ -251,7 +263,7 @@ impl PopupComponent<'_> {
             Self::SelectBox(component, target) => Some(match component.process_event(event)? {
                 EventProcessResult::Selected(value) => {
                     return Some(PopupResult::Selected {
-                        target: *target,
+                        target: target.clone(),
                         value,
                     });
                 }

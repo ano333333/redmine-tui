@@ -21,7 +21,7 @@ use super::body::FocusEvent as BodyFocusEvent;
 use super::children_list::ChildrenListComponent;
 use super::children_list::EventProcessResult as ChildrenListEventProcessResult;
 use super::children_list::FocusEvent as ChildrenListFocusEvent;
-use super::custom_fields::CustomFieldsComponent;
+use super::custom_fields::{CustomFieldsComponent, popup_request as custom_field_popup_request};
 use super::field_grid::focus_state::EventProcessResult as FieldGridEventProcessResult;
 use super::field_grid::focus_state::FocusEvent as FieldGridFocusEvent;
 use super::header::EventProcessResult as HeaderEventProcessResult;
@@ -743,6 +743,53 @@ mod tests {
         }
     }
 
+    #[test]
+    fn e_on_a_custom_field_requests_a_select_box_for_the_focused_field() {
+        use crate::components::SelectionTarget;
+        use crate::entities::{CustomField, CustomFieldFormat, CustomFieldPossibleValue};
+        use crate::vos::CustomFieldId;
+
+        const SIZE: (u16, u16) = (80, 60);
+        let dispatcher = dispatcher_with_custom_fields(3);
+        dispatcher.borrow_mut().dispatch(Action::SyncCustomFields {
+            custom_fields: vec![CustomField {
+                id: CustomFieldId::new(2),
+                name: "Severity".to_string(),
+                format: CustomFieldFormat::List,
+                multiple: false,
+                is_required: false,
+                possible_values: vec![CustomFieldPossibleValue {
+                    value: "value2".to_string(),
+                    label: "value2".to_string(),
+                }],
+            }],
+        });
+        dispatcher.borrow_mut().consume_action();
+        let mut component = IssueDetailComponent::new(3);
+        component.update(dispatcher.clone(), dispatcher.borrow().store(), SIZE);
+        cursors_after_keys(&mut component, &dispatcher, KEYS_TO_PROPERTY_BOTTOM, SIZE);
+
+        // 1件目は定義がなく、編集できない。
+        cursors_after_keys(&mut component, &dispatcher, "j", SIZE);
+        let undefined = component.process_event(key_event(KeyCode::Char('e')), dispatcher.clone());
+        assert!(undefined.is_none(), "{undefined:?}");
+
+        cursors_after_keys(&mut component, &dispatcher, "j", SIZE);
+        let result = component.process_event(key_event(KeyCode::Char('e')), dispatcher.clone());
+        let Some(ComponentRequest::Popup(PopupRequest::SelectBox { target, .. })) = result else {
+            panic!("expected a select box popup, got {result:?}");
+        };
+        assert_eq!(
+            target,
+            SelectionTarget::CustomField {
+                issue_id: IssueId::new(3),
+                id: CustomFieldId::new(2),
+                name: "Severity".to_string(),
+                candidates: vec!["value2".to_string()],
+            }
+        );
+    }
+
     /// 子もJournalもないIssue 2で、Header -> 親Issue -> Property(左カラム8行) -> Body(空の1行)
     /// -> AttachmentsList(追加行) -> ChildrenList(追加行)の順にフォーカスを送る
     const J_PRESSES_TO_CHILDLESS_ADD_CHILD_ROW: usize = 12;
@@ -1265,7 +1312,14 @@ impl IssueDetailComponent {
                         self.focus_body_from_above();
                         return Some(ComponentRequest::Handled);
                     }
-                    Some(FieldGridEventProcessResult::EditRequested(_)) => {}
+                    Some(FieldGridEventProcessResult::EditRequested(index)) => {
+                        return custom_field_popup_request(
+                            index,
+                            self.id,
+                            dispatcher.borrow().store(),
+                        )
+                        .map(ComponentRequest::Popup);
+                    }
                     Some(FieldGridEventProcessResult::Handled) => {
                         return Some(ComponentRequest::Handled);
                     }
