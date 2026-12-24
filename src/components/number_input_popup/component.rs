@@ -193,9 +193,9 @@ fn entered_decimal(text: &str) -> Result<String, String> {
     if text == "-." {
         return Err(tr!("number-input-not-a-number"));
     }
-    // 末尾の`.`は`0`を補って`1.0`として扱う。
-    let text = if text.ends_with('.') {
-        format!("{text}0")
+    // `.`だけの入力は、`0`を補って`.0`として扱う。それ以外は、`2.`のような表記も入力のまま返す。
+    let text = if text == "." {
+        ".0".to_string()
     } else {
         text.to_string()
     };
@@ -449,7 +449,7 @@ mod tests {
                 "9007199254740993",
             ),
             (NumberTextKind::Decimal, "-1.50", "-1.50"),
-            (NumberTextKind::Decimal, "2.", "2.0"),
+            (NumberTextKind::Decimal, "2.", "2."),
         ];
         for (kind, typed, expected) in cases {
             let entered = Rc::new(RefCell::new(None));
