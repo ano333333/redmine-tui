@@ -7,6 +7,7 @@ mod create;
 mod editing;
 mod issue_fetch;
 mod issue_select_popup;
+mod journal_delete;
 mod markdown;
 mod property_edit;
 mod startup;

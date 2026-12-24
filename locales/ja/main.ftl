@@ -31,6 +31,8 @@ value-yes = はい
 value-no = いいえ
 button-cancel = キャンセル
 button-continue = 続行
+button-delete = 削除
+button-discard = 破棄
 add-file = ＋ ファイルを追加
 
 ## Issue
@@ -81,6 +83,7 @@ children-status-unknown = (不明)
 journals-add = ＋ コメントを追加
 journal-state-edited = (edited)
 journal-state-uploading = (uploading)
+journal-state-deleting = (deleting)
 journal-state-local = (local)
 journal-state-deleted = (deleted #{ $id })
 journal-header-updated = { $user }が{ $date }に更新
@@ -169,6 +172,16 @@ journal-conflict-message = Journal本文が競合しています。採用する�
 journal-conflict-local = LOCAL · あなたの変更
 journal-conflict-remote = REMOTE · サーバーの変更
 
+## Journal delete popup
+
+journal-delete-title = コメントの削除
+journal-delete-message = このコメントを削除しますか？
+journal-delete-message-with-details = コメントだけを削除しますか？変更履歴は残ります。
+journal-delete-unsaved-edit = 未保存の編集も破棄されます。
+journal-discard-title = 下書きの破棄
+journal-discard-message = この下書きを破棄しますか？
+journal-delete-hint = h/l: 移動 / Enter: 決定 / Esc: 取消
+
 ## Toasts
 
 toast-new-issue-attachment-read-failed = 新しいIssueへ添付する{ $filename }を読み込めませんでした: { $reason }
@@ -179,6 +192,9 @@ toast-issue-upload-failed = Issue #{ $id }の保存に失敗しました: { $rea
 toast-issue-upload-unconfirmed = Issue #{ $id }を保存しましたが、確認の取得に失敗しました: { $reason }
 toast-remote-journal-upload-failed = Remote Journalの保存に失敗しました: { $reason }
 toast-remote-journal-upload-unconfirmed = Journal #{ $journal_id }を保存しましたが、確認の取得に失敗しました: { $reason }
+toast-remote-journal-delete-failed = Journal #{ $journal_id }の削除に失敗しました: { $reason }
+toast-remote-journal-delete-unconfirmed = Journal #{ $journal_id }を削除しましたが、確認の取得に失敗しました: { $reason }
+toast-remote-journal-delete-aborted = Journal #{ $journal_id }はサーバーで変更されていたため、削除を中止しました
 toast-local-journal-upload-failed = Local Journalの保存に失敗しました: { $reason }
 toast-local-journal-upload-unconfirmed = Local Journalを保存しましたが、確認の取得に失敗しました: { $reason }
 toast-deleted-journal-upload-failed = 削除されたJournalの投稿に失敗しました: { $reason }

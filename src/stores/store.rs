@@ -278,12 +278,24 @@ impl Store {
         }
     }
 
-    /// 対象IssueのRemote Journal、Local Journal、退避したJournalのいずれかがupload中かを返す。
+    /// Remote・Local・退避したJournalのいずれかが、upload中か削除中かを返す。
     ///
     /// 取得済みでないIssue、およびJournalがすべて待機中のIssueでは`false`を返す。
     /// usecaseから同一Issue内のJournal upload排他を検査するために使用する。
     pub fn has_uploading_journal(&self, issue_id: impl Into<IssueId>) -> bool {
         self.issue_store.has_uploading_journal(issue_id)
+    }
+
+    /// `StartRemoteDeletion`の事前条件を満たすかを返す。
+    ///
+    /// 対象が未登録の場合は`false`を返す。
+    pub fn can_delete_remote_journal(
+        &self,
+        issue_id: impl Into<IssueId>,
+        journal_id: impl Into<JournalId>,
+    ) -> bool {
+        self.issue_store
+            .can_delete_remote_journal(issue_id, journal_id)
     }
 
     pub fn try_get_attachment_upload(

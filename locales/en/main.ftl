@@ -31,6 +31,8 @@ value-yes = Yes
 value-no = No
 button-cancel = Cancel
 button-continue = Continue
+button-delete = Delete
+button-discard = Discard
 add-file = + Add file
 
 ## Issue
@@ -81,6 +83,7 @@ children-status-unknown = Unknown
 journals-add = + Add comment
 journal-state-edited = (edited)
 journal-state-uploading = (uploading)
+journal-state-deleting = (deleting)
 journal-state-local = (local)
 journal-state-deleted = (deleted #{ $id })
 journal-header-updated = { $user } updated on { $date }
@@ -169,6 +172,16 @@ journal-conflict-message = The journal notes conflict with the server. Choose wh
 journal-conflict-local = LOCAL · Your changes
 journal-conflict-remote = REMOTE · Server changes
 
+## Journal delete popup
+
+journal-delete-title = Delete comment
+journal-delete-message = Delete this comment?
+journal-delete-message-with-details = Delete only the comment? The change history will remain.
+journal-delete-unsaved-edit = Your unsaved edit will also be discarded.
+journal-discard-title = Discard draft
+journal-discard-message = Discard this draft?
+journal-delete-hint = h/l: move / Enter: select / Esc: cancel
+
 ## Toasts
 
 toast-new-issue-attachment-read-failed = Could not read { $filename } to attach to the new issue: { $reason }
@@ -179,6 +192,9 @@ toast-issue-upload-failed = Failed to save issue #{ $id }: { $reason }
 toast-issue-upload-unconfirmed = Saved issue #{ $id }, but failed to fetch it for confirmation: { $reason }
 toast-remote-journal-upload-failed = Failed to save the remote journal: { $reason }
 toast-remote-journal-upload-unconfirmed = Saved journal #{ $journal_id }, but failed to fetch it for confirmation: { $reason }
+toast-remote-journal-delete-failed = Failed to delete journal #{ $journal_id }: { $reason }
+toast-remote-journal-delete-unconfirmed = Deleted journal #{ $journal_id }, but failed to fetch the issue for confirmation: { $reason }
+toast-remote-journal-delete-aborted = Journal #{ $journal_id } was changed on the server, so it was not deleted
 toast-local-journal-upload-failed = Failed to save the local journal: { $reason }
 toast-local-journal-upload-unconfirmed = Saved the local journal, but failed to fetch it for confirmation: { $reason }
 toast-deleted-journal-upload-failed = Failed to post the deleted journal: { $reason }

@@ -26,7 +26,7 @@ pub enum EventProcessResult {
     },
     SaveRequested,
     Handled,
-    /// 退避したJournalだけが扱う破棄キー。他の項目は未処理として無視する。
+    /// Journalを消すキー。消し方は項目の種類ごとに決める。
     DiscardRequested,
 }
 

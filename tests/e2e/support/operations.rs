@@ -41,6 +41,8 @@ pub trait Operation {
 
 pub struct Activate;
 pub struct Close;
+/// フォーカス中の Journal や下書きを消す確認 popup を開く。
+pub struct Delete;
 /// Esc で popup を閉じる。
 pub struct Dismiss;
 pub struct Edit;
@@ -58,6 +60,10 @@ impl Operation for Activate {
 
 impl Operation for Close {
     const KEY: &'static str = "q";
+}
+
+impl Operation for Delete {
+    const KEY: &'static str = "d";
 }
 
 impl Operation for Dismiss {

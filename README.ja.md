@@ -70,6 +70,7 @@ language = "ja"
 | `e`       | フォーカス中のフィールドやテキストを編集              |
 | `y`       | Issue 選択画面を開く                                  |
 | `Ctrl-S`  | Issue または Journal の変更を Redmine に保存          |
+| `d`       | フォーカス中の Journal を削除、または下書きを破棄     |
 | `Enter`   | 選択を確定                                            |
 | `q`       | メイン画面で終了、またはフォーカス中の popup を閉じる |
 

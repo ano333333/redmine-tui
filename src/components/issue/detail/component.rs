@@ -4,7 +4,8 @@ use std::rc::Rc;
 use ratatui::layout::{Offset, Position, Rect};
 
 use crate::components::{
-    ComponentRequest, EditorIntent, EditorTarget, NavigationRequest, PopupRequest, ToastRequest,
+    ComponentRequest, EditorIntent, EditorTarget, JournalDeleteTarget, NavigationRequest,
+    PopupRequest, ToastRequest,
 };
 use crate::platform::input::{InputEvent, KeyCode};
 use crate::stores::{Action, Dispatcher, IssueState, JournalAction, RemoteJournalState, Store};
@@ -40,7 +41,7 @@ mod tests {
 
     use crate::platform::input::{InputEvent, KeyCode, KeyEvent, KeyModifiers};
     use crate::stores::IssueAction;
-    use crate::vos::ProjectId;
+    use crate::vos::{IssueStatusId, JournalDetail, JournalDetailAttr, ProjectId};
 
     fn key_event(code: KeyCode) -> InputEvent {
         InputEvent::Key(KeyEvent::new(code, KeyModifiers::none()))
@@ -365,8 +366,8 @@ mod tests {
         assert_handled(result);
     }
 
-    #[test]
-    fn process_event_ctrl_s_on_local_journal_notes_requests_local_journal_upload() {
+    /// 下書きへfocusした画面。
+    fn component_focused_on_local_journal() -> (IssueDetailComponent, Rc<RefCell<Dispatcher>>) {
         let dispatcher = dispatcher_with_issue_and_journals();
         for action in [
             crate::stores::JournalAction::CreateLocal {
@@ -391,6 +392,12 @@ mod tests {
         }
         component.process_event(key_event(KeyCode::Char('k')), dispatcher.clone());
         component.update(dispatcher.clone(), dispatcher.borrow().store(), (80, 24));
+        (component, dispatcher)
+    }
+
+    #[test]
+    fn process_event_ctrl_s_on_local_journal_notes_requests_local_journal_upload() {
+        let (mut component, dispatcher) = component_focused_on_local_journal();
 
         let result = component.process_event(ctrl_s_event(), dispatcher.clone());
 
@@ -400,6 +407,20 @@ mod tests {
                 issue_id: IssueId::new(3)
             }
         );
+    }
+
+    #[test]
+    fn d_on_the_local_journal_opens_the_delete_popup_for_the_draft() {
+        let (mut component, dispatcher) = component_focused_on_local_journal();
+
+        let result = component.process_event(key_event(KeyCode::Char('d')), dispatcher);
+
+        assert!(matches!(
+            result,
+            Some(ComponentRequest::Popup(PopupRequest::JournalDelete(
+                JournalDeleteTarget::Local { issue_id }
+            ))) if issue_id == IssueId::new(3)
+        ));
     }
 
     #[test]
@@ -931,6 +952,110 @@ mod tests {
         );
     }
 
+    /// Journalへfocusし、`action`でStoreだけを変え、`update`前に`d`を押す。
+    fn press_d_on_journal_changed_after_update(
+        details: Vec<JournalDetail>,
+        notes: &str,
+        action: Option<JournalAction>,
+    ) -> Option<ComponentRequest> {
+        let dispatcher = dispatcher();
+        let mut issue = crate::test_support::sample_parent_issue();
+        issue.journals = vec![crate::entities::Journal {
+            details,
+            ..journal_with_notes(notes.to_string())
+        }];
+        crate::test_support::dispatch_loaded_issue(&mut dispatcher.borrow_mut(), issue);
+        let mut component = IssueDetailComponent::new(3);
+        component.update(dispatcher.clone(), dispatcher.borrow().store(), (80, 24));
+        // 末尾の作成ボタンまで送り、1つ戻ると唯一のJournalに着く。
+        for code in std::iter::repeat_n(KeyCode::Char('j'), 200).chain([KeyCode::Char('k')]) {
+            component.process_event(key_event(code), dispatcher.clone());
+            component.update(dispatcher.clone(), dispatcher.borrow().store(), (80, 24));
+        }
+        if let Some(action) = action {
+            dispatcher.borrow_mut().dispatch(Action::Journal(action));
+            dispatcher.borrow_mut().consume_action();
+        }
+
+        component.process_event(key_event(KeyCode::Char('d')), dispatcher)
+    }
+
+    fn status_change() -> Vec<JournalDetail> {
+        vec![JournalDetail::Attr(JournalDetailAttr::StatusId {
+            old: IssueStatusId::new(1),
+            new: IssueStatusId::new(2),
+        })]
+    }
+
+    fn edit_notes_action() -> JournalAction {
+        JournalAction::EditRemoteNotes {
+            issue_id: IssueId::new(3),
+            journal_id: JournalId::new(1),
+            notes: "edited notes".to_string(),
+        }
+    }
+
+    #[test]
+    fn d_on_a_remote_journal_opens_the_delete_popup_with_what_remains_and_what_is_lost() {
+        for (case, details, notes, action, expected_has_details, expected_has_unsaved_edit) in [
+            ("notes only", vec![], "notes", None, false, false),
+            ("with details", status_change(), "notes", None, true, false),
+            (
+                "edited",
+                vec![],
+                "notes",
+                Some(edit_notes_action()),
+                false,
+                true,
+            ),
+            (
+                "edited from blank",
+                status_change(),
+                "",
+                Some(edit_notes_action()),
+                true,
+                true,
+            ),
+        ] {
+            let result = press_d_on_journal_changed_after_update(details, notes, action);
+
+            let Some(ComponentRequest::Popup(PopupRequest::JournalDelete(target))) = result else {
+                panic!("{case}: expected the delete popup, got {result:?}");
+            };
+            assert_eq!(
+                target,
+                JournalDeleteTarget::Remote {
+                    issue_id: IssueId::new(3),
+                    journal_id: JournalId::new(1),
+                    has_details: expected_has_details,
+                    has_unsaved_edit: expected_has_unsaved_edit,
+                },
+                "{case}"
+            );
+        }
+    }
+
+    #[test]
+    fn d_on_a_remote_journal_with_blank_notes_is_only_consumed() {
+        assert_handled(press_d_on_journal_changed_after_update(
+            status_change(),
+            " \n",
+            None,
+        ));
+    }
+
+    #[test]
+    fn d_on_a_remote_journal_that_cannot_be_deleted_is_only_consumed() {
+        assert_handled(press_d_on_journal_changed_after_update(
+            vec![],
+            "notes",
+            Some(JournalAction::StartRemoteDeletion {
+                issue_id: IssueId::new(3),
+                journal_id: JournalId::new(1),
+            }),
+        ));
+    }
+
     #[test]
     fn process_event_e_on_journals_list_notes_requests_editing_the_journal_notes() {
         let dispatcher = dispatcher_with_issue_and_journals();
@@ -1294,11 +1419,21 @@ impl IssueDetailComponent {
                     Some(JournalsListEventProcessResult::SaveRequested { id }) => {
                         return Some(self.remote_journal_save_request(id, &dispatcher));
                     }
+                    Some(JournalsListEventProcessResult::DeleteRequested { id }) => {
+                        return Some(
+                            self.remote_journal_delete_request(id, dispatcher.borrow().store()),
+                        );
+                    }
                     // Local Journal側が保存可能な状態でだけ要求を返すため、ここでは状態を再検査しない。
                     Some(JournalsListEventProcessResult::SaveLocalJournalRequested) => {
                         return Some(ComponentRequest::Usecase(
                             UsecaseRequest::StartLocalJournalUpload { issue_id: self.id },
                         ));
+                    }
+                    Some(JournalsListEventProcessResult::DiscardLocalJournalRequested) => {
+                        return Some(ComponentRequest::Popup(PopupRequest::JournalDelete(
+                            JournalDeleteTarget::Local { issue_id: self.id },
+                        )));
                     }
                     Some(JournalsListEventProcessResult::Handled) => {
                         return Some(ComponentRequest::Handled);
@@ -1390,6 +1525,28 @@ impl IssueDetailComponent {
         } else {
             ComponentRequest::Handled
         }
+    }
+
+    /// 削除できないJournalと、消すnotesも編集もないJournalでは、キーを消費するだけにする。
+    fn remote_journal_delete_request(
+        &self,
+        journal_id: JournalId,
+        store: &Store,
+    ) -> ComponentRequest {
+        if !store.can_delete_remote_journal(self.id, journal_id) {
+            return ComponentRequest::Handled;
+        }
+        let entry = store.get_remote_journal(self.id, journal_id);
+        let has_unsaved_edit = matches!(entry.state, RemoteJournalState::Edited { .. });
+        if entry.journal.notes.trim().is_empty() && !has_unsaved_edit {
+            return ComponentRequest::Handled;
+        }
+        ComponentRequest::Popup(PopupRequest::JournalDelete(JournalDeleteTarget::Remote {
+            issue_id: self.id,
+            journal_id,
+            has_details: !entry.journal.details.is_empty(),
+            has_unsaved_edit,
+        }))
     }
 
     /// Storeの更新を取得しComponentの状態を更新する。renderが後続する。

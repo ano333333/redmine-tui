@@ -4,6 +4,7 @@ use std::sync::Arc;
 
 use super::attachment_image_requests;
 use crate::clients::redmine::RedmineClient;
+use crate::entities::Journal;
 use crate::stores::{
     Dispatcher, IssueState, JournalAction, JournalFetchedAction, RemoteJournalState,
 };
@@ -103,7 +104,7 @@ where
 ///
 /// `before`を競合判定の基準にして`after`を保存する。保存前の取得から対象が消えていれば、
 /// 旧IDへPUTせず`after`を退避する。PUT成功後に確認の取得だけが失敗した場合は、PUTを
-/// 繰り返さないよう、保存前の取得値の対象notesを`after`にした値で完了させる。
+/// 繰り返さないよう、保存前の取得値に`after`の保存結果を反映した値で完了させる。
 // FIXME: 保存前の取得・PUT・確認の取得を1つのFutureで続けて実行し、結果を最後に1つのActionで
 // 反映している。PUT成功をStoreへ確定してから確認の取得を始められず、確認の取得だけを
 // 再試行する経路もない。リクエストごとに完了Actionを適用して次へ進む実行方式で分割する。
@@ -206,14 +207,7 @@ where
         Ok(confirmed) => mismatched_issue_message(issue_id, confirmed.aggregate.issue.id),
         Err(error) => error.to_string(),
     };
-    // notesを空にしてRedmineがJournalを削除した場合も、次に取得するまで一覧に残る。
-    preflight
-        .aggregate
-        .journals
-        .iter_mut()
-        .find(|journal| journal.id == journal_id)
-        .expect("the target was found in the preflight fetch")
-        .notes = after.to_string();
+    apply_saved_notes(&mut preflight.aggregate.journals, journal_id, after);
     UsecaseOutput {
         actions: vec![
             JournalFetchedAction::CompleteRemoteUpload {
@@ -230,7 +224,23 @@ where
     }
 }
 
-fn mismatched_issue_message(requested: IssueId, returned: IssueId) -> String {
+/// notesの保存に成功した後のRedmineの状態を、保存前に取得した`journals`へ反映する。
+pub(super) fn apply_saved_notes(journals: &mut Vec<Journal>, journal_id: JournalId, notes: &str) {
+    let index = journals
+        .iter()
+        .position(|journal| journal.id == journal_id)
+        .expect("the target was found in the preflight fetch");
+    // Redmineは、detailがなくnotesが空白文字だけになったJournalを削除する。
+    // 変換対象外のdetailだけを持つJournalはRedmineに残るが、取得時にdetailを読み飛ばしていて
+    // 区別できないため、次に取得するまで一覧から外れる。
+    if journals[index].details.is_empty() && notes.trim().is_empty() {
+        journals.remove(index);
+    } else {
+        journals[index].notes = notes.to_string();
+    }
+}
+
+pub(super) fn mismatched_issue_message(requested: IssueId, returned: IssueId) -> String {
     format!(
         "requested issue {} but Redmine returned issue {}",
         requested.get(),
@@ -247,7 +257,7 @@ pub(super) mod tests {
 
     use crate::clients::redmine::RedmineClientError;
     use crate::clients::redmine::base::FetchedIssue;
-    use crate::entities::{IssueChild, Journal};
+    use crate::entities::IssueChild;
     use crate::stores::{
         Action, DeletedJournalEntry, DeletedJournalState, Dispatcher, IssueAction, IssueState,
         JournalAction, RemoteJournalState,
@@ -255,7 +265,10 @@ pub(super) mod tests {
     use crate::test_support::{RedmineClientStub, complete_usecase};
     use crate::test_support::{local_datetime, sample_attachment, sample_issue_aggregate};
     use crate::usecases::UsecaseRequest;
-    use crate::vos::{AttachmentId, IssueId, IssueStatusId, JournalId, TrackerId};
+    use crate::vos::{
+        AttachmentId, IssueId, IssueStatusId, JournalDetail, JournalDetailAttr, JournalId,
+        TrackerId,
+    };
 
     use super::*;
 
@@ -371,7 +384,10 @@ pub(super) mod tests {
         assert!(result.is_err());
     }
 
-    fn dispatch_all(dispatcher: &Rc<RefCell<Dispatcher>>, actions: Vec<Action>) {
+    pub(in crate::usecases::redmine) fn dispatch_all(
+        dispatcher: &Rc<RefCell<Dispatcher>>,
+        actions: Vec<Action>,
+    ) {
         for action in actions {
             dispatcher.borrow_mut().dispatch(action);
         }
@@ -663,13 +679,16 @@ pub(super) mod tests {
         assert!(client.put_notes.lock().unwrap().is_empty());
     }
 
-    fn with_image(mut fetched: FetchedIssue, attachment_id: u32) -> FetchedIssue {
+    pub(in crate::usecases::redmine) fn with_image(
+        mut fetched: FetchedIssue,
+        attachment_id: u32,
+    ) -> FetchedIssue {
         fetched.aggregate.attachments =
             vec![sample_attachment(attachment_id, Some("image/png"), true)];
         fetched
     }
 
-    fn image_request(attachment_id: u32) -> UsecaseRequest {
+    pub(in crate::usecases::redmine) fn image_request(attachment_id: u32) -> UsecaseRequest {
         UsecaseRequest::DownloadAttachmentImage {
             attachment_id: AttachmentId::new(attachment_id),
             thumbnailable: true,
@@ -859,5 +878,78 @@ pub(super) mod tests {
         let dispatcher = dispatcher.borrow();
         assert!(dispatcher.store().get_remote_journals(ISSUE_ID).is_empty());
         assert!(dispatcher.store().get_deleted_journals(ISSUE_ID).is_empty());
+    }
+
+    /// Remote Journalが`journal`だけのIssueで、notesを`notes`に変えて保存し、確認の取得だけが
+    /// 失敗した結果を適用したDispatcher。
+    async fn save_with_failed_confirmation(
+        journal: Journal,
+        notes: &str,
+    ) -> Rc<RefCell<Dispatcher>> {
+        let mut dispatcher = Dispatcher::new();
+        edited_issue_with_journals(&mut dispatcher, vec![journal.clone()]);
+        dispatcher.dispatch(Action::Journal(JournalAction::EditRemoteNotes {
+            issue_id: ISSUE_ID,
+            journal_id: JOURNAL_ID,
+            notes: notes.to_string(),
+        }));
+        dispatcher.consume_action();
+        let dispatcher = Rc::new(RefCell::new(dispatcher));
+        let client = Arc::new(StubClient::new(
+            vec![Ok(fetched(vec![journal], "fetched")), Err(offline())],
+            Ok(()),
+        ));
+
+        let output = start_remote_journal_upload(dispatcher.clone(), client, ISSUE_ID, JOURNAL_ID)
+            .expect("usecase should start")
+            .await;
+
+        assert_eq!(
+            output.events,
+            [UsecaseEvent::Failure(
+                UsecaseFailure::RemoteJournalUploadConfirm {
+                    journal_id: JOURNAL_ID,
+                    reason: "network error: offline".to_string(),
+                }
+            )]
+        );
+        dispatch_all(&dispatcher, output.actions);
+        dispatcher
+    }
+
+    #[tokio::test]
+    async fn blank_notes_without_details_leave_the_journal_list_when_the_confirmation_fails() {
+        for notes in ["", " \n\t\u{3000}"] {
+            let dispatcher = save_with_failed_confirmation(journal(), notes).await;
+
+            let dispatcher = dispatcher.borrow();
+            let store = dispatcher.store();
+            assert!(
+                store.get_remote_journals(ISSUE_ID).is_empty(),
+                "notes: {notes:?}"
+            );
+            assert!(
+                store.get_deleted_journals(ISSUE_ID).is_empty(),
+                "notes: {notes:?}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn emptied_notes_with_details_keep_the_journal_when_the_confirmation_fails() {
+        let journal = Journal {
+            details: vec![JournalDetail::Attr(JournalDetailAttr::StatusId {
+                old: IssueStatusId::new(1),
+                new: IssueStatusId::new(2),
+            })],
+            ..journal()
+        };
+
+        let dispatcher = save_with_failed_confirmation(journal, "").await;
+
+        let dispatcher = dispatcher.borrow();
+        let entry = dispatcher.store().get_remote_journal(ISSUE_ID, JOURNAL_ID);
+        assert_eq!(*entry.state, RemoteJournalState::Synced);
+        assert_eq!(entry.journal.notes, "");
     }
 }

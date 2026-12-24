@@ -57,6 +57,29 @@ impl IssueStore {
                     journal_states.return_missing_remote_upload(issue_id, journal_id, notes)
                 })
             }
+            JournalFetchedAction::CompleteRemoteDeletion {
+                journal_id,
+                issue,
+                children,
+            } => self.take_in_upload_fetch(issue, children, |journal_states| {
+                journal_states.end_remote_deletion(issue_id, journal_id, "complete")
+            }),
+            JournalFetchedAction::AbortRemoteDeletion {
+                journal_id,
+                issue,
+                children,
+            } => {
+                if !issue
+                    .journals
+                    .iter()
+                    .any(|journal| journal.id == journal_id)
+                {
+                    panic!("fetched issue {issue_id} does not contain journal {journal_id}");
+                }
+                self.take_in_upload_fetch(issue, children, |journal_states| {
+                    journal_states.end_remote_deletion(issue_id, journal_id, "abort")
+                })
+            }
             JournalFetchedAction::CompleteLocalUploadWithFetched { issue, children } => self
                 .take_in_upload_fetch(issue, children, |journal_states| {
                     journal_states.complete_local_upload(issue_id)
@@ -77,6 +100,7 @@ impl IssueStore {
             action,
             JournalAction::StartLocalUpload { .. }
                 | JournalAction::StartRemoteUpload { .. }
+                | JournalAction::StartRemoteDeletion { .. }
                 | JournalAction::StartDeletedUpload { .. }
         ) {
             assert!(
@@ -92,6 +116,10 @@ impl IssueStore {
             JournalAction::StartRemoteUpload { .. } => assert!(
                 !matches!(self.entries.get(&issue_id), Some(IssueEntry::Uploading(_))),
                 "cannot start remote journal upload while issue {issue_id} is uploading"
+            ),
+            JournalAction::StartRemoteDeletion { .. } => assert!(
+                !matches!(self.entries.get(&issue_id), Some(IssueEntry::Uploading(_))),
+                "cannot start remote journal deletion while issue {issue_id} is uploading"
             ),
             JournalAction::StartDeletedUpload { .. } => assert!(
                 !matches!(self.entries.get(&issue_id), Some(IssueEntry::Uploading(_))),
@@ -177,6 +205,23 @@ impl IssueStore {
     pub(in crate::stores) fn has_uploading_journal(&self, issue_id: impl Into<IssueId>) -> bool {
         self.try_get_loaded(issue_id.into())
             .is_some_and(|loaded| loaded.journal_states.has_uploading())
+    }
+
+    pub(in crate::stores) fn can_delete_remote_journal(
+        &self,
+        issue_id: impl Into<IssueId>,
+        journal_id: impl Into<JournalId>,
+    ) -> bool {
+        let issue_id = issue_id.into();
+        let Some(loaded) = self.try_get_loaded(issue_id) else {
+            return false;
+        };
+        matches!(
+            loaded.journal_states.remote_state(journal_id.into()),
+            Some(RemoteJournalState::Synced | RemoteJournalState::Edited { .. })
+        ) && !matches!(self.entries.get(&issue_id), Some(IssueEntry::Uploading(_)))
+            && !loaded.journal_states.has_uploading()
+            && !self.attachment_uploads.contains_key(&issue_id)
     }
 
     pub(in crate::stores) fn try_get_remote_journal_upload_conflict(

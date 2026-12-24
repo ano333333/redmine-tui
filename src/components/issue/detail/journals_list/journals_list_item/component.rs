@@ -216,6 +216,7 @@ pub enum EventProcessResult {
     CursorLeavedFromAbove { x: u16 },
     EditRequested { id: JournalId, notes: String },
     SaveRequested { id: JournalId },
+    DeleteRequested { id: JournalId },
     Handled,
 }
 
@@ -244,13 +245,14 @@ impl JournalsListItemComponent {
         }
     }
 
-    /// 保存対象がない状態、または保存処理中の重複入力として保存キーを消費するかを返す。
+    /// 保存対象がない状態、または保存や削除の処理中の入力として保存キーを消費するかを返す。
     fn save_key_is_no_op(&self) -> bool {
         matches!(
             self.state,
             RemoteJournalState::Synced
                 | RemoteJournalState::Uploading { .. }
                 | RemoteJournalState::Conflicted { .. }
+                | RemoteJournalState::Deleting
         )
     }
 
@@ -279,7 +281,11 @@ impl JournalsListItemComponent {
                     })
                 }
                 focus_state::EventProcessResult::Handled => Some(EventProcessResult::Handled),
-                focus_state::EventProcessResult::DiscardRequested => None,
+                focus_state::EventProcessResult::DiscardRequested => {
+                    Some(EventProcessResult::DeleteRequested {
+                        id: JournalId::new(self.id),
+                    })
+                }
             })
     }
 
@@ -359,6 +365,8 @@ mod tests {
 
     const WIDE_WIDTH: u16 = 32;
     const NARROW_WIDTH: u16 = 18;
+    /// headerの末尾に付く状態の表示が切れない幅。
+    const HEADER_WIDTH: u16 = 40;
 
     fn key_event(code: KeyCode) -> InputEvent {
         InputEvent::Key(KeyEvent::new(code, KeyModifiers::none()))
@@ -384,6 +392,14 @@ mod tests {
             notes: "edited notes".to_string(),
         }));
         store.consume_action(Action::Journal(JournalAction::StartRemoteUpload {
+            issue_id: journal.issue_id,
+            journal_id: journal.id,
+        }));
+        store.get_remote_journal(journal.issue_id, journal.id)
+    }
+
+    fn start_deletion<'s>(store: &'s mut Store, journal: &Journal) -> RemoteJournalView<'s> {
+        store.consume_action(Action::Journal(JournalAction::StartRemoteDeletion {
             issue_id: journal.issue_id,
             journal_id: journal.id,
         }));
@@ -509,6 +525,22 @@ mod tests {
             "journals_list_item_component_state_marker_edited",
             WIDE_WIDTH,
             component.line_count(WIDE_WIDTH),
+            component.create_widget(&store),
+        );
+    }
+
+    #[test]
+    fn snapshot_deleting_journal_shows_the_marker_and_its_notes() {
+        let mut store = fixture_store();
+        let journal = create_journal(1, one_detail(), notes());
+        let mut component = component_with_update(&mut store, &journal, HEADER_WIDTH);
+
+        component.update(&start_deletion(&mut store, &journal), HEADER_WIDTH);
+
+        render_snapshot(
+            "journals_list_item_component_deleting",
+            HEADER_WIDTH,
+            component.line_count(HEADER_WIDTH),
             component.create_widget(&store),
         );
     }
@@ -696,6 +728,43 @@ mod tests {
         let result = component.process_event(ctrl_s_event());
 
         assert!(matches!(result, Some(EventProcessResult::Handled)));
+    }
+
+    #[test]
+    fn process_event_ctrl_s_on_deleting_returns_handled() {
+        let mut store = fixture_store();
+        let journal = create_journal(1, one_detail(), notes());
+        let mut component = component_with_update(&mut store, &journal, WIDE_WIDTH);
+        component.update(&start_deletion(&mut store, &journal), WIDE_WIDTH);
+        component.focus_event(FocusEvent::CursorEnteredFromBelow { x: 0 });
+
+        let result = component.process_event(ctrl_s_event());
+
+        assert!(matches!(result, Some(EventProcessResult::Handled)));
+    }
+
+    #[test]
+    fn d_on_a_detail_row_and_a_notes_row_requests_deletion_with_the_journal_id() {
+        let mut store = fixture_store();
+        let journal = create_journal(1, one_detail(), notes());
+        let mut component = component_with_update(&mut store, &journal, WIDE_WIDTH);
+
+        for (row, focus_event) in [
+            ("detail", FocusEvent::CursorEnteredFromAbove { x: 0 }),
+            ("notes", FocusEvent::CursorEnteredFromBelow { x: 0 }),
+        ] {
+            component.focus_event(focus_event);
+
+            let result = component.process_event(key_event(KeyCode::Char('d')));
+
+            assert!(
+                matches!(
+                    result,
+                    Some(EventProcessResult::DeleteRequested { id }) if id == JournalId::new(1)
+                ),
+                "{row}"
+            );
+        }
     }
 
     #[test]

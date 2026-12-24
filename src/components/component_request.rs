@@ -112,6 +112,19 @@ pub enum SelectionTarget {
     Activity,
 }
 
+/// 確認popupで削除するJournalと、確認の文言に使う状態。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum JournalDeleteTarget {
+    Remote {
+        issue_id: IssueId,
+        journal_id: JournalId,
+        has_details: bool,
+        has_unsaved_edit: bool,
+    },
+    /// 未投稿の下書き。
+    Local { issue_id: IssueId },
+}
+
 /// 開くpopupの種類と、その初期値・確定値の書き戻し先。
 pub enum PopupRequest {
     SelectBox {
@@ -139,6 +152,7 @@ pub enum PopupRequest {
     DraftAttachmentInput {
         observer: Box<dyn FnMut(DraftAttachment)>,
     },
+    JournalDelete(JournalDeleteTarget),
 }
 
 impl fmt::Debug for PopupRequest {
@@ -171,6 +185,7 @@ impl fmt::Debug for PopupRequest {
                 .field("issue_id", issue_id)
                 .finish(),
             Self::DraftAttachmentInput { .. } => f.debug_struct("DraftAttachmentInput").finish(),
+            Self::JournalDelete(target) => f.debug_tuple("JournalDelete").field(target).finish(),
         }
     }
 }

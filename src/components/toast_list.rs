@@ -69,6 +69,26 @@ impl ToastListComponent {
                     reason = reason.as_str()
                 )
             }
+            UsecaseFailure::RemoteJournalDelete { journal_id, reason } => {
+                tr!(
+                    "toast-remote-journal-delete-failed",
+                    journal_id = journal_id.to_string(),
+                    reason = reason.as_str()
+                )
+            }
+            UsecaseFailure::RemoteJournalDeleteConfirm { journal_id, reason } => {
+                tr!(
+                    "toast-remote-journal-delete-unconfirmed",
+                    journal_id = journal_id.to_string(),
+                    reason = reason.as_str()
+                )
+            }
+            UsecaseFailure::RemoteJournalDeleteAborted { journal_id } => {
+                tr!(
+                    "toast-remote-journal-delete-aborted",
+                    journal_id = journal_id.to_string()
+                )
+            }
             UsecaseFailure::LocalJournalUpload { reason, .. } => {
                 tr!(
                     "toast-local-journal-upload-failed",
@@ -338,6 +358,41 @@ mod tests {
             "toast_list_remote_journal_upload_confirm_failure",
             &toast_list,
         );
+    }
+
+    #[test]
+    fn snapshot_remote_journal_delete_failure() {
+        let mut toast_list = ToastListComponent::default();
+        toast_list.push_failure(&UsecaseFailure::RemoteJournalDelete {
+            journal_id: JournalId::new(10),
+            reason: "network error: offline".to_string(),
+        });
+
+        render_toast_snapshot("toast_list_remote_journal_delete_failure", &toast_list);
+    }
+
+    #[test]
+    fn snapshot_remote_journal_delete_confirm_failure() {
+        let mut toast_list = ToastListComponent::default();
+        toast_list.push_failure(&UsecaseFailure::RemoteJournalDeleteConfirm {
+            journal_id: JournalId::new(10),
+            reason: "network error: offline".to_string(),
+        });
+
+        render_toast_snapshot(
+            "toast_list_remote_journal_delete_confirm_failure",
+            &toast_list,
+        );
+    }
+
+    #[test]
+    fn snapshot_remote_journal_delete_aborted() {
+        let mut toast_list = ToastListComponent::default();
+        toast_list.push_failure(&UsecaseFailure::RemoteJournalDeleteAborted {
+            journal_id: JournalId::new(10),
+        });
+
+        render_toast_snapshot("toast_list_remote_journal_delete_aborted", &toast_list);
     }
 
     #[test]

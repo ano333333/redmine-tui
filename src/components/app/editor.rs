@@ -26,7 +26,9 @@ pub(super) fn can_start_editing(context: &EditorTarget, editor_open: bool, store
             journal_id,
         } => !matches!(
             store.get_remote_journal(*issue_id, *journal_id).state,
-            RemoteJournalState::Uploading { .. } | RemoteJournalState::Conflicted { .. }
+            RemoteJournalState::Uploading { .. }
+                | RemoteJournalState::Conflicted { .. }
+                | RemoteJournalState::Deleting
         ),
         EditorTarget::LocalJournal { issue_id } => matches!(
             store.try_get_local_journal(*issue_id),

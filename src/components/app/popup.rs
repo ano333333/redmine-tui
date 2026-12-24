@@ -11,6 +11,7 @@ use crate::components::attachment_input_popup::{
 use crate::components::date_picker_popup::component::DatePickerPopupComponent;
 use crate::components::issue_property_conflict_popup::IssuePropertyConflictComponent;
 use crate::components::issue_select_popup::component::IssueSelectPopupComponent;
+use crate::components::journal_delete_popup::JournalDeletePopupComponent;
 use crate::components::number_input_popup::NumberInputPopupComponent;
 use crate::components::remote_journal_conflict_popup::RemoteJournalConflictComponent;
 use crate::components::select_box_popup::{EventProcessResult, SelectBoxPopupComponent};
@@ -132,6 +133,9 @@ impl AppComponent<'_> {
                 self.push_attachment_input_popup(AttachmentDestination::Draft(observer));
                 return;
             }
+            PopupRequest::JournalDelete(target) => {
+                PopupComponent::JournalDelete(JournalDeletePopupComponent::new(target))
+            }
         };
         self.popup_components.push_back(popup_component);
     }
@@ -226,6 +230,10 @@ impl AppComponent<'_> {
                     let widget = component.create_widget(area);
                     frame.render_widget(widget, area);
                 }
+                PopupComponent::JournalDelete(component) => {
+                    let widget = component.create_widget();
+                    frame.render_widget(widget, area);
+                }
             }
         }
     }
@@ -260,6 +268,7 @@ impl PopupComponent<'_> {
             }
             Self::IssuePropertyConflict(component) => component.process_event(event),
             Self::RemoteJournalConflict(component) => component.process_event(event),
+            Self::JournalDelete(component) => component.process_event(event, dispatcher),
         }
         .map(PopupResult::Request)
     }

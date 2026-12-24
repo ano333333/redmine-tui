@@ -346,9 +346,18 @@ impl RedmineClient for DemoRedmineClient {
             state
                 .journals
                 .values_mut()
-                .flat_map(|journals| journals.iter_mut())
-                .find(|journal| journal.id == journal_id)
-                .map(|journal| journal.notes = notes.to_string())
+                .find_map(|journals| {
+                    let index = journals
+                        .iter()
+                        .position(|journal| journal.id == journal_id)?;
+                    // Redmineは、detailがなくnotesが空白だけになったJournalを削除する。
+                    if journals[index].details.is_empty() && notes.trim().is_empty() {
+                        journals.remove(index);
+                    } else {
+                        journals[index].notes = notes.to_string();
+                    }
+                    Some(())
+                })
                 .ok_or_else(|| {
                     Self::not_found("PUT", format!("/journals/{}.json", journal_id.get()))
                 })
@@ -821,6 +830,27 @@ mod tests {
         assert_eq!(added.issue_id, IssueId::new(3));
         assert_eq!(added.user, "user1");
         assert_eq!(added.notes, "local addition");
+    }
+
+    #[test]
+    fn emptied_notes_delete_only_the_journal_without_details() {
+        let client = sample_client();
+        let runtime = Builder::new_current_thread().build().unwrap();
+
+        for id in [2, 3] {
+            runtime
+                .block_on(client.update_journal_notes(JournalId::new(id), ""))
+                .unwrap();
+        }
+
+        let fetched = runtime.block_on(client.get_issue(IssueId::new(3))).unwrap();
+        let ids: Vec<_> = fetched
+            .aggregate
+            .journals
+            .iter()
+            .map(|journal| journal.id.get())
+            .collect();
+        assert_eq!(ids, [1, 2]);
     }
 
     #[test]
