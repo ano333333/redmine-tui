@@ -1,4 +1,4 @@
-//! カスタムフィールドの編集対象と、今の値や定義から作った選択肢をpopupの要求にまとめる。
+//! カスタムフィールドの編集対象と、今の値や定義から作った選択肢を、popupやeditorの要求にまとめる。
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -9,7 +9,9 @@ use crate::components::custom_field_value::write_custom_field_value;
 use crate::components::property_options::{
     build_assigned_to_options, build_target_version_options,
 };
-use crate::components::{NumberTextKind, PopupRequest, SelectionTarget};
+use crate::components::{
+    ComponentRequest, EditorIntent, EditorTarget, NumberTextKind, PopupRequest, SelectionTarget,
+};
 use crate::entities::{CustomField, CustomFieldFormat};
 use crate::stores::{Dispatcher, Store};
 use crate::vos::{CustomFieldId, IssueId, ProjectId};
@@ -19,11 +21,11 @@ use super::super::custom_field_display::format_custom_value_item;
 const DATE_FORMAT: &str = "%Y-%m-%d";
 
 /// `index`は`IssueView::custom_values`の並びでの位置。編集できないフィールドには`None`を返す。
-pub fn popup_request(
+pub fn edit_request(
     index: usize,
     issue_id: IssueId,
     dispatcher: &Rc<RefCell<Dispatcher>>,
-) -> Option<PopupRequest> {
+) -> Option<ComponentRequest> {
     let dispatcher_ref = dispatcher.borrow();
     let store = dispatcher_ref.store();
     let (issue, _) = store.get_issue(issue_id);
@@ -44,20 +46,33 @@ pub fn popup_request(
             .to_string(),
         observer: Box::new(value_writer(dispatcher.clone(), issue_id, field.id)),
     };
-    match field.format {
+    let editor = |is_single_line| {
+        ComponentRequest::Editor(EditorIntent::Edit {
+            target: EditorTarget::CustomField {
+                issue_id,
+                id: field.id,
+                is_single_line,
+            },
+            initial_text: current.unwrap_or_default().to_string(),
+        })
+    };
+    let popup = match field.format {
+        CustomFieldFormat::String | CustomFieldFormat::Link => return Some(editor(true)),
+        CustomFieldFormat::Text => return Some(editor(false)),
         CustomFieldFormat::Date => {
             let mut write = value_writer(dispatcher.clone(), issue_id, field.id);
-            Some(PopupRequest::DatePicker {
+            PopupRequest::DatePicker {
                 selected_date: current.and_then(parse_date),
                 observer: Box::new(move |date| {
                     write(date.map(|date| date.format(DATE_FORMAT).to_string()));
                 }),
-            })
+            }
         }
-        CustomFieldFormat::Int => Some(number_input(NumberTextKind::Integer, is_integer)),
-        CustomFieldFormat::Float => Some(number_input(NumberTextKind::Decimal, is_decimal)),
-        _ => select_box(store, field, issue_id, issue.project_id(), current),
-    }
+        CustomFieldFormat::Int => number_input(NumberTextKind::Integer, is_integer),
+        CustomFieldFormat::Float => number_input(NumberTextKind::Decimal, is_decimal),
+        _ => select_box(store, field, issue_id, issue.project_id(), current)?,
+    };
+    Some(ComponentRequest::Popup(popup))
 }
 
 fn value_writer(
@@ -223,8 +238,8 @@ mod tests {
     fn request(
         custom_fields: Vec<CustomField>,
         custom_value: IssueCustomValue,
-    ) -> Option<PopupRequest> {
-        popup_request(0, ISSUE_ID, &dispatcher_with(custom_fields, custom_value))
+    ) -> Option<ComponentRequest> {
+        edit_request(0, ISSUE_ID, &dispatcher_with(custom_fields, custom_value))
     }
 
     /// 1件だけ積まれたActionを反映した後の、フィールドの値を確かめる。
@@ -263,7 +278,7 @@ mod tests {
 
     fn open(custom_field: CustomField, value: Option<&str>) -> Opened {
         let request = request(vec![custom_field], single(value));
-        let Some(PopupRequest::SelectBox {
+        let Some(ComponentRequest::Popup(PopupRequest::SelectBox {
             items,
             focused_index,
             include_none,
@@ -274,7 +289,7 @@ mod tests {
                     name,
                     candidates,
                 },
-        }) = request
+        })) = request
         else {
             panic!("expected a select box for the custom field, got {request:?}");
         };
@@ -393,11 +408,8 @@ mod tests {
     }
 
     #[test]
-    fn formats_not_edited_by_a_popup_request_nothing() {
+    fn formats_that_cannot_be_edited_request_nothing() {
         for format in [
-            CustomFieldFormat::String,
-            CustomFieldFormat::Text,
-            CustomFieldFormat::Link,
             CustomFieldFormat::Attachment,
             CustomFieldFormat::Unknown("progressbar".to_string()),
         ] {
@@ -436,7 +448,9 @@ mod tests {
         ] {
             let result = request(vec![field(CustomFieldFormat::Date, &[])], single(value));
 
-            let Some(PopupRequest::DatePicker { selected_date, .. }) = result else {
+            let Some(ComponentRequest::Popup(PopupRequest::DatePicker { selected_date, .. })) =
+                result
+            else {
                 panic!("expected a date picker, got {result:?}");
             };
             assert_eq!(selected_date, expected, "{value:?}");
@@ -453,8 +467,8 @@ mod tests {
                 vec![field(CustomFieldFormat::Date, &[])],
                 single(Some("2026-02-17")),
             );
-            let Some(PopupRequest::DatePicker { mut observer, .. }) =
-                popup_request(0, ISSUE_ID, &dispatcher)
+            let Some(ComponentRequest::Popup(PopupRequest::DatePicker { mut observer, .. })) =
+                edit_request(0, ISSUE_ID, &dispatcher)
             else {
                 panic!("expected a date picker");
             };
@@ -480,11 +494,11 @@ mod tests {
         for (format, value, expected) in cases {
             let result = request(vec![field(format.clone(), &[])], single(value));
 
-            let Some(PopupRequest::NumberTextInput {
+            let Some(ComponentRequest::Popup(PopupRequest::NumberTextInput {
                 title,
                 initial_text,
                 ..
-            }) = result
+            })) = result
             else {
                 panic!("expected a number input, got {result:?}");
             };
@@ -501,7 +515,8 @@ mod tests {
         ] {
             let result = request(vec![field(format, &[])], single(None));
 
-            let Some(PopupRequest::NumberTextInput { kind, .. }) = result else {
+            let Some(ComponentRequest::Popup(PopupRequest::NumberTextInput { kind, .. })) = result
+            else {
                 panic!("expected a number input, got {result:?}");
             };
             assert_eq!(kind, expected);
@@ -515,8 +530,9 @@ mod tests {
                 vec![field(CustomFieldFormat::Float, &[])],
                 single(Some("2")),
             );
-            let Some(PopupRequest::NumberTextInput { mut observer, .. }) =
-                popup_request(0, ISSUE_ID, &dispatcher)
+            let Some(ComponentRequest::Popup(PopupRequest::NumberTextInput {
+                mut observer, ..
+            })) = edit_request(0, ISSUE_ID, &dispatcher)
             else {
                 panic!("expected a number input");
             };
@@ -524,6 +540,44 @@ mod tests {
             observer(entered.map(String::from));
 
             assert_written(&dispatcher, expected);
+        }
+    }
+
+    #[test]
+    fn texts_open_the_editor_with_the_current_value() {
+        let cases = [
+            (CustomFieldFormat::String, Some("memo"), "memo", true),
+            (CustomFieldFormat::String, None, "", true),
+            (
+                CustomFieldFormat::Link,
+                Some("https://example.com"),
+                "https://example.com",
+                true,
+            ),
+            (
+                CustomFieldFormat::Text,
+                Some("line 1\nline 2\n"),
+                "line 1\nline 2\n",
+                false,
+            ),
+        ];
+        for (format, value, expected_text, expected_single_line) in cases {
+            let result = request(vec![field(format, &[])], single(value));
+
+            let Some(ComponentRequest::Editor(intent)) = result else {
+                panic!("expected an editor request, got {result:?}");
+            };
+            assert_eq!(
+                intent,
+                EditorIntent::Edit {
+                    target: EditorTarget::CustomField {
+                        issue_id: ISSUE_ID,
+                        id: FIELD_ID,
+                        is_single_line: expected_single_line,
+                    },
+                    initial_text: expected_text.to_string(),
+                }
+            );
         }
     }
 }

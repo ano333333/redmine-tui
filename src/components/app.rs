@@ -307,7 +307,7 @@ impl<'a> AppComponent<'a> {
 mod tests {
     use super::editor::can_start_editing;
     use super::*;
-    use crate::vos::JournalId;
+    use crate::vos::{CustomFieldId, JournalId};
     use std::num::NonZeroUsize;
 
     use crate::components::attachment_input_popup::AttachmentDestination;
@@ -340,13 +340,22 @@ mod tests {
     }
 
     #[test]
-    fn can_start_editing_issue_body_unless_issue_is_uploading() {
+    fn can_start_editing_issue_body_and_custom_field_unless_issue_is_uploading() {
         let id = IssueId::new(3);
-        let context = EditorTarget::IssueBody { id };
+        let contexts = [
+            EditorTarget::IssueBody { id },
+            EditorTarget::CustomField {
+                issue_id: id,
+                id: CustomFieldId::new(10),
+                is_single_line: true,
+            },
+        ];
         let mut store = Store::new();
         crate::test_support::load_issue(&mut store, crate::test_support::sample_parent_issue());
 
-        assert!(can_start_editing(&context, false, &store));
+        for context in &contexts {
+            assert!(can_start_editing(context, false, &store), "{context:?}");
+        }
 
         store.consume_action(
             IssueAction::UpdateDescription {
@@ -357,7 +366,9 @@ mod tests {
         );
         store.consume_action(IssueAction::StartUpload { id }.into());
 
-        assert!(!can_start_editing(&context, false, &store));
+        for context in &contexts {
+            assert!(!can_start_editing(context, false, &store), "{context:?}");
+        }
     }
 
     #[test]
@@ -1175,7 +1186,6 @@ mod tests {
     fn confirming_a_custom_field_selection_writes_the_focused_candidate() {
         use crate::components::{PopupRequest, SelectionTarget};
         use crate::entities::IssueCustomValue;
-        use crate::vos::CustomFieldId;
 
         const SEVERITY: CustomFieldId = CustomFieldId::new(10);
         let mut sink = RequestSink::default();
@@ -1209,6 +1219,50 @@ mod tests {
             dispatcher.borrow().store().get_issue(3).0.custom_values(),
             [IssueCustomValue::single(SEVERITY, Some("High".to_string()))]
         );
+    }
+
+    #[test]
+    fn editor_result_is_written_to_the_custom_field() {
+        use crate::entities::IssueCustomValue;
+
+        const MEMO: CustomFieldId = CustomFieldId::new(10);
+        let cases = [
+            (
+                true,
+                "  ログイン\n画面の  不具合\n",
+                Some("ログイン 画面の 不具合"),
+            ),
+            (false, "1行目\n  2行目\n", Some("1行目\n  2行目\n")),
+            (true, "\n", None),
+            (false, "", None),
+        ];
+        for (is_single_line, edited_text, expected) in cases {
+            let mut sink = RequestSink::default();
+            let dispatcher = Rc::new(RefCell::new(Dispatcher::new()));
+            let mut issue = crate::test_support::sample_parent_issue();
+            issue.custom_values = vec![IssueCustomValue::single(MEMO, Some("before".to_string()))];
+            crate::test_support::dispatch_loaded_issue(&mut dispatcher.borrow_mut(), issue);
+            let mut app = AppComponent::new(
+                dispatcher.clone(),
+                Some(3.into()),
+                CursorRendering::Terminal,
+                &mut sink,
+            );
+            app.pending_editor_context = Some(EditorTarget::CustomField {
+                issue_id: 3.into(),
+                id: MEMO,
+                is_single_line,
+            });
+
+            app.handle_editor_completion(Ok(edited_text.to_string()));
+
+            dispatcher.borrow_mut().consume_action();
+            assert_eq!(
+                dispatcher.borrow().store().get_issue(3).0.custom_values(),
+                [IssueCustomValue::single(MEMO, expected.map(String::from))],
+                "{edited_text:?}"
+            );
+        }
     }
 
     #[test]

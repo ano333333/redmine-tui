@@ -21,7 +21,7 @@ use super::body::FocusEvent as BodyFocusEvent;
 use super::children_list::ChildrenListComponent;
 use super::children_list::EventProcessResult as ChildrenListEventProcessResult;
 use super::children_list::FocusEvent as ChildrenListFocusEvent;
-use super::custom_fields::{CustomFieldsComponent, popup_request as custom_field_popup_request};
+use super::custom_fields::{CustomFieldsComponent, edit_request as custom_field_edit_request};
 use super::field_grid::focus_state::EventProcessResult as FieldGridEventProcessResult;
 use super::field_grid::focus_state::FocusEvent as FieldGridFocusEvent;
 use super::header::EventProcessResult as HeaderEventProcessResult;
@@ -1313,8 +1313,7 @@ impl IssueDetailComponent {
                         return Some(ComponentRequest::Handled);
                     }
                     Some(FieldGridEventProcessResult::EditRequested(index)) => {
-                        return custom_field_popup_request(index, self.id, &dispatcher)
-                            .map(ComponentRequest::Popup);
+                        return custom_field_edit_request(index, self.id, &dispatcher);
                     }
                     Some(FieldGridEventProcessResult::Handled) => {
                         return Some(ComponentRequest::Handled);

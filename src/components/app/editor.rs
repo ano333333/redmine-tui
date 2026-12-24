@@ -1,5 +1,6 @@
 //! 外部editorの起動要求と、editorで編集したテキストの反映。
 
+use crate::components::custom_field_value::write_custom_field_value;
 use crate::components::{EditorTarget, RequestSink};
 use crate::platform::editor::EditorRequest;
 use crate::stores::{
@@ -18,7 +19,7 @@ pub(super) fn can_start_editing(context: &EditorTarget, editor_open: bool, store
         return false;
     }
     match context {
-        EditorTarget::IssueBody { id } => {
+        EditorTarget::IssueBody { id } | EditorTarget::CustomField { issue_id: id, .. } => {
             !matches!(store.try_get_issue_state(*id), Some(IssueState::Uploading))
         }
         EditorTarget::RemoteJournal {
@@ -45,7 +46,7 @@ pub(super) fn can_start_editing(context: &EditorTarget, editor_open: bool, store
     }
 }
 
-/// 題名は1行のため、editorで入力した改行と連続する空白を1つの空白にまとめ、前後の空白を除く。
+/// 1行の値にするため、editorで入力した改行と連続する空白を1つの空白にまとめ、前後の空白を除く。
 fn single_line(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
@@ -106,6 +107,18 @@ impl AppComponent<'_> {
                         id,
                         body: edited_text,
                     });
+            }
+            Some(EditorTarget::CustomField {
+                issue_id,
+                id,
+                is_single_line,
+            }) => {
+                let value = if is_single_line {
+                    single_line(&edited_text)
+                } else {
+                    edited_text
+                };
+                write_custom_field_value(&mut self.dispatcher.borrow_mut(), issue_id, id, [value]);
             }
             Some(EditorTarget::RemoteJournal {
                 issue_id,

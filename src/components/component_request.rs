@@ -63,6 +63,12 @@ pub enum EditorTarget {
     IssueBody {
         id: IssueId,
     },
+    CustomField {
+        issue_id: IssueId,
+        id: CustomFieldId,
+        /// 編集した本文を1行にまとめる。
+        is_single_line: bool,
+    },
     RemoteJournal {
         issue_id: IssueId,
         journal_id: JournalId,
