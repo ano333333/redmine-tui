@@ -1,4 +1,4 @@
-use std::cmp::min;
+use std::cmp::{max, min};
 
 use ratatui::buffer::Buffer;
 use ratatui::layout::{Position, Rect, Size};
@@ -109,74 +109,25 @@ impl<'a> VerticalScrollWidget<'a> {
             return;
         }
 
-        // グローバル y 座標で見ると、
-        // PropertyWidget は [self.line_count_sum, self.line_count_sum + line_count) を占める。
-        // ここから、今回表示したい範囲 [offset_y, offset_y + self.buffer.height) との重なりだけを描画する。
+        // `widget`の先頭のうち表示範囲より上に切れる行数と、表示範囲での描き始めの行。
+        let clipped_top = visible_start.saturating_sub(widget_start);
+        let dst_top = widget_start.saturating_sub(visible_start);
+        let visible_line_count = min(widget_end, visible_end) - max(widget_start, visible_start);
+        let width = self.buffer.area.width;
 
-        if self.state.offset_y <= self.line_count_sum {
-            // Case 1: Widget の先頭から描ける場合
-            //
-            //     global y
-            //        v
-            //
-            //     offset_y                                  +
-            //                                               |
-            //                                               |
-            //   line_count_sum     +------------------+     | visible
-            //                      |      Widget      |     |
-            //                      |                  |     |
-            //                      |                  |     +
-            //                      |                  |
-            //                      +------------------+
-            //
-            //   self.state.offset_y <= self.line_count_sum
-            //   -> Widget の先頭は表示範囲内にあるので、
-            //      Widget を先頭からそのまま Buffer に描ける
-            let area_offset_y = self.line_count_sum - self.state.offset_y;
-            let area = Rect::new(
-                0,
-                area_offset_y,
-                self.buffer.area.width,
-                self.buffer.area.height - area_offset_y,
-            );
+        if visible_line_count == line_count {
+            let area = Rect::new(0, dst_top, width, self.buffer.area.height - dst_top);
             widget.render(area, &mut self.buffer);
         } else {
-            // Case 2: Widget の先頭が表示範囲より上にある場合
-            //
-            //     global y
-            //        v
-            //
-            //   line_count_sum     +------------------+
-            //                      |      Widget      |
-            //                      |                  |
-            //     offset_y         |                  |    +
-            //                      |                  |    |
-            //                      +------------------+    |
-            //                                              | visible
-            //                                              |
-            //                                              +
-            //
-            //   self.line_count_sum < self.state.offset_y < self.line_count_sum + line_count
-            //   -> Widget 上部は画面外に切れるので、
-            //      一時 Buffer に描いてから
-            //      (self.state.offset_y - self.line_count_sum) 行目以降だけを self.buffer に転写する
-            let temp_buffer_area = Rect::new(0, 0, self.buffer.area.width, line_count);
-            let mut temp_buffer = Buffer::empty(temp_buffer_area);
-            widget.render(temp_buffer_area, &mut temp_buffer);
+            // 見える高さだけを渡すと、`Layout`で行を並べるWidgetが行を縮めてしまい、`line_count`で
+            // 計算したカーソル位置とずれる。全体を描いてから、見える行だけを写す。
+            let full_area = Rect::new(0, 0, width, line_count);
+            let mut full_buffer = Buffer::empty(full_area);
+            widget.render(full_area, &mut full_buffer);
 
-            let overlapping_height = min(widget_end - visible_start, temp_buffer_area.height);
-            for y in 0..overlapping_height {
-                for x in 0..temp_buffer_area.width {
-                    let src_x = x;
-                    let src_y = self.state.offset_y - self.line_count_sum + y;
-                    let dst_x = x;
-                    let dst_y = y;
-                    let Some(src_cell) = temp_buffer.cell((src_x, src_y)).cloned() else {
-                        continue;
-                    };
-                    if let Some(dst_cell) = self.buffer.cell_mut((dst_x, dst_y)) {
-                        *dst_cell = src_cell;
-                    }
+            for y in 0..visible_line_count {
+                for x in 0..width {
+                    self.buffer[(x, dst_top + y)] = full_buffer[(x, clipped_top + y)].clone();
                 }
             }
         }
@@ -239,7 +190,7 @@ impl<'a> Widget for VerticalScrollWidget<'a> {
 
 #[cfg(test)]
 mod tests {
-    use ratatui::layout::{Position, Rect, Size};
+    use ratatui::layout::{Constraint, Layout, Position, Rect, Size};
     use ratatui::widgets::Paragraph;
 
     use super::*;
@@ -457,6 +408,45 @@ mod tests {
             1,
             widget,
         );
+    }
+
+    /// 3行の項目を`Layout`で縦に並べるWidget。高さが足りないと項目が縮む。
+    struct StackedRows;
+
+    impl Widget for StackedRows {
+        fn render(self, area: Rect, buf: &mut Buffer) {
+            let rows = Layout::vertical([Constraint::Length(3); 3]).split(area);
+            for (row, text) in rows.iter().zip(["a1\na2\na3", "b1\nb2\nb3", "c1\nc2\nc3"]) {
+                Paragraph::new(text).render(*row, buf);
+            }
+        }
+    }
+
+    #[test]
+    fn a_widget_cut_at_the_bottom_keeps_its_row_heights() {
+        let state = VerticalScrollWidgetState::new();
+        let mut widget = VerticalScrollWidget::new(&state, Size::new(2, 5));
+        widget.render_widget(StackedRows, 9);
+        let area = Rect::new(0, 0, 2, 5);
+        let mut buffer = Buffer::empty(area);
+
+        widget.render(area, &mut buffer);
+
+        assert_eq!(buffer, Buffer::with_lines(["a1", "a2", "a3", "b1", "b2"]));
+    }
+
+    #[test]
+    fn a_widget_cut_at_both_ends_keeps_its_row_heights() {
+        let mut state = VerticalScrollWidgetState::new();
+        state.update(Position { x: 0, y: 6 }, 5);
+        let mut widget = VerticalScrollWidget::new(&state, Size::new(2, 5));
+        widget.render_widget(StackedRows, 9);
+        let area = Rect::new(0, 0, 2, 5);
+        let mut buffer = Buffer::empty(area);
+
+        widget.render(area, &mut buffer);
+
+        assert_eq!(buffer, Buffer::with_lines(["a3", "b1", "b2", "b3", "c1"]));
     }
 
     fn build_scroll_widget(
