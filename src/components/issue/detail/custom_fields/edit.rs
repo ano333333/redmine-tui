@@ -47,13 +47,11 @@ pub fn edit_request(
     }
 
     let current = custom_value.values().first().map(String::as_str);
-    let number_input = |kind, is_valid: fn(&str) -> bool| PopupRequest::NumberTextInput {
+    let number_input = |kind| PopupRequest::NumberTextInput {
         title: field.name.clone(),
         kind,
-        initial_text: current
-            .filter(|text| is_valid(text))
-            .unwrap_or_default()
-            .to_string(),
+        // 数でない値も渡す。空で開くと、そのまま確定したときに保存済みの値が消える。
+        initial_text: current.unwrap_or_default().to_string(),
         observer: Box::new(value_writer(dispatcher.clone(), issue_id, field.id)),
     };
     let editor = |is_single_line| {
@@ -78,8 +76,8 @@ pub fn edit_request(
                 }),
             }
         }
-        CustomFieldFormat::Int => number_input(NumberTextKind::Integer, is_integer),
-        CustomFieldFormat::Float => number_input(NumberTextKind::Decimal, is_decimal),
+        CustomFieldFormat::Int => number_input(NumberTextKind::Integer),
+        CustomFieldFormat::Float => number_input(NumberTextKind::Decimal),
         _ => match select_box(store, field, issue_id, issue.project_id(), current) {
             Some(select_box) => select_box,
             None => return Some(not_editable()),
@@ -101,16 +99,6 @@ fn parse_date(text: &str) -> Option<DateTime<Local>> {
     Local
         .from_local_datetime(&date.and_hms_opt(0, 0, 0)?)
         .single()
-}
-
-/// 桁数によらず判定するため、数値には変換しない。
-fn is_integer(text: &str) -> bool {
-    let digits = text.strip_prefix(['+', '-']).unwrap_or(text);
-    !digits.is_empty() && digits.chars().all(|c| c.is_ascii_digit())
-}
-
-fn is_decimal(text: &str) -> bool {
-    text.parse::<f64>().is_ok_and(f64::is_finite)
 }
 
 /// 選択で編集しない形式には`None`を返す。
@@ -504,16 +492,15 @@ mod tests {
     }
 
     #[test]
-    fn numbers_open_with_the_current_text_only_when_it_is_a_number_of_the_format() {
+    fn numbers_open_with_the_current_text_even_when_it_is_not_a_number() {
         let cases = [
             (CustomFieldFormat::Int, Some("+007"), "+007"),
             (CustomFieldFormat::Int, Some("-3"), "-3"),
-            (CustomFieldFormat::Int, Some("1.5"), ""),
-            (CustomFieldFormat::Int, Some("-"), ""),
+            (CustomFieldFormat::Int, Some("1.5"), "1.5"),
             (CustomFieldFormat::Int, None, ""),
             (CustomFieldFormat::Float, Some("-1.50"), "-1.50"),
-            (CustomFieldFormat::Float, Some("inf"), ""),
-            (CustomFieldFormat::Float, Some("abc"), ""),
+            (CustomFieldFormat::Float, Some("1e309"), "1e309"),
+            (CustomFieldFormat::Float, Some("abc"), "abc"),
         ];
         for (format, value, expected) in cases {
             let result = request(vec![field(format.clone(), &[])], single(value));

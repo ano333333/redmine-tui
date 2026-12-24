@@ -48,7 +48,7 @@ impl<'a> NumberInputPopupComponent<'a> {
 
     /// 負の数も受け付け、入力した文字列を`observer`へ渡す。数値に変換しないため、桁や表記が変わらない。
     ///
-    /// `initial_text`は`kind`の数か空文字列にする。
+    /// `initial_text`は`kind`の数でなくてもよく、確定するときに確かめる。
     pub fn for_text(
         title: String,
         kind: NumberTextKind,
@@ -152,7 +152,8 @@ impl<'a> NumberInputPopupComponent<'a> {
 
     fn process_action(&mut self, action: Action) -> Option<PopupResponse> {
         match action {
-            Action::Confirm => match entered_number(&self.textarea.lines()[0], self.kind) {
+            // 初期値は改行を含むことがある。1行目だけを見ると、残りの行を黙って捨ててしまう。
+            Action::Confirm => match entered_number(&self.textarea.lines().join("\n"), self.kind) {
                 Ok(number) => Some(PopupResponse::confirmed((self.observer)(number))),
                 Err(error) => {
                     self.error = Some(error);
@@ -517,6 +518,47 @@ mod tests {
 
             assert_eq!(*entered.borrow(), Some(Some(expected.to_string())));
         }
+    }
+
+    #[test]
+    fn enter_on_an_invalid_initial_text_keeps_the_popup_open_without_notifying() {
+        for (kind, text) in [
+            (NumberTextKind::Decimal, "1e309"),
+            (NumberTextKind::Decimal, "abc"),
+            (NumberTextKind::Decimal, "\n1.5"),
+            (NumberTextKind::Integer, "\n5"),
+            (NumberTextKind::Integer, "5\n6"),
+        ] {
+            let entered = Rc::new(RefCell::new(None));
+            let mut component = text_component(kind, text, entered.clone());
+
+            let result = component.process_event(key_event(KeyCode::Enter));
+
+            assert!(
+                matches!(
+                    result,
+                    Some(PopupResponse {
+                        request: ComponentRequest::Handled,
+                        keep: true
+                    })
+                ),
+                "{text:?}"
+            );
+            assert_eq!(*entered.borrow(), None, "{text:?}");
+        }
+    }
+
+    #[test]
+    fn invalid_initial_text_can_be_corrected_from_its_end() {
+        let entered = Rc::new(RefCell::new(None));
+        let mut component = text_component(NumberTextKind::Decimal, "1e309", entered.clone());
+        component.process_event(key_event(KeyCode::Enter));
+
+        component.process_event(key_event(KeyCode::Backspace));
+        type_text(&mut component, "8");
+        component.process_event(key_event(KeyCode::Enter));
+
+        assert_eq!(*entered.borrow(), Some(Some("1e308".to_string())));
     }
 
     #[test]
