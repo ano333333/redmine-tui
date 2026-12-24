@@ -96,9 +96,12 @@ fn value_writer(
 
 fn parse_date(text: &str) -> Option<DateTime<Local>> {
     let date = NaiveDate::parse_from_str(text, DATE_FORMAT).ok()?;
-    Local
-        .from_local_datetime(&date.and_hms_opt(0, 0, 0)?)
-        .single()
+    // 夏時間の切り替えで午前0時が存在しない日は、同じ日の午前1時で表す。
+    [0, 1].into_iter().find_map(|hour| {
+        Local
+            .from_local_datetime(&date.and_hms_opt(hour, 0, 0)?)
+            .earliest()
+    })
 }
 
 /// 選択で編集しない形式には`None`を返す。
