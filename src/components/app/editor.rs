@@ -116,7 +116,8 @@ impl AppComponent<'_> {
                 let value = if is_single_line {
                     single_line(&edited_text)
                 } else {
-                    edited_text
+                    // editorが末尾に足す改行を残すと、編集していない値にも差分が生まれる。
+                    edited_text.trim_end_matches(['\n', '\r']).to_string()
                 };
                 let result = write_custom_field_value(
                     &mut self.dispatcher.borrow_mut(),

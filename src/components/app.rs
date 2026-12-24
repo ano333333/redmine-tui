@@ -1240,9 +1240,9 @@ mod tests {
                 "  ログイン\n画面の  不具合\n",
                 Some("ログイン 画面の 不具合"),
             ),
-            (false, "1行目\n  2行目\n", Some("1行目\n  2行目\n")),
+            (false, "1行目\n  2行目\n\n", Some("1行目\n  2行目")),
             (true, "\n", None),
-            (false, "", None),
+            (false, "\n", None),
         ];
         for (is_single_line, edited_text, expected) in cases {
             let mut sink = RequestSink::default();
