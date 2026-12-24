@@ -1,0 +1,176 @@
+<!doctype html>
+<html lang="ja">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>ADR 24 — Issueのカスタムフィールドの編集</title>
+    <link rel="stylesheet" href="../assets/doc.css" />
+  </head>
+  <body>
+    <main>
+<h1>24. Issueのカスタムフィールドの編集</h1>
+<h2 id="status">Status</h2>
+<p><span class="status status--proposed">Proposed</span></p>
+<h2 id="context">Context</h2>
+<p><a href="021.html">ADR 21</a>でIssueのカスタムフィールドを表示したが、編集はできない（ANO-251）。Issue詳細のカスタムフィールドのブロックは、フィールドを1件ずつfocusできる。値は<code>IssueAggregate.custom_values</code>に文字列のまま持ち、単一の値と<code>multiple</code>の値を<code>CustomValue</code>の<code>Single</code>と<code>Multiple</code>で分けている。<code>IssueView::custom_values()</code>は未保存の編集を反映しない。</p>
+<p>Issueの属性の編集は、編集ごとに<code>IssuePropertyDiff</code>を積み、保存のときに属性ごとにまとめて<code>PUT /issues/:id.json</code>で送る。保存の前にIssueを取得し直し、サーバーの値がdiffの<code>before</code>とも<code>after</code>とも違う属性を競合としてpopupに出す。</p>
+<p>Redmine 6.1で、カスタムフィールドの更新は次のように振る舞う。</p>
+<div class="table-wrap">
+<table>
+<thead>
+<tr><th>操作</th><th>結果</th></tr>
+</thead>
+<tbody>
+<tr><td><code>custom_fields</code>に一部のフィールドだけを送る</td><td>送ったフィールドだけが変わる</td></tr>
+<tr><td>必須のフィールドが空のIssueに、別のフィールドだけを送る</td><td><code>422</code>。空の<code>custom_fields: []</code>を送っても同じ</td></tr>
+<tr><td>同じIssueに、<code>custom_fields</code>を含めずに他の属性を送る</td><td>成功する</td></tr>
+<tr><td><code>multiple</code>のフィールドに値を順不同で、または重複して送る</td><td>Redmineが決めた順で、重複を除いて保存される</td></tr>
+<tr><td>選択肢にない値、形式に合わない値を送る</td><td><code>422</code>。<code>errors</code>の文にフィールド名が入る</td></tr>
+<tr><td>単一の値のフィールドに配列を送る</td><td>要素が1つでも<code>422</code></td></tr>
+<tr><td><code>multiple</code>のフィールドに文字列を送る</td><td>1つの値として保存される</td></tr>
+<tr><td>利用者が編集できないフィールド、Issueで無効なフィールドを送る</td><td>エラーにならず、無視される</td></tr>
+<tr><td>値を消す</td><td>単一の値は<code>""</code>、<code>multiple</code>は<code>[]</code>を送る</td></tr>
+<tr><td>boolに<code>true</code>を送る</td><td><code>"true"</code>のまま保存される。<code>"1"</code>と<code>"0"</code>で送る</td></tr>
+<tr><td>textに改行を送る</td><td><code>\r\n</code>も<code>\n</code>も送ったまま保存される</td></tr>
+</tbody>
+</table>
+</div>
+<p>保存済みの値には、次の性質がある。</p>
+<ul>
+<li>管理者がlistの選択肢を消しても、Issueの値は残る。その値を変えなければ、他のフィールドの保存は妨げられない。Webの編集画面は、候補にない今の値を選択肢に加えて表示する。</li>
+<li>管理者が<code>multiple</code>のフィールドを単一の値に変えると、Redmineは値を1つに減らす。単一の値のフィールドが複数の値を返すことはない。</li>
+<li>boolに<code>"1"</code>と<code>"0"</code>以外の値が入るのは、APIから送ったときだけである。Webは<code>"1"</code>以外を「いいえ」と表示する。</li>
+<li>intには<code>"007"</code>や<code>"+7"</code>のような表記がWebからも入る。</li>
+</ul>
+<p>定義（<code>GET /custom_fields.json</code>）は<code>is_required</code>、<code>min_length</code>、<code>max_length</code>、<code>regexp</code>を返す。役割やステータスごとにワークフローで必須や読み取り専用にした設定は返さない。userとversionの候補を絞る設定（役割、バージョンの状態）も返さない。</p>
+<p>attachment形式の値を変えるには、ファイルをuploadして得たtokenを送る必要がある。</p>
+<h2 id="decision">Decision</h2>
+<h3 id="単一の値と複数の値を同じ型で持つ">単一の値と複数の値を同じ型で持つ</h3>
+<p><code>CustomValue</code>をなくし、値を文字列の並びで持つ。フィールドが<code>multiple</code>かどうかは、値と一緒に持つ。</p>
+<pre><code class="language-rust">pub struct IssueCustomValue {
+    pub id: CustomFieldId,
+    multiple: bool,
+    values: Vec&lt;String&gt;,
+}
+
+impl IssueCustomValue {
+    pub fn single(id: CustomFieldId, value: Option&lt;String&gt;) -&gt; Self;
+    pub fn multiple(id: CustomFieldId, values: impl IntoIterator&lt;Item = String&gt;) -&gt; Self;
+    pub fn values(&amp;self) -&gt; &amp;[String];
+    pub fn with_values(&amp;self, values: impl IntoIterator&lt;Item = String&gt;) -&gt; Option&lt;Self&gt;;
+}
+</code></pre>
+<ul>
+<li><code>values</code>は外から書き換えられない。空文字列と重複は持たず、値がなければ空になる。</li>
+<li>単一の値のフィールドの値は、1つまでしか受け取らない関数で作る。値の集合で置き換える<code>with_values</code>は、単一の値のフィールドに2つ以上の値を渡すと<code>None</code>を返す。</li>
+<li>Redmineの応答が<code>multiple</code>の印と値の形で食い違うときは、これまでどおりclientがエラーを返す。</li>
+</ul>
+<h3 id="値の変更をissuepropertydiffに加える">値の変更を<code>IssuePropertyDiff</code>に加える</h3>
+<p>カスタムフィールドの値の変更を、他の属性と同じdiffで表す。</p>
+<pre><code class="language-rust">pub struct IssueCustomFieldDiff {
+    pub id: CustomFieldId,
+    pub before: BTreeSet&lt;String&gt;,
+    pub after: BTreeSet&lt;String&gt;,
+}
+
+pub enum IssuePropertyDiff {
+    // ...
+    CustomField(IssueCustomFieldDiff),
+}
+</code></pre>
+<ul>
+<li>同じ属性かどうかは、フィールドのIDまで含めて判定する。diffをまとめる処理と競合の検出は、フィールドごとに働く。</li>
+<li>値は集合で持ち、順序と重複を区別しない。</li>
+<li><code>IssueView::custom_values()</code>は、フィールドごとに最後のdiffの<code>after</code>を反映した値を返す。</li>
+<li>サーバーから取得したIssueにないフィールドのdiffは、サーバーの値を空として比べる。</li>
+<li>サーバーから取得したIssueで単一の値になっているフィールドに、複数の値を入れるdiffは、値が一致していても競合にする。<code>IssueView::custom_values()</code>は、そのdiffを反映しない。</li>
+</ul>
+<h3 id="変更したフィールドだけを送る">変更したフィールドだけを送る</h3>
+<p><code>IssueUpdate</code>に、変更したフィールドのID、値、<code>multiple</code>かどうかを持たせる。<code>multiple</code>かどうかは、Issueの値から引く。clientは、単一の値を文字列で、<code>multiple</code>の値を配列で送る。値がなければ、単一の値に<code>""</code>、<code>multiple</code>に<code>[]</code>を送る。変更したフィールドが1つもなければ、<code>custom_fields</code>を送らない。</p>
+<h3 id="focusしたフィールドをeで編集する">focusしたフィールドを<code>e</code>で編集する</h3>
+<p>propertyと同じく、focusしたフィールドで<code>e</code>を押すと、形式に応じた入力を開く。</p>
+<div class="table-wrap">
+<table>
+<thead>
+<tr><th>形式</th><th>入力</th><th>保存する値</th></tr>
+</thead>
+<tbody>
+<tr><td>list</td><td>選択popup。候補は定義の<code>possible_values</code></td><td>選んだ値</td></tr>
+<tr><td>bool</td><td>選択popup。候補は定義の<code>possible_values</code></td><td><code>"1"</code>または<code>"0"</code></td></tr>
+<tr><td>enumeration</td><td>選択popup。候補は定義の<code>possible_values</code></td><td>選んだ項目のID</td></tr>
+<tr><td>user</td><td>選択popup。候補は担当者と同じ</td><td>利用者のID</td></tr>
+<tr><td>version</td><td>選択popup。候補は対象バージョンと同じ</td><td>バージョンのID</td></tr>
+<tr><td>date</td><td>日付popup</td><td><code>YYYY-MM-DD</code></td></tr>
+<tr><td>int、float</td><td>数値popup。intは整数だけを受け付ける</td><td>入力した数の文字列</td></tr>
+<tr><td>string、link</td><td>editor。題名と同じく1行にまとめる</td><td>入力した文字列</td></tr>
+<tr><td>text</td><td>editor</td><td>入力した文字列</td></tr>
+</tbody>
+</table>
+</div>
+<p><code>multiple</code>のフィールドは、複数選択popupで編集する。候補を一覧にして、項目ごとに選択を切り替え、確定でまとめて書き戻す。<code>multiple</code>にできる形式は、list、enumeration、user、versionである。</p>
+<p>今の値が候補にないときは、Webと同じく、今の値を候補の末尾に加える。</p>
+<p>attachment形式、未知の形式、定義のないフィールドは編集できない。<code>e</code>を押すと、編集できないことを通知する。</p>
+<h3 id="値を設定するときに必須のフィールドを空にさせない">値を設定するときに、必須のフィールドを空にさせない</h3>
+<p>定義に<code>is_required</code>を持たせる。必須のフィールドでは、選択popupに「選択なし」を出さない。日付、数値、editor、複数選択で値を空にしたときは、通知して元の値を保つ。</p>
+<p>それ以外の検査はRedmineに任せる。保存が<code>422</code>になったら、他の属性の保存の失敗と同じく、Redmineの<code>errors</code>を通知に出し、編集した値を残す。次の場合がこれに当たる。</p>
+<ul>
+<li>編集していない必須のフィールドが空のまま</li>
+<li>ワークフローで必須にしたフィールドが空</li>
+<li>文字数や正規表現に合わない値</li>
+<li>userやversionで、フィールドの設定が候補から外している値</li>
+</ul>
+<h3 id="競合popupにフィールド名と表示用の値を出す">競合popupにフィールド名と表示用の値を出す</h3>
+<p>カスタムフィールドの競合は、他の属性と同じ競合popupに出す。行の名前はフィールド名にし、値は<a href="021.html">ADR 21</a>の表示の規則で解釈する。</p>
+<h3 id="対象外">対象外</h3>
+<ul>
+<li>attachment形式の編集</li>
+<li>新規作成画面でのカスタムフィールドの入力</li>
+<li>トラッカーやプロジェクトをローカルで変えたときに、編集できるフィールドを決め直すこと</li>
+</ul>
+<h2 id="rationale">Rationale</h2>
+<p>値を形式ごとの型にせず文字列のまま持つのは、解釈に定義が要るためと、diffの型が増えるためである。Issueの応答は形式を返さないので、clientで型を付けるにはIssueの変換に定義を渡す必要があり、起動後に追加されたフィールドはどの型にもできない。diffは<code>before</code>と<code>after</code>が同じ型でなければならないので、形式ごとの型にすると、整数、日付、IDなどの型の数だけVariantが増える。形式ごとの解釈は、入力を開くときと、値を書き戻すときにだけ行う。</p>
+<p>単一の値と複数の値を同じ型にするのは、diffを扱う処理を1通りにするためである。<code>Single</code>と<code>Multiple</code>を分けたままdiffに持たせると、<code>before</code>と<code>after</code>の形が食い違う組み合わせを型が許す。Variantを2つに分ければ食い違いは防げるが、diffをmatchする箇所、Issueから値を引く処理、未設定の表現がどれも2通りになる。同じ並びで持つと、単一の値のフィールドに複数の値を持つ状態を並びの型が許す。そこで、<code>multiple</code>かどうかを値と一緒に持ち、値を作る関数でその状態を弾く。弾いた結果をpanicではなく<code>None</code>で返すのは、プログラムの誤りがなくてもその状態に至るためである。<code>multiple</code>のフィールドを編集している間に管理者がそれを単一の値に変えると、取得し直したIssueの値は単一になり、未保存のdiffは複数の値を持ったまま残る。</p>
+<p><code>IssuePropertyDiff</code>に加えるのは、保存、競合の検出、競合の解決、Undo/Redoに向けた編集順の保持を、他の属性と同じ仕組みで扱うためである。カスタムフィールドだけを別の経路で送ると、1回の保存が2つの要求に分かれ、片方だけが失敗する状態が生まれる。</p>
+<p>変更したフィールドだけを送り、変更がなければ<code>custom_fields</code>を送らないのは、Redmineが<code>custom_fields</code>を受け取ったときだけ全フィールドを検査するためである。常に送ると、空の必須フィールドを持つIssueでは、題名や進捗率だけの変更も保存できなくなる。</p>
+<p>diffの値を集合で持つのは、Redmineが保存のときに並べ直し、重複を除くためである。順序まで比べると、送った値と保存後の値が食い違い、変更していないフィールドが競合に見える。</p>
+<p>必須の検査を値の設定のときに行うのは、利用者が今触っているフィールドの誤りを、保存を待たずに知らせられるためである。<code>is_required</code>が<code>true</code>のフィールドを空にする保存はRedmineが必ず拒むので、TUIが先に止めても、保存できる値を止めることはない。</p>
+<p>保存の前に全フィールドを検査しないのは、TUIがRedmineの判定を再現できないためである。ワークフローによる必須と読み取り専用、候補を絞る設定は、定義から分からない。正規表現はRubyとRustで書式が違い、判定が食い違うことがある。</p>
+<h2 id="consequences">Consequences</h2>
+<ul>
+<li><code>CustomValue</code>がなくなり、表示は単一の値と複数の値を区別しなくなる。値のないフィールドの表現は、空の並びの1通りになる。</li>
+<li><code>IssuePropertyDiff</code>をmatchしている箇所（diffの畳み込み、<code>IssueAggregate</code>への適用と競合の検出、<code>IssueUpdate</code>、競合popup）にカスタムフィールドの分岐が加わる。属性の同一性は、Variantの種類だけでは決まらなくなる。</li>
+<li><code>IssueView::custom_values()</code>は、diffを反映した値を作って返す。基準値のスライスをそのまま返せなくなる。</li>
+<li>定義に<code>is_required</code>が加わる。<code>datas/</code>のfixture、seeder、Webデモのclientがそれを扱う。</li>
+<li>複数選択popupが加わる。</li>
+<li>編集していない必須のフィールドが空のIssueでは、カスタムフィールドを1つでも変えると、そのフィールドを埋めるまで保存できない。他の属性だけの変更は保存できる。</li>
+<li>ローカルでトラッカーやプロジェクトを変えた後に、変更先で無効なフィールドを編集すると、Redmineはその値を無視する。保存後の確認の取得で、画面の値はサーバーの値に戻る。</li>
+<li>利用者が編集できないフィールドも<code>e</code>で編集できる。Redmineはその値を無視し、同じく確認の取得で画面の値が戻る。</li>
+<li>userとversionの候補は、Redmineの編集画面より多いことがある。候補にない値を選ぶと、保存が<code>422</code>になる。</li>
+<li>textの改行は、editorが書いたまま送る。</li>
+<li>編集した<code>multiple</code>の値は、保存が終わるまで文字列の順で表示される。</li>
+<li>起動後に管理者がフィールドの<code>multiple</code>を変えると、取得済みのIssueの値と食い違う。単一の値に変わったフィールドに複数の値を入れた編集は、保存の前の取得で競合になる。ローカルの値を選んでも競合のまま残り、サーバーの値を選ぶまで保存できない。</li>
+</ul>
+<h2 id="alternatives-considered">Alternatives Considered</h2>
+<ul>
+<li>値を形式ごとの型に変換して持つ: 入力と表示を型で書けるが、clientが定義を持つ必要があり、diffのVariantが型の数だけ増える。採用しない。</li>
+<li><code>Single</code>と<code>Multiple</code>を残し、diffのVariantを単一の値用と複数の値用に分ける: 単一の値のフィールドに複数の値を持つ状態まで型で防げるが、diffを扱う処理が2通りになる。採用しない。</li>
+<li><code>multiple</code>かどうかを値に持たせず、使うたびに定義から引く: 値の型は小さくなるが、単一の値のフィールドに複数の値を持つ状態を作る時点で弾けない。採用しない。</li>
+<li>候補から消えたlistの値を、clientが取り除いて通知する: 候補にある値だけを扱えるが、RedmineのWebが表示している値がTUIでは空に見える。採用しない。</li>
+<li>カスタムフィールドの変更を、<code>IssuePropertyDiff</code>とは別の一覧に持つ: 既存のmatchを変えずに済むが、保存、競合の検出、編集順の保持を2系統で持つことになる。採用しない。</li>
+<li>保存のたびに全フィールドの値を送る: clientは単純になるが、空の必須フィールドを持つIssueで、他の属性の変更まで保存できなくなる。採用しない。</li>
+<li>保存の前に、TUIが全フィールドの必須を検査して止める: 編集していない空の必須フィールドにも早く気づけるが、ワークフローや権限による例外を再現できず、保存できる変更を止めることがある。採用しない。</li>
+<li>必須の検査もすべてRedmineに任せる: TUIは検査を持たずに済むが、必ず失敗する入力を保存まで受け付けることになる。採用しない。</li>
+<li>文字数と正規表現も値の設定のときに検査する: 早く気づけるが、正規表現の判定がRedmineと食い違うことがある。文字数だけを検査する形は、Future Workとする。</li>
+<li><code>multiple</code>のフィールドを、単一選択popupの繰り返しで編集する: 新しいpopupは要らないが、値を1つ変えるたびにpopupを開き直すことになる。採用しない。</li>
+</ul>
+<h2 id="future-work">Future Work</h2>
+<ul>
+<li>attachment形式の編集。ファイルをuploadし、tokenを値として送る。</li>
+<li>新規作成画面でのカスタムフィールドの入力。</li>
+<li>文字数の上限と下限を、値の設定のときに検査すること。</li>
+<li>トラッカーやプロジェクトを変えたときに、表示と編集の対象のフィールドを定義の<code>trackers</code>から決め直すこと。</li>
+<li>編集できない形式の長い値を全文表示すること（ANO-291）。</li>
+</ul>
+    </main>
+  </body>
+</html>
