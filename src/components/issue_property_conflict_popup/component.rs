@@ -1,3 +1,5 @@
+use std::collections::BTreeSet;
+
 use ratatui::layout::{Position, Rect, Size};
 
 use crate::components::{ComponentRequest, PopupResponse};
@@ -243,6 +245,11 @@ fn diff_value_text(
         IssuePropertyDiff::Description(diff) => {
             diff_text(&diff.before, &diff.after, &server_issue.issue.description)
         }
+        IssuePropertyDiff::CustomField(diff) => diff_text(
+            &custom_field_text(&diff.before),
+            &custom_field_text(&diff.after),
+            &custom_field_text(&server_issue.custom_field_values(diff.id)),
+        ),
     }
 }
 
@@ -321,21 +328,29 @@ fn option_text<T: ToString>(value: &Option<T>) -> String {
         .unwrap_or_else(|| tr!("value-none"))
 }
 
+fn custom_field_text(values: &BTreeSet<String>) -> String {
+    if values.is_empty() {
+        return tr!("value-none");
+    }
+    values.iter().cloned().collect::<Vec<_>>().join(", ")
+}
+
 fn property_name(diff: &IssuePropertyDiff) -> String {
-    tr!(match diff {
-        IssuePropertyDiff::ProjectId(_) => "property-project",
-        IssuePropertyDiff::TrackerId(_) => "property-tracker",
-        IssuePropertyDiff::StatusId(_) => "property-status",
-        IssuePropertyDiff::PriorityId(_) => "property-priority",
-        IssuePropertyDiff::AssignedToId(_) => "property-assignee",
-        IssuePropertyDiff::TargetVersionId(_) => "property-target-version",
-        IssuePropertyDiff::StartDate(_) => "property-start-date",
-        IssuePropertyDiff::DueDate(_) => "property-due-date",
-        IssuePropertyDiff::DoneRatio(_) => "property-done-ratio",
-        IssuePropertyDiff::EstimatedHours(_) => "property-estimated-hours",
-        IssuePropertyDiff::CategoryId(_) => "property-category",
-        IssuePropertyDiff::Description(_) => "property-description",
-    })
+    match diff {
+        IssuePropertyDiff::ProjectId(_) => tr!("property-project"),
+        IssuePropertyDiff::TrackerId(_) => tr!("property-tracker"),
+        IssuePropertyDiff::StatusId(_) => tr!("property-status"),
+        IssuePropertyDiff::PriorityId(_) => tr!("property-priority"),
+        IssuePropertyDiff::AssignedToId(_) => tr!("property-assignee"),
+        IssuePropertyDiff::TargetVersionId(_) => tr!("property-target-version"),
+        IssuePropertyDiff::StartDate(_) => tr!("property-start-date"),
+        IssuePropertyDiff::DueDate(_) => tr!("property-due-date"),
+        IssuePropertyDiff::DoneRatio(_) => tr!("property-done-ratio"),
+        IssuePropertyDiff::EstimatedHours(_) => tr!("property-estimated-hours"),
+        IssuePropertyDiff::CategoryId(_) => tr!("property-category"),
+        IssuePropertyDiff::Description(_) => tr!("property-description"),
+        IssuePropertyDiff::CustomField(diff) => format!("#{}", diff.id),
+    }
 }
 
 #[cfg(test)]

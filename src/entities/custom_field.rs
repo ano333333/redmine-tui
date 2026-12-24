@@ -88,6 +88,18 @@ impl IssueCustomValue {
     pub fn values(&self) -> &[String] {
         &self.values
     }
+
+    /// 値だけを置き換える。空文字列と重複の扱いは`multiple`と同じ。
+    ///
+    /// 単一の値のフィールドに、空文字列と重複を除いて2つ以上の値を渡した場合は`None`を返す。
+    pub fn with_values(&self, values: impl IntoIterator<Item = String>) -> Option<Self> {
+        let values = normalize(values);
+        (self.multiple || values.len() <= 1).then_some(Self {
+            id: self.id,
+            multiple: self.multiple,
+            values,
+        })
+    }
 }
 
 fn normalize(values: impl IntoIterator<Item = String>) -> Vec<String> {
@@ -126,6 +138,43 @@ mod tests {
 
             assert_eq!(custom_value.values(), expected, "{value:?}");
         }
+    }
+
+    #[test]
+    fn with_values_replaces_the_values_of_a_multiple_field() {
+        let value = IssueCustomValue::multiple(CustomFieldId::new(1), ["ui".to_string()]);
+
+        assert_eq!(
+            value.with_values(["db", "", "api", "db"].map(String::from)),
+            Some(IssueCustomValue::multiple(
+                CustomFieldId::new(1),
+                ["db", "api"].map(String::from)
+            ))
+        );
+    }
+
+    #[test]
+    fn with_values_replaces_or_clears_the_value_of_a_single_field() {
+        let value = IssueCustomValue::single(CustomFieldId::new(1), Some("High".to_string()));
+
+        assert_eq!(
+            value.with_values(["Low", "", "Low"].map(String::from)),
+            Some(IssueCustomValue::single(
+                CustomFieldId::new(1),
+                Some("Low".to_string())
+            ))
+        );
+        assert_eq!(
+            value.with_values([]),
+            Some(IssueCustomValue::single(CustomFieldId::new(1), None))
+        );
+    }
+
+    #[test]
+    fn with_values_rejects_two_values_for_a_single_field() {
+        let value = IssueCustomValue::single(CustomFieldId::new(1), None);
+
+        assert_eq!(value.with_values(["High", "Low"].map(String::from)), None);
     }
 
     #[test]

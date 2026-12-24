@@ -255,6 +255,8 @@ impl IssueUpdate {
                     update.estimated_hours = Some(diff.after)
                 }
                 IssuePropertyDiff::CategoryId(diff) => update.category_id = Some(diff.after),
+                // TODO: カスタムフィールドの変更を送る。
+                IssuePropertyDiff::CustomField(_) => {}
             }
         }
         update
