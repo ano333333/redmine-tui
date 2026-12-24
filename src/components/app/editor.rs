@@ -118,7 +118,15 @@ impl AppComponent<'_> {
                 } else {
                     edited_text
                 };
-                write_custom_field_value(&mut self.dispatcher.borrow_mut(), issue_id, id, [value]);
+                let result = write_custom_field_value(
+                    &mut self.dispatcher.borrow_mut(),
+                    issue_id,
+                    id,
+                    [value],
+                );
+                if let Err(toast) = result {
+                    self.push_toast(toast);
+                }
             }
             Some(EditorTarget::RemoteJournal {
                 issue_id,

@@ -209,3 +209,5 @@ toast-editor-failed = エディタによる編集に失敗しました: { $error
 toast-image-display-unavailable = terminalのピクセル単位の大きさを取得できないため、画像を表示しません: { $reason }
 toast-new-issue-subject-required = 題名を入力してから作成してください
 toast-computed-property-not-editable = Issue #{ $issue_id }の{ $property }は子Issueから計算されるため編集できません
+toast-custom-field-required = { $field }は必須のため、空にできません
+toast-custom-field-not-editable = { $field }の編集には対応していません

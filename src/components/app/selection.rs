@@ -1,5 +1,5 @@
 use crate::components::custom_field_value::write_custom_field_value;
-use crate::components::{DraftSelection, IssueSelection, SelectionTarget};
+use crate::components::{DraftSelection, IssueSelection, SelectionTarget, ToastRequest};
 use crate::i18n::tr;
 use crate::stores::{Dispatcher, IssueAction};
 use crate::vos::{
@@ -94,13 +94,13 @@ pub(super) fn apply_custom_field_selection(
     custom_field_id: CustomFieldId,
     candidates: &[String],
     selected: Option<u32>,
-) {
+) -> Result<(), ToastRequest> {
     write_custom_field_value(
         dispatcher,
         id,
         custom_field_id,
         selected.map(|index| candidates[index as usize].clone()),
-    );
+    )
 }
 
 #[cfg(test)]
@@ -321,7 +321,7 @@ mod tests {
             issue.custom_values = vec![IssueCustomValue::single(SEVERITY, Some("Low".to_string()))];
             dispatch_loaded_issue(&mut dispatcher, issue);
 
-            apply_custom_field_selection(
+            let result = apply_custom_field_selection(
                 &mut dispatcher,
                 3.into(),
                 SEVERITY,
@@ -329,6 +329,7 @@ mod tests {
                 selected,
             );
 
+            assert_eq!(result, Ok(()));
             assert_eq!(dispatcher.pending_action_count(), 1);
             dispatcher.consume_action();
             assert_eq!(

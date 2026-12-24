@@ -17,7 +17,7 @@ use crate::components::remote_journal_conflict_popup::RemoteJournalConflictCompo
 use crate::components::select_box_popup::{EventProcessResult, SelectBoxPopupComponent};
 use crate::components::spent_time_input_popup::SpentTimeInputPopupComponent;
 use crate::components::{
-    ComponentRequest, PopupRequest, PopupResponse, RequestSink, SelectionTarget,
+    ComponentRequest, PopupRequest, PopupResponse, RequestSink, SelectionTarget, ToastRequest,
 };
 use crate::platform::input::InputEvent;
 use crate::stores::{Dispatcher, Store};
@@ -45,7 +45,9 @@ impl AppComponent<'_> {
             }
             PopupResult::Selected { target, value } => {
                 self.popup_components.pop_back();
-                self.apply_selection(target, value);
+                if let Err(toast) = self.apply_selection(target, value) {
+                    self.push_toast(toast);
+                }
             }
         }
     }
@@ -70,7 +72,11 @@ impl AppComponent<'_> {
             ));
     }
 
-    fn apply_selection(&mut self, target: SelectionTarget, value: Option<u32>) {
+    fn apply_selection(
+        &mut self,
+        target: SelectionTarget,
+        value: Option<u32>,
+    ) -> Result<(), ToastRequest> {
         match target {
             SelectionTarget::Issue { id, field } => super::selection::apply_issue_selection(
                 &mut self.dispatcher.borrow_mut(),
@@ -83,13 +89,15 @@ impl AppComponent<'_> {
                 id,
                 candidates,
                 ..
-            } => super::selection::apply_custom_field_selection(
-                &mut self.dispatcher.borrow_mut(),
-                issue_id,
-                id,
-                &candidates,
-                value,
-            ),
+            } => {
+                return super::selection::apply_custom_field_selection(
+                    &mut self.dispatcher.borrow_mut(),
+                    issue_id,
+                    id,
+                    &candidates,
+                    value,
+                );
+            }
             SelectionTarget::Draft(field) => {
                 if let Some(component) =
                     self.main_component.as_ref().and_then(IssueComponent::draft)
@@ -105,6 +113,7 @@ impl AppComponent<'_> {
                 }
             }
         }
+        Ok(())
     }
 
     pub(super) fn push_popup(&mut self, popup: PopupRequest) {

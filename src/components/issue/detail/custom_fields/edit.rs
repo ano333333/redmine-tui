@@ -11,16 +11,18 @@ use crate::components::property_options::{
 };
 use crate::components::{
     ComponentRequest, EditorIntent, EditorTarget, NumberTextKind, PopupRequest, SelectionTarget,
+    ToastRequest,
 };
 use crate::entities::{CustomField, CustomFieldFormat};
 use crate::stores::{Dispatcher, Store};
 use crate::vos::{CustomFieldId, IssueId, ProjectId};
 
-use super::super::custom_field_display::format_custom_value_item;
+use super::super::custom_field_display::{custom_field_name, format_custom_value_item};
 
 const DATE_FORMAT: &str = "%Y-%m-%d";
 
-/// `index`は`IssueView::custom_values`の並びでの位置。編集できないフィールドには`None`を返す。
+/// `index`は`IssueView::custom_values`の並びでの位置。編集できないフィールドでは通知を要求する。
+/// その位置にフィールドがなければ`None`を返す。
 pub fn edit_request(
     index: usize,
     issue_id: IssueId,
@@ -31,9 +33,17 @@ pub fn edit_request(
     let (issue, _) = store.get_issue(issue_id);
     let custom_values = issue.custom_values();
     let custom_value = custom_values.get(index)?;
-    let field = store.get_custom_field(custom_value.id)?;
+    let not_editable = || {
+        ComponentRequest::Toast(ToastRequest::CustomFieldNotEditable {
+            field: custom_field_name(store, custom_value.id),
+        })
+    };
+    let Some(field) = store.get_custom_field(custom_value.id) else {
+        return Some(not_editable());
+    };
+    // TODO: 複数の値をまとめて選ぶpopupを作り、このフィールドも編集できるようにする。
     if custom_value.is_multiple() {
-        return None;
+        return Some(not_editable());
     }
 
     let current = custom_value.values().first().map(String::as_str);
@@ -64,13 +74,16 @@ pub fn edit_request(
             PopupRequest::DatePicker {
                 selected_date: current.and_then(parse_date),
                 observer: Box::new(move |date| {
-                    write(date.map(|date| date.format(DATE_FORMAT).to_string()));
+                    write(date.map(|date| date.format(DATE_FORMAT).to_string()))
                 }),
             }
         }
         CustomFieldFormat::Int => number_input(NumberTextKind::Integer, is_integer),
         CustomFieldFormat::Float => number_input(NumberTextKind::Decimal, is_decimal),
-        _ => select_box(store, field, issue_id, issue.project_id(), current)?,
+        _ => match select_box(store, field, issue_id, issue.project_id(), current) {
+            Some(select_box) => select_box,
+            None => return Some(not_editable()),
+        },
     };
     Some(ComponentRequest::Popup(popup))
 }
@@ -79,7 +92,7 @@ fn value_writer(
     dispatcher: Rc<RefCell<Dispatcher>>,
     issue_id: IssueId,
     id: CustomFieldId,
-) -> impl FnMut(Option<String>) {
+) -> impl FnMut(Option<String>) -> Result<(), ToastRequest> {
     move |value| write_custom_field_value(&mut dispatcher.borrow_mut(), issue_id, id, value)
 }
 
@@ -253,6 +266,17 @@ mod tests {
         );
     }
 
+    fn assert_not_editable(request: Option<ComponentRequest>, name: &str) {
+        assert!(
+            matches!(
+                &request,
+                Some(ComponentRequest::Toast(ToastRequest::CustomFieldNotEditable { field }))
+                    if field == name
+            ),
+            "{request:?}"
+        );
+    }
+
     /// 選択popupの内容。選択肢は(保存する値, 表示)で表す。
     #[derive(Debug, PartialEq)]
     struct Opened {
@@ -408,26 +432,26 @@ mod tests {
     }
 
     #[test]
-    fn formats_that_cannot_be_edited_request_nothing() {
+    fn formats_that_cannot_be_edited_request_a_toast() {
         for format in [
             CustomFieldFormat::Attachment,
             CustomFieldFormat::Unknown("progressbar".to_string()),
         ] {
-            let result = request(vec![field(format.clone(), &[])], single(Some("1")));
+            let result = request(vec![field(format, &[])], single(Some("1")));
 
-            assert!(result.is_none(), "{format:?}: {result:?}");
+            assert_not_editable(result, "Field");
         }
     }
 
     #[test]
-    fn field_without_a_definition_requests_nothing() {
+    fn field_without_a_definition_requests_a_toast_with_its_id() {
         let result = request(vec![], single(Some("Low")));
 
-        assert!(result.is_none(), "{result:?}");
+        assert_not_editable(result, "#10");
     }
 
     #[test]
-    fn multiple_field_requests_nothing() {
+    fn multiple_field_requests_a_toast() {
         let result = request(
             vec![CustomField {
                 multiple: true,
@@ -436,7 +460,7 @@ mod tests {
             IssueCustomValue::multiple(FIELD_ID, ["Low".to_string()]),
         );
 
-        assert!(result.is_none(), "{result:?}");
+        assert_not_editable(result, "Field");
     }
 
     #[test]
@@ -473,7 +497,7 @@ mod tests {
                 panic!("expected a date picker");
             };
 
-            observer(date);
+            assert_eq!(observer(date), Ok(()));
 
             assert_written(&dispatcher, expected);
         }
@@ -537,7 +561,7 @@ mod tests {
                 panic!("expected a number input");
             };
 
-            observer(entered.map(String::from));
+            assert_eq!(observer(entered.map(String::from)), Ok(()));
 
             assert_written(&dispatcher, expected);
         }
@@ -578,6 +602,41 @@ mod tests {
                     initial_text: expected_text.to_string(),
                 }
             );
+        }
+    }
+
+    #[test]
+    fn clearing_a_required_field_in_a_popup_is_rejected() {
+        for format in [
+            CustomFieldFormat::Date,
+            CustomFieldFormat::Int,
+            CustomFieldFormat::Float,
+        ] {
+            let required = CustomField {
+                is_required: true,
+                ..field(format.clone(), &[])
+            };
+            let dispatcher = dispatcher_with(vec![required], single(None));
+
+            let result = match edit_request(0, ISSUE_ID, &dispatcher) {
+                Some(ComponentRequest::Popup(PopupRequest::DatePicker {
+                    mut observer, ..
+                })) => observer(None),
+                Some(ComponentRequest::Popup(PopupRequest::NumberTextInput {
+                    mut observer,
+                    ..
+                })) => observer(None),
+                request => panic!("expected an input popup, got {request:?}"),
+            };
+
+            assert_eq!(
+                result,
+                Err(ToastRequest::CustomFieldRequired {
+                    field: "Field".to_string()
+                }),
+                "{format:?}"
+            );
+            assert_eq!(dispatcher.borrow().pending_action_count(), 0);
         }
     }
 }

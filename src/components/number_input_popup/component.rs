@@ -2,7 +2,7 @@ use ratatui::style::{Modifier, Style};
 use ratatui_textarea::{Input, Key, TextArea};
 
 use super::widget::NumberInputPopupWidget;
-use crate::components::{ComponentRequest, NumberTextKind, PopupResponse};
+use crate::components::{ComponentRequest, NumberTextKind, PopupObserver, PopupResponse};
 use crate::i18n::tr;
 use crate::platform::input::{InputEvent, KeyCode, KeyEvent};
 
@@ -21,7 +21,7 @@ pub struct NumberInputPopupComponent<'a> {
     accepts_decimal_point: bool,
     /// 直前の確定で値を受け付けなかった理由。
     error: Option<String>,
-    observer: Box<dyn FnMut(Option<String>) + 'a>,
+    observer: PopupObserver<'a, String>,
 }
 
 impl<'a> NumberInputPopupComponent<'a> {
@@ -41,6 +41,7 @@ impl<'a> NumberInputPopupComponent<'a> {
                     text.parse()
                         .expect("confirmed text is checked to be a number")
                 }));
+                Ok(())
             }),
         )
     }
@@ -52,7 +53,7 @@ impl<'a> NumberInputPopupComponent<'a> {
         title: String,
         kind: NumberTextKind,
         initial_text: String,
-        observer: Box<dyn FnMut(Option<String>) + 'a>,
+        observer: PopupObserver<'a, String>,
     ) -> Self {
         Self::with_accepted_chars(
             title,
@@ -68,7 +69,7 @@ impl<'a> NumberInputPopupComponent<'a> {
         initial_text: String,
         accepts_sign: bool,
         accepts_decimal_point: bool,
-        observer: Box<dyn FnMut(Option<String>) + 'a>,
+        observer: PopupObserver<'a, String>,
     ) -> Self {
         let mut textarea = TextArea::default();
         textarea.set_cursor_line_style(Style::default());
@@ -152,10 +153,7 @@ impl<'a> NumberInputPopupComponent<'a> {
     fn process_action(&mut self, action: Action) -> Option<PopupResponse> {
         match action {
             Action::Confirm => match entered_number(&self.textarea.lines()[0]) {
-                Ok(number) => {
-                    (self.observer)(number);
-                    Some(PopupResponse::close(ComponentRequest::Handled))
-                }
+                Ok(number) => Some(PopupResponse::confirmed((self.observer)(number))),
                 Err(error) => {
                     self.error = Some(error);
                     Some(PopupResponse::keep(ComponentRequest::Handled))
@@ -199,6 +197,7 @@ mod tests {
     use std::cell::RefCell;
     use std::rc::Rc;
 
+    use crate::components::ToastRequest;
     use crate::platform::input::KeyModifiers;
     use crate::test_support::render_snapshot;
 
@@ -418,6 +417,7 @@ mod tests {
             initial_text.to_string(),
             Box::new(move |text| {
                 *entered.borrow_mut() = Some(text);
+                Ok(())
             }),
         )
     }
@@ -530,6 +530,34 @@ mod tests {
             50,
             12,
             component.create_widget(),
+        );
+    }
+
+    #[test]
+    fn rejected_text_closes_the_popup_and_returns_the_toast() {
+        let mut component = NumberInputPopupComponent::for_text(
+            "Build number".to_string(),
+            NumberTextKind::Integer,
+            String::new(),
+            Box::new(|_| {
+                Err(ToastRequest::CustomFieldRequired {
+                    field: "Build number".to_string(),
+                })
+            }),
+        );
+
+        let Some(PopupResponse {
+            request: ComponentRequest::Toast(toast),
+            keep: false,
+        }) = component.process_event(key_event(KeyCode::Enter))
+        else {
+            panic!("expected a toast closing the popup");
+        };
+        assert_eq!(
+            toast,
+            ToastRequest::CustomFieldRequired {
+                field: "Build number".to_string()
+            }
         );
     }
 }

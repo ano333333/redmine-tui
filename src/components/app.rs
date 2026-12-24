@@ -131,15 +131,23 @@ impl<'a> AppComponent<'a> {
             }) => {
                 self.main_component = Some(IssueComponent::new_draft(project_id, parent_issue_id));
             }
-            ComponentRequest::Toast(ToastRequest::ComputedPropertyNotEditable {
-                issue_id,
-                property,
-            }) => {
-                self.toast_list
-                    .push_computed_property_not_editable(issue_id, &property);
-            }
-            ComponentRequest::Toast(ToastRequest::NewIssueSubjectRequired) => {
+            ComponentRequest::Toast(toast) => self.push_toast(toast),
+        }
+    }
+
+    fn push_toast(&mut self, toast: ToastRequest) {
+        match toast {
+            ToastRequest::ComputedPropertyNotEditable { issue_id, property } => self
+                .toast_list
+                .push_computed_property_not_editable(issue_id, &property),
+            ToastRequest::NewIssueSubjectRequired => {
                 self.toast_list.push_new_issue_subject_required();
+            }
+            ToastRequest::CustomFieldRequired { field } => {
+                self.toast_list.push_custom_field_required(&field);
+            }
+            ToastRequest::CustomFieldNotEditable { field } => {
+                self.toast_list.push_custom_field_not_editable(&field);
             }
         }
     }
@@ -1266,6 +1274,48 @@ mod tests {
     }
 
     #[test]
+    fn emptying_a_required_custom_field_in_the_editor_keeps_the_value_and_tells_it() {
+        use crate::entities::{CustomField, CustomFieldFormat, IssueCustomValue};
+
+        const MEMO: CustomFieldId = CustomFieldId::new(10);
+        let mut sink = RequestSink::default();
+        let dispatcher = Rc::new(RefCell::new(Dispatcher::new()));
+        dispatcher.borrow_mut().dispatch(Action::SyncCustomFields {
+            custom_fields: vec![CustomField {
+                id: MEMO,
+                name: "Memo".to_string(),
+                format: CustomFieldFormat::Text,
+                multiple: false,
+                is_required: true,
+                possible_values: vec![],
+            }],
+        });
+        dispatcher.borrow_mut().consume_action();
+        let mut issue = crate::test_support::sample_parent_issue();
+        issue.custom_values = vec![IssueCustomValue::single(MEMO, Some("before".to_string()))];
+        crate::test_support::dispatch_loaded_issue(&mut dispatcher.borrow_mut(), issue);
+        let mut app = AppComponent::new(
+            dispatcher.clone(),
+            Some(3.into()),
+            CursorRendering::Terminal,
+            &mut sink,
+        );
+        app.pending_editor_context = Some(EditorTarget::CustomField {
+            issue_id: 3.into(),
+            id: MEMO,
+            is_single_line: false,
+        });
+
+        app.handle_editor_completion(Ok(String::new()));
+
+        assert_eq!(dispatcher.borrow().pending_action_count(), 0);
+        assert_eq!(
+            app.toast_list.create_widget().messages,
+            ["Memo is required and cannot be empty"]
+        );
+    }
+
+    #[test]
     fn select_box_popup_sets_the_draft_tracker() {
         let mut sink = RequestSink::default();
         let dispatcher = loaded_dispatcher();
@@ -1570,7 +1620,7 @@ mod tests {
         app.popup_components
             .push_back(PopupComponent::DatePicker(DatePickerPopupComponent::new(
                 None,
-                Box::new(|_| {}),
+                Box::new(|_| Ok(())),
             )));
         for code in [KeyCode::Char('j'), KeyCode::Enter] {
             app.handle_key_event(key_event(code), dispatcher.clone(), &mut sink);
@@ -1711,7 +1761,7 @@ mod tests {
         app.popup_components
             .push_back(PopupComponent::DatePicker(DatePickerPopupComponent::new(
                 None,
-                Box::new(|_| {}),
+                Box::new(|_| Ok(())),
             )));
     }
 

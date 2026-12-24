@@ -744,7 +744,7 @@ mod tests {
     }
 
     #[test]
-    fn e_on_a_custom_field_requests_a_select_box_for_the_focused_field() {
+    fn e_on_a_custom_field_requests_editing_the_focused_field() {
         use crate::components::SelectionTarget;
         use crate::entities::{CustomField, CustomFieldFormat, CustomFieldPossibleValue};
         use crate::vos::CustomFieldId;
@@ -772,7 +772,15 @@ mod tests {
         // 1件目は定義がなく、編集できない。
         cursors_after_keys(&mut component, &dispatcher, "j", SIZE);
         let undefined = component.process_event(key_event(KeyCode::Char('e')), dispatcher.clone());
-        assert!(undefined.is_none(), "{undefined:?}");
+        let Some(ComponentRequest::Toast(toast)) = undefined else {
+            panic!("expected a toast, got {undefined:?}");
+        };
+        assert_eq!(
+            toast,
+            ToastRequest::CustomFieldNotEditable {
+                field: "#1".to_string()
+            }
+        );
 
         cursors_after_keys(&mut component, &dispatcher, "j", SIZE);
         let result = component.process_event(key_event(KeyCode::Char('e')), dispatcher.clone());

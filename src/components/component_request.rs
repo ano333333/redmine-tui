@@ -44,6 +44,14 @@ impl PopupResponse {
             keep: false,
         }
     }
+
+    /// 値を確定して閉じる。書き戻し先が値を受け付けなければ、その理由を通知する。
+    pub fn confirmed(result: Result<(), ToastRequest>) -> Self {
+        Self::close(match result {
+            Ok(()) => ComponentRequest::Handled,
+            Err(toast) => ComponentRequest::Toast(toast),
+        })
+    }
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -142,6 +150,9 @@ pub enum JournalDeleteTarget {
     Local { issue_id: IssueId },
 }
 
+/// popupで確定した値を受け取る。空にした場合は`None`を受け取り、値を受け付けなければその理由を返す。
+pub type PopupObserver<'a, T> = Box<dyn FnMut(Option<T>) -> Result<(), ToastRequest> + 'a>;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NumberTextKind {
     Integer,
@@ -159,7 +170,7 @@ pub enum PopupRequest {
     },
     DatePicker {
         selected_date: Option<DateTime<Local>>,
-        observer: Box<dyn FnMut(Option<DateTime<Local>>)>,
+        observer: PopupObserver<'static, DateTime<Local>>,
     },
     NumberInput {
         title: String,
@@ -171,7 +182,7 @@ pub enum PopupRequest {
         title: String,
         kind: NumberTextKind,
         initial_text: String,
-        observer: Box<dyn FnMut(Option<String>)>,
+        observer: PopupObserver<'static, String>,
     },
     SpentTimeInput,
     /// 入力したファイルを取得済みのIssueへすぐに添付する。
@@ -249,6 +260,16 @@ pub enum NavigationRequest {
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum ToastRequest {
-    ComputedPropertyNotEditable { issue_id: IssueId, property: String },
+    ComputedPropertyNotEditable {
+        issue_id: IssueId,
+        property: String,
+    },
     NewIssueSubjectRequired,
+    /// 必須のフィールドを空にしようとした。
+    CustomFieldRequired {
+        field: String,
+    },
+    CustomFieldNotEditable {
+        field: String,
+    },
 }

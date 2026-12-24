@@ -40,8 +40,8 @@ use crate::components::property_options::{
     build_tracker_options,
 };
 use crate::components::{
-    ComponentRequest, DraftSelection, EditorIntent, EditorTarget, PopupRequest, SelectionTarget,
-    ToastRequest,
+    ComponentRequest, DraftSelection, EditorIntent, EditorTarget, PopupObserver, PopupRequest,
+    SelectionTarget, ToastRequest,
 };
 use crate::i18n::tr;
 use crate::platform::input::{InputEvent, KeyCode};
@@ -71,7 +71,7 @@ enum DraftField {
 }
 
 /// 選んだ日付を下書きへ書き戻すobserver。
-type DateObserver = Box<dyn FnMut(Option<DateTime<Local>>)>;
+type DateObserver = PopupObserver<'static, DateTime<Local>>;
 /// 入力した工数を下書きへ書き戻すobserver。
 type HoursObserver = Box<dyn FnMut(Option<f64>)>;
 
@@ -397,11 +397,17 @@ impl NewIssueComponent {
         match field {
             DraftField::StartDate => (
                 self.draft.borrow().start_date,
-                Box::new(move |date| draft.borrow_mut().start_date = date),
+                Box::new(move |date| {
+                    draft.borrow_mut().start_date = date;
+                    Ok(())
+                }),
             ),
             DraftField::DueDate => (
                 self.draft.borrow().due_date,
-                Box::new(move |date| draft.borrow_mut().due_date = date),
+                Box::new(move |date| {
+                    draft.borrow_mut().due_date = date;
+                    Ok(())
+                }),
             ),
             field => panic!("{field:?} is not a date field"),
         }
@@ -1048,9 +1054,9 @@ mod tests {
         let date = crate::test_support::local_date(2026, 11, 21);
 
         let (_, mut start_date) = component.date_popup(DraftField::StartDate);
-        start_date(Some(date));
+        assert_eq!(start_date(Some(date)), Ok(()));
         let (_, mut due_date) = component.date_popup(DraftField::DueDate);
-        due_date(Some(date));
+        assert_eq!(due_date(Some(date)), Ok(()));
         let (_, mut estimated_hours) = component.estimated_hours_popup();
         estimated_hours(Some(1.5));
 
@@ -1075,9 +1081,9 @@ mod tests {
         }
 
         let (_, mut start_date) = component.date_popup(DraftField::StartDate);
-        start_date(None);
+        assert_eq!(start_date(None), Ok(()));
         let (_, mut due_date) = component.date_popup(DraftField::DueDate);
-        due_date(None);
+        assert_eq!(due_date(None), Ok(()));
 
         let draft = component.draft();
         let draft = draft.borrow();

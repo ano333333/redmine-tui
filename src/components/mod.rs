@@ -30,7 +30,7 @@ pub mod toast_list;
 pub use app::AppComponent;
 pub use component_request::{
     ComponentRequest, DraftSelection, EditorIntent, EditorTarget, IssueSelection,
-    JournalDeleteTarget, NavigationRequest, NumberTextKind, PopupRequest, PopupResponse,
-    SelectionTarget, ToastRequest,
+    JournalDeleteTarget, NavigationRequest, NumberTextKind, PopupObserver, PopupRequest,
+    PopupResponse, SelectionTarget, ToastRequest,
 };
 pub use request_sink::RequestSink;
