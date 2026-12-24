@@ -4,6 +4,7 @@ use crate::components::{ComponentRequest, PopupResponse};
 use crate::entities::IssueAggregate;
 use crate::i18n::tr;
 use crate::platform::input::InputEvent;
+use crate::stores::Store;
 use crate::usecases::UsecaseRequest;
 use crate::vos::{EntityIdValue, IssueId, IssuePropertyDiff};
 use crate::widgets::{VerticalScrollWidget, VerticalScrollWidgetState};
@@ -44,9 +45,9 @@ impl IssuePropertyConflictComponent {
     }
 
     /// 描画領域に合わせてスクロール状態を更新する。
-    pub fn update(&mut self, area: Rect) {
+    pub fn update(&mut self, store: &Store, area: Rect) {
         let content_area = IssuePropertyConflictPopupWidget::content_area(area);
-        let cursor = self.cursor_global_position(content_area.width);
+        let cursor = self.cursor_global_position(store, content_area.width);
         self.vertical_scroll_state
             .update(cursor, content_area.height);
     }
@@ -80,9 +81,9 @@ impl IssuePropertyConflictComponent {
     }
 
     /// 現在の状態を反映したWidgetを作成する。
-    pub fn create_widget(&self, area: Rect) -> IssuePropertyConflictPopupWidget<'_> {
+    pub fn create_widget(&self, store: &Store, area: Rect) -> IssuePropertyConflictPopupWidget<'_> {
         let content_area = IssuePropertyConflictPopupWidget::content_area(area);
-        let rows = self.widget_rows();
+        let rows = self.widget_rows(store);
         let widget = IssuePropertyConflictWidget::new(&rows)
             .with_focused_button(self.focus_state.focused_button());
         let line_count = widget.line_count(content_area.width) as u16;
@@ -95,9 +96,9 @@ impl IssuePropertyConflictComponent {
     }
 
     /// スクロール適用後の画面上カーソル位置を返す。
-    pub fn cursor_position(&self, area: Rect) -> Option<Position> {
+    pub fn cursor_position(&self, store: &Store, area: Rect) -> Option<Position> {
         let content_area = IssuePropertyConflictPopupWidget::content_area(area);
-        let cursor = self.cursor_global_position(content_area.width);
+        let cursor = self.cursor_global_position(store, content_area.width);
         let position = self
             .vertical_scroll_state
             .calc_cursor_area_position(cursor, content_area);
@@ -110,11 +111,11 @@ impl IssuePropertyConflictComponent {
         }
     }
 
-    fn widget_rows(&self) -> Vec<IssuePropertyConflictRow> {
+    fn widget_rows(&self, store: &Store) -> Vec<IssuePropertyConflictRow> {
         self.diffs
             .iter()
             .zip(self.selected_choices.iter().copied())
-            .map(|(diff, choice)| row_from_diff(&self.server_issue, diff, choice))
+            .map(|(diff, choice)| row_from_diff(store, &self.server_issue, diff, choice))
             .collect()
     }
 
@@ -130,8 +131,8 @@ impl IssuePropertyConflictComponent {
             .collect()
     }
 
-    fn cursor_global_position(&self, width: u16) -> Position {
-        let rows = self.widget_rows();
+    fn cursor_global_position(&self, store: &Store, width: u16) -> Position {
+        let rows = self.widget_rows(store);
         let widget = IssuePropertyConflictWidget::new(&rows)
             .with_focused_button(self.focus_state.focused_button());
         match self.focus_state.target() {
@@ -144,11 +145,12 @@ impl IssuePropertyConflictComponent {
 }
 
 fn row_from_diff(
+    store: &Store,
     server_issue: &IssueAggregate,
     diff: &IssuePropertyDiff,
     focused_choice: IssuePropertyConflictFocus,
 ) -> IssuePropertyConflictRow {
-    let value = diff_value_text(server_issue, diff);
+    let value = diff_value_text(store, server_issue, diff);
     if matches!(diff, IssuePropertyDiff::Description(_)) {
         IssuePropertyConflictRow::new_markdown(
             property_name(diff),
@@ -174,27 +176,53 @@ struct DiffValueText {
     server: String,
 }
 
-// FIXME: priorityなどIDで参照するpropertyを名前ではなくIDのまま表示している。マスターデータから名前を解決する。
-fn diff_value_text(server_issue: &IssueAggregate, diff: &IssuePropertyDiff) -> DiffValueText {
+fn diff_value_text(
+    store: &Store,
+    server_issue: &IssueAggregate,
+    diff: &IssuePropertyDiff,
+) -> DiffValueText {
     match diff {
-        IssuePropertyDiff::ProjectId(diff) => {
-            id_diff_text(diff.before, diff.after, server_issue.issue.project_id)
-        }
+        IssuePropertyDiff::ProjectId(diff) => id_diff_text(
+            diff.before,
+            diff.after,
+            server_issue.issue.project_id,
+            |id| store.get_project(id).map(|master| master.name.as_str()),
+        ),
         IssuePropertyDiff::TrackerId(diff) => {
-            id_diff_text(diff.before, diff.after, server_issue.tracker_id)
+            id_diff_text(diff.before, diff.after, server_issue.tracker_id, |id| {
+                store.get_tracker(id).map(|master| master.name.as_str())
+            })
         }
-        IssuePropertyDiff::StatusId(diff) => {
-            id_diff_text(diff.before, diff.after, server_issue.issue.status_id)
-        }
+        IssuePropertyDiff::StatusId(diff) => id_diff_text(
+            diff.before,
+            diff.after,
+            server_issue.issue.status_id,
+            |id| {
+                store
+                    .get_issue_status(id)
+                    .map(|master| master.name.as_str())
+            },
+        ),
         IssuePropertyDiff::PriorityId(diff) => {
-            id_diff_text(diff.before, diff.after, server_issue.priority_id)
+            id_diff_text(diff.before, diff.after, server_issue.priority_id, |id| {
+                store.get_priority(id).map(|master| master.name.as_str())
+            })
         }
         IssuePropertyDiff::AssignedToId(diff) => {
-            option_id_diff_text(diff.before, diff.after, server_issue.assigned_to_id)
+            option_id_diff_text(diff.before, diff.after, server_issue.assigned_to_id, |id| {
+                store.get_user(id).map(|master| master.name.as_str())
+            })
         }
-        IssuePropertyDiff::TargetVersionId(diff) => {
-            option_id_diff_text(diff.before, diff.after, server_issue.target_version_id)
-        }
+        IssuePropertyDiff::TargetVersionId(diff) => option_id_diff_text(
+            diff.before,
+            diff.after,
+            server_issue.target_version_id,
+            |id| {
+                store
+                    .get_target_version(id)
+                    .map(|master| master.name.as_str())
+            },
+        ),
         IssuePropertyDiff::StartDate(diff) => {
             option_diff_text(&diff.before, &diff.after, &server_issue.start_date)
         }
@@ -208,7 +236,9 @@ fn diff_value_text(server_issue: &IssueAggregate, diff: &IssuePropertyDiff) -> D
             option_diff_text(&diff.before, &diff.after, &server_issue.estimated_hours)
         }
         IssuePropertyDiff::CategoryId(diff) => {
-            option_id_diff_text(diff.before, diff.after, server_issue.category_id)
+            option_id_diff_text(diff.before, diff.after, server_issue.category_id, |id| {
+                store.get_category(id).map(|master| master.name.as_str())
+            })
         }
         IssuePropertyDiff::Description(diff) => {
             diff_text(&diff.before, &diff.after, &server_issue.issue.description)
@@ -230,29 +260,46 @@ fn diff_text(
     }
 }
 
-fn id_diff_text(
-    before: impl EntityIdValue,
-    after: impl EntityIdValue,
-    server: impl EntityIdValue,
+fn id_diff_text<'a, Id: EntityIdValue>(
+    before: Id,
+    after: Id,
+    server: Id,
+    find_name: impl Fn(Id) -> Option<&'a str>,
 ) -> DiffValueText {
-    diff_text(&before.get(), &after.get(), &server.get())
+    option_id_diff_text(Some(before), Some(after), Some(server), find_name)
 }
 
-fn option_id_diff_text(
-    before: Option<impl EntityIdValue>,
-    after: Option<impl EntityIdValue>,
-    server: Option<impl EntityIdValue>,
+/// 名前で表示する。マスターにないIDは`#<id>`、IDが違うのに名前が同じ値は`#<id> <名前>`にして、
+/// どの値を残すか見分けられるようにする。
+fn option_id_diff_text<'a, Id: EntityIdValue>(
+    before: Option<Id>,
+    after: Option<Id>,
+    server: Option<Id>,
+    find_name: impl Fn(Id) -> Option<&'a str>,
 ) -> DiffValueText {
-    diff_text(
-        &option_id_text(before),
-        &option_id_text(after),
-        &option_id_text(server),
-    )
-}
-
-fn option_id_text(id: Option<impl EntityIdValue>) -> String {
-    id.map(|id| id.get().to_string())
-        .unwrap_or_else(|| tr!("value-none"))
+    let text = |id: Option<Id>| {
+        let Some(id) = id else {
+            return tr!("value-none");
+        };
+        let Some(name) = find_name(id) else {
+            return format!("#{}", id.get());
+        };
+        let shares_name = [before, after, server]
+            .into_iter()
+            .flatten()
+            .any(|other| other != id && find_name(other) == Some(name));
+        if shares_name {
+            // 長い名前は末尾が省略されるため、IDを先に置く。
+            format!("#{} {name}", id.get())
+        } else {
+            name.to_string()
+        }
+    };
+    DiffValueText {
+        before: text(before),
+        after: text(after),
+        server: text(server),
+    }
 }
 
 fn option_diff_text<T: ToString>(
@@ -296,13 +343,21 @@ mod tests {
     use super::*;
 
     use crate::platform::input::{InputEvent, KeyCode, KeyEvent, KeyModifiers};
+    use ratatui::buffer::Buffer;
     use ratatui::layout::{Position, Rect};
+    use ratatui::widgets::Widget;
+
+    use crate::entities::{IssueStatus, User};
+    use crate::stores::Action;
 
     use crate::test_support::render_snapshot;
-    use crate::test_support::sample_issue_aggregate;
+    use crate::test_support::{sample_issue_aggregate, sync_sample_masters};
 
     use crate::vos::IssuePropertyDiff;
-    use crate::vos::issue_property_diff::{IssueDescriptionDiff, IssueStatusIdDiff};
+    use crate::vos::issue_property_diff::{
+        IssueAssignedToIdDiff, IssueCategoryIdDiff, IssueDescriptionDiff, IssuePriorityIdDiff,
+        IssueProjectIdDiff, IssueStatusIdDiff, IssueTargetVersionIdDiff, IssueTrackerIdDiff,
+    };
 
     /// 枠の内側に、競合2行の表とボタンがスクロールせずに収まる大きさ。
     const AREA: Rect = Rect {
@@ -329,6 +384,12 @@ mod tests {
         ]
     }
 
+    fn store() -> Store {
+        let mut store = Store::new();
+        sync_sample_masters(&mut store);
+        store
+    }
+
     fn component(diffs: Vec<IssuePropertyDiff>) -> IssuePropertyConflictComponent {
         let mut server_issue =
             sample_issue_aggregate(1, "server subject", 1.into(), None, None, None, 0);
@@ -336,47 +397,213 @@ mod tests {
         IssuePropertyConflictComponent::new(IssueId::new(1), server_issue, diffs)
     }
 
+    /// 編集前・編集後・サーバーの順に並べた表示。
+    fn value_texts(server_issue: &IssueAggregate, diff: IssuePropertyDiff) -> [String; 3] {
+        let value = diff_value_text(&store(), server_issue, &diff);
+        [value.before, value.after, value.server]
+    }
+
     #[test]
-    fn diff_value_text_uses_the_server_issue_value() {
+    fn required_id_properties_are_shown_by_name() {
+        let mut server_issue = sample_issue_aggregate(1, "subject", 3.into(), None, None, None, 0);
+        server_issue.priority_id = 3.into();
+        server_issue.tracker_id = 3.into();
+        server_issue.issue.project_id = 1.into();
+
+        for (diff, expected) in [
+            (
+                IssuePropertyDiff::ProjectId(IssueProjectIdDiff {
+                    before: 1.into(),
+                    after: 2.into(),
+                }),
+                ["Sample Project", "Sample Project 2", "Sample Project"],
+            ),
+            (
+                IssuePropertyDiff::TrackerId(IssueTrackerIdDiff {
+                    before: 1.into(),
+                    after: 2.into(),
+                }),
+                ["Bug", "Feature", "Support"],
+            ),
+            (
+                IssuePropertyDiff::StatusId(IssueStatusIdDiff {
+                    before: 1.into(),
+                    after: 2.into(),
+                }),
+                ["新規(new)", "割り当て(assigned)", "進行中(accepted)"],
+            ),
+            (
+                IssuePropertyDiff::PriorityId(IssuePriorityIdDiff {
+                    before: 1.into(),
+                    after: 2.into(),
+                }),
+                ["major", "minor", "critical"],
+            ),
+        ] {
+            assert_eq!(value_texts(&server_issue, diff), expected);
+        }
+    }
+
+    #[test]
+    fn optional_id_properties_are_shown_by_name_or_as_none() {
         let mut server_issue =
-            sample_issue_aggregate(1, "server subject", 9.into(), None, None, None, 0);
+            sample_issue_aggregate(1, "subject", 1.into(), Some(1002), None, None, 0);
+        server_issue.target_version_id = Some(1.into());
+        server_issue.category_id = Some(1.into());
+
+        for (diff, expected) in [
+            (
+                IssuePropertyDiff::AssignedToId(IssueAssignedToIdDiff {
+                    before: None,
+                    after: Some(1001.into()),
+                }),
+                ["(none)", "user1", "user2"],
+            ),
+            (
+                IssuePropertyDiff::TargetVersionId(IssueTargetVersionIdDiff {
+                    before: Some(1.into()),
+                    after: None,
+                }),
+                ["v1.2.3", "(none)", "v1.2.3"],
+            ),
+            (
+                IssuePropertyDiff::CategoryId(IssueCategoryIdDiff {
+                    before: Some(1.into()),
+                    after: None,
+                }),
+                ["category1", "(none)", "category1"],
+            ),
+        ] {
+            assert_eq!(value_texts(&server_issue, diff), expected);
+        }
+    }
+
+    #[test]
+    fn ids_missing_from_the_masters_are_shown_as_distinct_ids() {
+        let server_issue =
+            sample_issue_aggregate(1, "subject", 9.into(), Some(2002), None, None, 0);
+
+        assert_eq!(
+            value_texts(
+                &server_issue,
+                IssuePropertyDiff::StatusId(IssueStatusIdDiff {
+                    before: 1.into(),
+                    after: 8.into(),
+                })
+            ),
+            ["新規(new)", "#8", "#9"]
+        );
+        assert_eq!(
+            value_texts(
+                &server_issue,
+                IssuePropertyDiff::AssignedToId(IssueAssignedToIdDiff {
+                    before: None,
+                    after: Some(2001.into()),
+                })
+            ),
+            ["(none)", "#2001", "#2002"]
+        );
+    }
+
+    #[test]
+    fn different_ids_with_the_same_name_are_shown_with_their_ids() {
+        let mut store = Store::new();
+        store.consume_action(Action::SyncUsers {
+            users: [(1, "Taro"), (2, "Taro"), (3, "Hanako")]
+                .map(|(id, name)| User {
+                    id: id.into(),
+                    name: name.to_string(),
+                })
+                .into(),
+        });
+        let server_issue = sample_issue_aggregate(1, "subject", 1.into(), Some(2), None, None, 0);
+
+        let value = diff_value_text(
+            &store,
+            &server_issue,
+            &IssuePropertyDiff::AssignedToId(IssueAssignedToIdDiff {
+                before: Some(3.into()),
+                after: Some(1.into()),
+            }),
+        );
+
+        assert_eq!(value.before, "Hanako");
+        assert_eq!(value.after, "#1 Taro");
+        assert_eq!(value.server, "#2 Taro");
+    }
+
+    #[test]
+    fn long_names_on_a_table_taller_than_the_popup_keep_the_cursor_on_the_focused_row() {
+        let mut store = Store::new();
+        store.consume_action(Action::SyncIssueStatuses {
+            issue_statuses: (1..=11)
+                .map(|id| IssueStatus {
+                    id: id.into(),
+                    name: format!("{id:02} with a long descriptive name"),
+                    is_closed: false,
+                })
+                .collect(),
+        });
+        let diffs = (1..=10)
+            .map(|id| {
+                IssuePropertyDiff::StatusId(IssueStatusIdDiff {
+                    before: 11.into(),
+                    after: id.into(),
+                })
+            })
+            .collect();
+        let mut component = component(diffs);
+
+        for expected in ["01", "02", "03", "04", "05", "06", "07", "08", "09", "10"] {
+            component.update(&store, AREA);
+            let mut buffer = Buffer::empty(AREA);
+            component
+                .create_widget(&store, AREA)
+                .render(AREA, &mut buffer);
+            let cursor = component
+                .cursor_position(&store, AREA)
+                .expect("cursor should be visible");
+            let text = [cursor.x, cursor.x + 1].map(|x| buffer[(x, cursor.y)].symbol());
+            assert_eq!(text.concat(), expected);
+            component.process_event(key_event(KeyCode::Char('j')));
+        }
+    }
+
+    #[test]
+    fn description_is_shown_as_is() {
+        let mut server_issue = sample_issue_aggregate(1, "subject", 1.into(), None, None, None, 0);
         server_issue.issue.description = "# server body".to_string();
 
-        let status = diff_value_text(
-            &server_issue,
-            &IssuePropertyDiff::StatusId(IssueStatusIdDiff {
-                before: 1.into(),
-                after: 2.into(),
-            }),
+        assert_eq!(
+            value_texts(
+                &server_issue,
+                IssuePropertyDiff::Description(IssueDescriptionDiff {
+                    before: "original body".to_string(),
+                    after: "# local body".to_string(),
+                })
+            ),
+            ["original body", "# local body", "# server body"]
         );
-        let description = diff_value_text(
-            &server_issue,
-            &IssuePropertyDiff::Description(IssueDescriptionDiff {
-                before: "original body".to_string(),
-                after: "# local body".to_string(),
-            }),
-        );
-
-        assert_eq!(status.server, "9");
-        assert_eq!(description.server, "# server body");
     }
 
     #[test]
     fn new_focuses_first_after_cell() {
+        let store = store();
         let mut component = component(diffs());
 
-        component.update(AREA);
+        component.update(&store, AREA);
 
         assert_eq!(
-            component.cursor_position(AREA),
+            component.cursor_position(&store, AREA),
             Some(Position { x: 39, y: 4 })
         );
     }
 
     #[test]
     fn j_and_k_move_cursor_between_rows() {
+        let store = store();
         let mut component = component(diffs());
-        component.update(AREA);
+        component.update(&store, AREA);
 
         assert!(matches!(
             component.process_event(key_event(KeyCode::Char('j'))),
@@ -385,9 +612,9 @@ mod tests {
                 keep: true
             })
         ));
-        component.update(AREA);
+        component.update(&store, AREA);
         assert_eq!(
-            component.cursor_position(AREA),
+            component.cursor_position(&store, AREA),
             Some(Position { x: 39, y: 5 })
         );
 
@@ -398,17 +625,18 @@ mod tests {
                 keep: true
             })
         ));
-        component.update(AREA);
+        component.update(&store, AREA);
         assert_eq!(
-            component.cursor_position(AREA),
+            component.cursor_position(&store, AREA),
             Some(Position { x: 39, y: 4 })
         );
     }
 
     #[test]
     fn l_and_h_move_cursor_between_after_and_server_columns() {
+        let store = store();
         let mut component = component(diffs());
-        component.update(AREA);
+        component.update(&store, AREA);
 
         assert!(matches!(
             component.process_event(key_event(KeyCode::Char('l'))),
@@ -417,9 +645,9 @@ mod tests {
                 keep: true
             })
         ));
-        component.update(AREA);
+        component.update(&store, AREA);
         assert_eq!(
-            component.cursor_position(AREA),
+            component.cursor_position(&store, AREA),
             Some(Position { x: 60, y: 4 })
         );
 
@@ -430,9 +658,9 @@ mod tests {
                 keep: true
             })
         ));
-        component.update(AREA);
+        component.update(&store, AREA);
         assert_eq!(
-            component.cursor_position(AREA),
+            component.cursor_position(&store, AREA),
             Some(Position { x: 39, y: 4 })
         );
     }
@@ -477,21 +705,22 @@ mod tests {
 
     #[test]
     fn j_from_last_row_focuses_continue_button_and_h_moves_to_cancel() {
+        let store = store();
         let mut component = component(diffs());
-        component.update(AREA);
+        component.update(&store, AREA);
 
         component.process_event(key_event(KeyCode::Char('j')));
         component.process_event(key_event(KeyCode::Char('j')));
-        component.update(AREA);
+        component.update(&store, AREA);
         assert_eq!(
-            component.cursor_position(AREA),
+            component.cursor_position(&store, AREA),
             Some(Position { x: 70, y: 8 })
         );
 
         component.process_event(key_event(KeyCode::Char('h')));
-        component.update(AREA);
+        component.update(&store, AREA);
         assert_eq!(
-            component.cursor_position(AREA),
+            component.cursor_position(&store, AREA),
             Some(Position { x: 55, y: 8 })
         );
     }
@@ -547,6 +776,7 @@ mod tests {
 
     #[test]
     fn update_keeps_cursor_visible_when_cursor_moves_outside_visible_area() {
+        let store = store();
         let many_rows = (0..10)
             .map(|index| {
                 IssuePropertyDiff::StatusId(IssueStatusIdDiff {
@@ -557,30 +787,31 @@ mod tests {
             .collect();
         let mut component = component(many_rows);
 
-        component.update(AREA);
+        component.update(&store, AREA);
         for _ in 0..8 {
             component.process_event(key_event(KeyCode::Char('j')));
-            component.update(AREA);
+            component.update(&store, AREA);
         }
 
         let cursor = component
-            .cursor_position(AREA)
+            .cursor_position(&store, AREA)
             .expect("cursor should be visible after scroll update");
         assert!(cursor.y < AREA.y + AREA.height);
     }
 
     #[test]
     fn snapshot_create_widget_renders_vertical_scroll_widget_with_button_focus() {
+        let store = store();
         let mut component = component(diffs());
         component.process_event(key_event(KeyCode::Char('j')));
         component.process_event(key_event(KeyCode::Char('j')));
-        component.update(AREA);
+        component.update(&store, AREA);
 
         render_snapshot(
             "issue_property_conflict_component_vertical_scroll_widget_continue_focus",
             AREA.width,
             AREA.height,
-            component.create_widget(AREA),
+            component.create_widget(&store, AREA),
         );
     }
 }

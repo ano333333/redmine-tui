@@ -217,7 +217,7 @@ impl<'a> AppComponent<'a> {
         for popup_component in &mut self.popup_components {
             match popup_component {
                 PopupComponent::IssueSelect(popup_component) => popup_component.update(store, area),
-                PopupComponent::IssuePropertyConflict(component) => component.update(area),
+                PopupComponent::IssuePropertyConflict(component) => component.update(store, area),
                 PopupComponent::RemoteJournalConflict(component) => component.update(area),
                 _ => {}
             }
@@ -289,7 +289,9 @@ impl<'a> AppComponent<'a> {
                 // ratatui_textarea::TextAreaが表示するカーソルをそのまま使用する
                 PopupComponent::NumberInput(_) => None,
                 PopupComponent::IssueSelect(_) => None,
-                PopupComponent::IssuePropertyConflict(component) => component.cursor_position(area),
+                PopupComponent::IssuePropertyConflict(component) => {
+                    component.cursor_position(store, area)
+                }
                 PopupComponent::RemoteJournalConflict(component) => component.cursor_position(area),
                 PopupComponent::JournalDelete(component) => component.cursor_position(area),
             }

@@ -223,7 +223,7 @@ impl AppComponent<'_> {
                     frame.render_widget(widget, area);
                 }
                 PopupComponent::IssuePropertyConflict(component) => {
-                    let widget = component.create_widget(area);
+                    let widget = component.create_widget(store, area);
                     frame.render_widget(widget, area);
                 }
                 PopupComponent::RemoteJournalConflict(component) => {
