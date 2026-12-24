@@ -18,7 +18,7 @@ pub struct NumberInputPopupComponent<'a> {
     title: String,
     textarea: TextArea<'a>,
     accepts_sign: bool,
-    accepts_decimal_point: bool,
+    kind: NumberTextKind,
     /// 直前の確定で値を受け付けなかった理由。
     error: Option<String>,
     observer: PopupObserver<'a, String>,
@@ -35,7 +35,7 @@ impl<'a> NumberInputPopupComponent<'a> {
             title,
             value.map(|value| value.to_string()).unwrap_or_default(),
             /* accepts_sign = */ false,
-            /* accepts_decimal_point = */ true,
+            NumberTextKind::Decimal,
             Box::new(move |text| {
                 observer(text.map(|text| {
                     text.parse()
@@ -59,7 +59,7 @@ impl<'a> NumberInputPopupComponent<'a> {
             title,
             initial_text,
             /* accepts_sign = */ true,
-            kind == NumberTextKind::Decimal,
+            kind,
             observer,
         )
     }
@@ -68,7 +68,7 @@ impl<'a> NumberInputPopupComponent<'a> {
         title: String,
         initial_text: String,
         accepts_sign: bool,
-        accepts_decimal_point: bool,
+        kind: NumberTextKind,
         observer: PopupObserver<'a, String>,
     ) -> Self {
         let mut textarea = TextArea::default();
@@ -80,7 +80,7 @@ impl<'a> NumberInputPopupComponent<'a> {
             title,
             textarea,
             accepts_sign,
-            accepts_decimal_point,
+            kind,
             error: None,
             observer,
         }
@@ -105,7 +105,7 @@ impl<'a> NumberInputPopupComponent<'a> {
             KeyCode::Char(c) if c.is_ascii_digit() => Some(Action::InputKey(key)),
             // 小数点は整数部の後ろに1つだけ受け付ける
             KeyCode::Char('.')
-                if self.accepts_decimal_point
+                if self.kind == NumberTextKind::Decimal
                     && self.textarea.cursor().1 > 0
                     && !self.textarea.lines()[0].contains('.') =>
             {
@@ -152,7 +152,7 @@ impl<'a> NumberInputPopupComponent<'a> {
 
     fn process_action(&mut self, action: Action) -> Option<PopupResponse> {
         match action {
-            Action::Confirm => match entered_number(&self.textarea.lines()[0]) {
+            Action::Confirm => match entered_number(&self.textarea.lines()[0], self.kind) {
                 Ok(number) => Some(PopupResponse::confirmed((self.observer)(number))),
                 Err(error) => {
                     self.error = Some(error);
@@ -169,11 +169,25 @@ impl<'a> NumberInputPopupComponent<'a> {
     }
 }
 
-/// 空欄は`None`にする。数でない文字列と、桁が多すぎて無限大になる数には、表示する理由を返す。
-fn entered_number(text: &str) -> Result<Option<String>, String> {
+/// 空欄は`None`にする。`kind`の数でない文字列と、無限大になる小数には、表示する理由を返す。
+fn entered_number(text: &str, kind: NumberTextKind) -> Result<Option<String>, String> {
     if text.is_empty() {
         return Ok(None);
     }
+    match kind {
+        NumberTextKind::Integer if is_integer(text) => Ok(Some(text.to_string())),
+        NumberTextKind::Integer => Err(tr!("number-input-not-a-number")),
+        NumberTextKind::Decimal => entered_decimal(text).map(Some),
+    }
+}
+
+/// Redmineは整数の桁数を制限しないため、数値には変換せずに判定する。
+fn is_integer(text: &str) -> bool {
+    let digits = text.strip_prefix(['+', '-']).unwrap_or(text);
+    !digits.is_empty() && digits.chars().all(|c| c.is_ascii_digit())
+}
+
+fn entered_decimal(text: &str) -> Result<String, String> {
     // `-.`は、下で`0`を補うと`-.0`として数になってしまう。
     if text == "-." {
         return Err(tr!("number-input-not-a-number"));
@@ -185,7 +199,7 @@ fn entered_number(text: &str) -> Result<Option<String>, String> {
         text.to_string()
     };
     match text.parse::<f64>() {
-        Ok(number) if number.is_finite() => Ok(Some(text)),
+        Ok(number) if number.is_finite() => Ok(text),
         Ok(_) => Err(tr!("number-input-too-large")),
         Err(_) => Err(tr!("number-input-not-a-number")),
     }
@@ -448,6 +462,45 @@ mod tests {
                 Some(Some(expected.to_string())),
                 "{kind:?}: {typed}"
             );
+        }
+    }
+
+    #[test]
+    fn integer_text_accepts_more_digits_than_f64_can_hold() {
+        const DIGITS: &str = concat!(
+            "1234567890123456789012345678901234567890123456789012345678901234567890123456789",
+            "1234567890123456789012345678901234567890123456789012345678901234567890123456789",
+            "1234567890123456789012345678901234567890123456789012345678901234567890123456789",
+            "1234567890123456789012345678901234567890123456789012345678901234567890123456789",
+        );
+        let entered = Rc::new(RefCell::new(None));
+        let mut component = text_component(NumberTextKind::Integer, "", entered.clone());
+        type_text(&mut component, DIGITS);
+
+        component.process_event(key_event(KeyCode::Enter));
+
+        assert_eq!(*entered.borrow(), Some(Some(DIGITS.to_string())));
+    }
+
+    #[test]
+    fn integer_text_that_is_not_an_integer_keeps_the_popup_open_without_notifying() {
+        for text in ["1.5", "2.", "1e3", "+", "+-1", "１"] {
+            let entered = Rc::new(RefCell::new(None));
+            let mut component = text_component(NumberTextKind::Integer, text, entered.clone());
+
+            let result = component.process_event(key_event(KeyCode::Enter));
+
+            assert!(
+                matches!(
+                    result,
+                    Some(PopupResponse {
+                        request: ComponentRequest::Handled,
+                        keep: true
+                    })
+                ),
+                "{text}"
+            );
+            assert_eq!(*entered.borrow(), None, "{text}");
         }
     }
 
