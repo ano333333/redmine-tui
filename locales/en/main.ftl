@@ -120,6 +120,7 @@ select-box-none-choice = No selection (None)
 
 number-input-hint = Enter: OK / Esc: cancel / empty: unset
 number-input-too-large = The number is too large
+number-input-not-a-number = Enter a number
 
 ## Date picker popup
 

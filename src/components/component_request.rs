@@ -136,6 +136,12 @@ pub enum JournalDeleteTarget {
     Local { issue_id: IssueId },
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NumberTextKind {
+    Integer,
+    Decimal,
+}
+
 /// 開くpopupの種類と、その初期値・確定値の書き戻し先。
 pub enum PopupRequest {
     SelectBox {
@@ -153,6 +159,13 @@ pub enum PopupRequest {
         title: String,
         value: Option<f64>,
         observer: Box<dyn FnMut(Option<f64>)>,
+    },
+    /// 負の数も受け付け、数を入力した文字列のまま渡す。
+    NumberTextInput {
+        title: String,
+        kind: NumberTextKind,
+        initial_text: String,
+        observer: Box<dyn FnMut(Option<String>)>,
     },
     SpentTimeInput,
     /// 入力したファイルを取得済みのIssueへすぐに添付する。
@@ -189,6 +202,17 @@ impl fmt::Debug for PopupRequest {
                 .debug_struct("NumberInput")
                 .field("title", title)
                 .field("value", value)
+                .finish_non_exhaustive(),
+            Self::NumberTextInput {
+                title,
+                kind,
+                initial_text,
+                ..
+            } => f
+                .debug_struct("NumberTextInput")
+                .field("title", title)
+                .field("kind", kind)
+                .field("initial_text", initial_text)
                 .finish_non_exhaustive(),
             Self::SpentTimeInput => f.write_str("SpentTimeInput"),
             Self::AttachmentInput { issue_id } => f

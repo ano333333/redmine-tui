@@ -134,6 +134,17 @@ impl AppComponent<'_> {
             } => {
                 PopupComponent::NumberInput(NumberInputPopupComponent::new(title, value, observer))
             }
+            PopupRequest::NumberTextInput {
+                title,
+                kind,
+                initial_text,
+                observer,
+            } => PopupComponent::NumberInput(NumberInputPopupComponent::for_text(
+                title,
+                kind,
+                initial_text,
+                observer,
+            )),
             PopupRequest::SpentTimeInput => PopupComponent::SpentTimeInput(
                 SpentTimeInputPopupComponent::new(self.dispatcher.borrow().store()),
             ),

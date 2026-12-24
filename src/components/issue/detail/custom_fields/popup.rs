@@ -1,17 +1,31 @@
-//! カスタムフィールドの編集対象と、定義やマスターデータから作った選択肢をpopupの要求にまとめる。
+//! カスタムフィールドの編集対象と、今の値や定義から作った選択肢をpopupの要求にまとめる。
 
+use std::cell::RefCell;
+use std::rc::Rc;
+
+use chrono::{DateTime, Local, NaiveDate, TimeZone};
+
+use crate::components::custom_field_value::write_custom_field_value;
 use crate::components::property_options::{
     build_assigned_to_options, build_target_version_options,
 };
-use crate::components::{PopupRequest, SelectionTarget};
+use crate::components::{NumberTextKind, PopupRequest, SelectionTarget};
 use crate::entities::{CustomField, CustomFieldFormat};
-use crate::stores::Store;
-use crate::vos::{IssueId, ProjectId};
+use crate::stores::{Dispatcher, Store};
+use crate::vos::{CustomFieldId, IssueId, ProjectId};
 
 use super::super::custom_field_display::format_custom_value_item;
 
+const DATE_FORMAT: &str = "%Y-%m-%d";
+
 /// `index`は`IssueView::custom_values`の並びでの位置。編集できないフィールドには`None`を返す。
-pub fn popup_request(index: usize, issue_id: IssueId, store: &Store) -> Option<PopupRequest> {
+pub fn popup_request(
+    index: usize,
+    issue_id: IssueId,
+    dispatcher: &Rc<RefCell<Dispatcher>>,
+) -> Option<PopupRequest> {
+    let dispatcher_ref = dispatcher.borrow();
+    let store = dispatcher_ref.store();
     let (issue, _) = store.get_issue(issue_id);
     let custom_values = issue.custom_values();
     let custom_value = custom_values.get(index)?;
@@ -20,12 +34,70 @@ pub fn popup_request(index: usize, issue_id: IssueId, store: &Store) -> Option<P
         return None;
     }
 
-    let mut candidates = selection_candidates(store, field, issue.project_id())?;
-    let current = custom_value.values().first();
+    let current = custom_value.values().first().map(String::as_str);
+    let number_input = |kind, is_valid: fn(&str) -> bool| PopupRequest::NumberTextInput {
+        title: field.name.clone(),
+        kind,
+        initial_text: current
+            .filter(|text| is_valid(text))
+            .unwrap_or_default()
+            .to_string(),
+        observer: Box::new(value_writer(dispatcher.clone(), issue_id, field.id)),
+    };
+    match field.format {
+        CustomFieldFormat::Date => {
+            let mut write = value_writer(dispatcher.clone(), issue_id, field.id);
+            Some(PopupRequest::DatePicker {
+                selected_date: current.and_then(parse_date),
+                observer: Box::new(move |date| {
+                    write(date.map(|date| date.format(DATE_FORMAT).to_string()));
+                }),
+            })
+        }
+        CustomFieldFormat::Int => Some(number_input(NumberTextKind::Integer, is_integer)),
+        CustomFieldFormat::Float => Some(number_input(NumberTextKind::Decimal, is_decimal)),
+        _ => select_box(store, field, issue_id, issue.project_id(), current),
+    }
+}
+
+fn value_writer(
+    dispatcher: Rc<RefCell<Dispatcher>>,
+    issue_id: IssueId,
+    id: CustomFieldId,
+) -> impl FnMut(Option<String>) {
+    move |value| write_custom_field_value(&mut dispatcher.borrow_mut(), issue_id, id, value)
+}
+
+fn parse_date(text: &str) -> Option<DateTime<Local>> {
+    let date = NaiveDate::parse_from_str(text, DATE_FORMAT).ok()?;
+    Local
+        .from_local_datetime(&date.and_hms_opt(0, 0, 0)?)
+        .single()
+}
+
+/// 桁数によらず判定するため、数値には変換しない。
+fn is_integer(text: &str) -> bool {
+    let digits = text.strip_prefix(['+', '-']).unwrap_or(text);
+    !digits.is_empty() && digits.chars().all(|c| c.is_ascii_digit())
+}
+
+fn is_decimal(text: &str) -> bool {
+    text.parse::<f64>().is_ok_and(f64::is_finite)
+}
+
+/// 選択で編集しない形式には`None`を返す。
+fn select_box(
+    store: &Store,
+    field: &CustomField,
+    issue_id: IssueId,
+    project_id: ProjectId,
+    current: Option<&str>,
+) -> Option<PopupRequest> {
+    let mut candidates = selection_candidates(store, field, project_id)?;
     if let Some(current) = current
-        && !candidates.contains(current)
+        && !candidates.iter().any(|value| value == current)
     {
-        candidates.push(current.clone());
+        candidates.push(current.to_string());
     }
     let focused_index =
         current.and_then(|current| candidates.iter().position(|value| value == current));
@@ -86,7 +158,9 @@ mod tests {
     use super::*;
     use crate::entities::{CustomFieldPossibleValue, IssueCustomValue, TargetVersion};
     use crate::stores::Action;
-    use crate::test_support::{load_issue, sample_open_child_issue, sync_sample_masters};
+    use crate::test_support::{
+        dispatch_loaded_issue, dispatch_sample_masters, local_date, sample_open_child_issue,
+    };
     use crate::vos::{CustomFieldId, TargetVersionId};
 
     /// プロジェクト1のIssue。
@@ -121,13 +195,13 @@ mod tests {
         IssueCustomValue::single(FIELD_ID, value.map(String::from))
     }
 
-    fn request(
+    fn dispatcher_with(
         custom_fields: Vec<CustomField>,
         custom_value: IssueCustomValue,
-    ) -> Option<PopupRequest> {
-        let mut store = Store::new();
-        sync_sample_masters(&mut store);
-        store.consume_action(Action::SyncTargetVersions {
+    ) -> Rc<RefCell<Dispatcher>> {
+        let mut dispatcher = Dispatcher::new();
+        dispatch_sample_masters(&mut dispatcher);
+        dispatcher.dispatch(Action::SyncTargetVersions {
             target_versions: [(3, "v3", 1), (1, "v1", 1), (2, "other project", 2)]
                 .map(|(id, name, project_id)| TargetVersion {
                     id: TargetVersionId::new(id),
@@ -136,11 +210,32 @@ mod tests {
                 })
                 .into(),
         });
-        store.consume_action(Action::SyncCustomFields { custom_fields });
+        dispatcher.dispatch(Action::SyncCustomFields { custom_fields });
+        while dispatcher.pending_action_count() > 0 {
+            dispatcher.consume_action();
+        }
         let mut issue = sample_open_child_issue();
         issue.custom_values = vec![custom_value];
-        load_issue(&mut store, issue);
-        popup_request(0, ISSUE_ID, &store)
+        dispatch_loaded_issue(&mut dispatcher, issue);
+        Rc::new(RefCell::new(dispatcher))
+    }
+
+    fn request(
+        custom_fields: Vec<CustomField>,
+        custom_value: IssueCustomValue,
+    ) -> Option<PopupRequest> {
+        popup_request(0, ISSUE_ID, &dispatcher_with(custom_fields, custom_value))
+    }
+
+    /// 1件だけ積まれたActionを反映した後の、フィールドの値を確かめる。
+    fn assert_written(dispatcher: &Rc<RefCell<Dispatcher>>, expected: Option<&str>) {
+        let mut dispatcher = dispatcher.borrow_mut();
+        assert_eq!(dispatcher.pending_action_count(), 1);
+        dispatcher.consume_action();
+        assert_eq!(
+            dispatcher.store().get_issue(ISSUE_ID).0.custom_values(),
+            [single(expected)]
+        );
     }
 
     /// 選択popupの内容。選択肢は(保存する値, 表示)で表す。
@@ -298,13 +393,10 @@ mod tests {
     }
 
     #[test]
-    fn formats_not_edited_by_selection_request_nothing() {
+    fn formats_not_edited_by_a_popup_request_nothing() {
         for format in [
             CustomFieldFormat::String,
             CustomFieldFormat::Text,
-            CustomFieldFormat::Int,
-            CustomFieldFormat::Float,
-            CustomFieldFormat::Date,
             CustomFieldFormat::Link,
             CustomFieldFormat::Attachment,
             CustomFieldFormat::Unknown("progressbar".to_string()),
@@ -333,5 +425,105 @@ mod tests {
         );
 
         assert!(result.is_none(), "{result:?}");
+    }
+
+    #[test]
+    fn date_opens_on_the_current_date_or_without_one() {
+        for (value, expected) in [
+            (Some("2026-02-17"), Some(local_date(2026, 2, 17))),
+            (Some("someday"), None),
+            (None, None),
+        ] {
+            let result = request(vec![field(CustomFieldFormat::Date, &[])], single(value));
+
+            let Some(PopupRequest::DatePicker { selected_date, .. }) = result else {
+                panic!("expected a date picker, got {result:?}");
+            };
+            assert_eq!(selected_date, expected, "{value:?}");
+        }
+    }
+
+    #[test]
+    fn date_writes_the_chosen_date_or_clears_the_value() {
+        for (date, expected) in [
+            (Some(local_date(2026, 3, 5)), Some("2026-03-05")),
+            (None, None),
+        ] {
+            let dispatcher = dispatcher_with(
+                vec![field(CustomFieldFormat::Date, &[])],
+                single(Some("2026-02-17")),
+            );
+            let Some(PopupRequest::DatePicker { mut observer, .. }) =
+                popup_request(0, ISSUE_ID, &dispatcher)
+            else {
+                panic!("expected a date picker");
+            };
+
+            observer(date);
+
+            assert_written(&dispatcher, expected);
+        }
+    }
+
+    #[test]
+    fn numbers_open_with_the_current_text_only_when_it_is_a_number_of_the_format() {
+        let cases = [
+            (CustomFieldFormat::Int, Some("+007"), "+007"),
+            (CustomFieldFormat::Int, Some("-3"), "-3"),
+            (CustomFieldFormat::Int, Some("1.5"), ""),
+            (CustomFieldFormat::Int, Some("-"), ""),
+            (CustomFieldFormat::Int, None, ""),
+            (CustomFieldFormat::Float, Some("-1.50"), "-1.50"),
+            (CustomFieldFormat::Float, Some("inf"), ""),
+            (CustomFieldFormat::Float, Some("abc"), ""),
+        ];
+        for (format, value, expected) in cases {
+            let result = request(vec![field(format.clone(), &[])], single(value));
+
+            let Some(PopupRequest::NumberTextInput {
+                title,
+                initial_text,
+                ..
+            }) = result
+            else {
+                panic!("expected a number input, got {result:?}");
+            };
+            assert_eq!(title, "Field");
+            assert_eq!(initial_text, expected, "{format:?}: {value:?}");
+        }
+    }
+
+    #[test]
+    fn only_float_accepts_decimals() {
+        for (format, expected) in [
+            (CustomFieldFormat::Int, NumberTextKind::Integer),
+            (CustomFieldFormat::Float, NumberTextKind::Decimal),
+        ] {
+            let result = request(vec![field(format, &[])], single(None));
+
+            let Some(PopupRequest::NumberTextInput { kind, .. }) = result else {
+                panic!("expected a number input, got {result:?}");
+            };
+            assert_eq!(kind, expected);
+        }
+    }
+
+    #[test]
+    fn number_writes_the_entered_text_or_clears_the_value() {
+        for (entered, expected) in [(Some("-1.50"), Some("-1.50")), (None, None)] {
+            let dispatcher = dispatcher_with(
+                vec![field(CustomFieldFormat::Float, &[])],
+                single(Some("2")),
+            );
+            let Some(PopupRequest::NumberTextInput { mut observer, .. }) =
+                popup_request(0, ISSUE_ID, &dispatcher)
+            else {
+                panic!("expected a number input");
+            };
+
+            observer(entered.map(String::from));
+
+            assert_written(&dispatcher, expected);
+        }
     }
 }

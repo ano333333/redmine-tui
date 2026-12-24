@@ -2,7 +2,8 @@ use ratatui::style::{Modifier, Style};
 use ratatui_textarea::{Input, Key, TextArea};
 
 use super::widget::NumberInputPopupWidget;
-use crate::components::{ComponentRequest, PopupResponse};
+use crate::components::{ComponentRequest, NumberTextKind, PopupResponse};
+use crate::i18n::tr;
 use crate::platform::input::{InputEvent, KeyCode, KeyEvent};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -12,31 +13,74 @@ enum Action {
     InputKey(KeyEvent),
 }
 
-/// 0以上の数値を1つ入力するpopup。空欄での確定は値なし(None)として扱う。
+/// 数値を1つ入力するpopup。空欄での確定は値なし(None)として扱う。
 pub struct NumberInputPopupComponent<'a> {
     title: String,
     textarea: TextArea<'a>,
-    is_invalid: bool,
-    observer: Box<dyn FnMut(Option<f64>) + 'a>,
+    accepts_sign: bool,
+    accepts_decimal_point: bool,
+    /// 直前の確定で値を受け付けなかった理由。
+    error: Option<String>,
+    observer: Box<dyn FnMut(Option<String>) + 'a>,
 }
 
 impl<'a> NumberInputPopupComponent<'a> {
+    /// 0以上の数を入力する。
     pub fn new(
         title: String,
         value: Option<f64>,
-        observer: Box<dyn FnMut(Option<f64>) + 'a>,
+        mut observer: Box<dyn FnMut(Option<f64>) + 'a>,
+    ) -> Self {
+        Self::with_accepted_chars(
+            title,
+            value.map(|value| value.to_string()).unwrap_or_default(),
+            /* accepts_sign = */ false,
+            /* accepts_decimal_point = */ true,
+            Box::new(move |text| {
+                observer(text.map(|text| {
+                    text.parse()
+                        .expect("confirmed text is checked to be a number")
+                }));
+            }),
+        )
+    }
+
+    /// 負の数も受け付け、入力した文字列を`observer`へ渡す。数値に変換しないため、桁や表記が変わらない。
+    ///
+    /// `initial_text`は`kind`の数か空文字列にする。
+    pub fn for_text(
+        title: String,
+        kind: NumberTextKind,
+        initial_text: String,
+        observer: Box<dyn FnMut(Option<String>) + 'a>,
+    ) -> Self {
+        Self::with_accepted_chars(
+            title,
+            initial_text,
+            /* accepts_sign = */ true,
+            kind == NumberTextKind::Decimal,
+            observer,
+        )
+    }
+
+    fn with_accepted_chars(
+        title: String,
+        initial_text: String,
+        accepts_sign: bool,
+        accepts_decimal_point: bool,
+        observer: Box<dyn FnMut(Option<String>) + 'a>,
     ) -> Self {
         let mut textarea = TextArea::default();
         textarea.set_cursor_line_style(Style::default());
         textarea.set_cursor_style(Style::default().add_modifier(Modifier::REVERSED));
-        if let Some(value) = value {
-            textarea.insert_str(value.to_string());
-        }
+        textarea.insert_str(initial_text);
 
         Self {
             title,
             textarea,
-            is_invalid: false,
+            accepts_sign,
+            accepts_decimal_point,
+            error: None,
             observer,
         }
     }
@@ -49,7 +93,7 @@ impl<'a> NumberInputPopupComponent<'a> {
     }
 
     pub fn create_widget<'b>(&'b self) -> NumberInputPopupWidget<'b> {
-        NumberInputPopupWidget::new(&self.title, &self.textarea, self.is_invalid)
+        NumberInputPopupWidget::new(&self.title, &self.textarea, self.error.as_deref())
     }
 
     fn interpret_key_event(&self, key: KeyEvent) -> Option<Action> {
@@ -60,7 +104,16 @@ impl<'a> NumberInputPopupComponent<'a> {
             KeyCode::Char(c) if c.is_ascii_digit() => Some(Action::InputKey(key)),
             // 小数点は整数部の後ろに1つだけ受け付ける
             KeyCode::Char('.')
-                if self.textarea.cursor().1 > 0 && !self.textarea.lines()[0].contains('.') =>
+                if self.accepts_decimal_point
+                    && self.textarea.cursor().1 > 0
+                    && !self.textarea.lines()[0].contains('.') =>
+            {
+                Some(Action::InputKey(key))
+            }
+            KeyCode::Char('-')
+                if self.accepts_sign
+                    && self.textarea.cursor().1 == 0
+                    && !self.textarea.lines()[0].starts_with(['-', '+']) =>
             {
                 Some(Action::InputKey(key))
             }
@@ -98,41 +151,46 @@ impl<'a> NumberInputPopupComponent<'a> {
 
     fn process_action(&mut self, action: Action) -> Option<PopupResponse> {
         match action {
-            Action::Confirm => {
-                let Some(value) = parse_value(&self.textarea.lines()[0]) else {
-                    self.is_invalid = true;
-                    return Some(PopupResponse::keep(ComponentRequest::Handled));
-                };
-                (self.observer)(value);
-                Some(PopupResponse::close(ComponentRequest::Handled))
-            }
+            Action::Confirm => match entered_number(&self.textarea.lines()[0]) {
+                Ok(number) => {
+                    (self.observer)(number);
+                    Some(PopupResponse::close(ComponentRequest::Handled))
+                }
+                Err(error) => {
+                    self.error = Some(error);
+                    Some(PopupResponse::keep(ComponentRequest::Handled))
+                }
+            },
             Action::Cancel => Some(PopupResponse::close(ComponentRequest::Handled)),
             Action::InputKey(key) => {
                 self.textarea.input(Self::textarea_input(key));
-                self.is_invalid = false;
+                self.error = None;
                 Some(PopupResponse::keep(ComponentRequest::Handled))
             }
         }
     }
 }
 
-/// 空欄は`Some(None)`、有限な数値は`Some(Some(_))`、桁が多すぎて無限大になる値は`None`を返す。
-///
-/// 入力は数字と`.`1つまでに限られるため、負数や数値以外の文字列は来ない。
-fn parse_value(text: &str) -> Option<Option<f64>> {
+/// 空欄は`None`にする。数でない文字列と、桁が多すぎて無限大になる数には、表示する理由を返す。
+fn entered_number(text: &str) -> Result<Option<String>, String> {
     if text.is_empty() {
-        return Some(None);
+        return Ok(None);
     }
-    // 末尾の`.`は`0`を補って`1.0`として扱う。`.`だけの場合は`.0`になる
+    // `-.`は、下で`0`を補うと`-.0`として数になってしまう。
+    if text == "-." {
+        return Err(tr!("number-input-not-a-number"));
+    }
+    // 末尾の`.`は`0`を補って`1.0`として扱う。
     let text = if text.ends_with('.') {
         format!("{text}0")
     } else {
         text.to_string()
     };
-    text.parse::<f64>()
-        .ok()
-        .filter(|value| value.is_finite())
-        .map(Some)
+    match text.parse::<f64>() {
+        Ok(number) if number.is_finite() => Ok(Some(text)),
+        Ok(_) => Err(tr!("number-input-too-large")),
+        Err(_) => Err(tr!("number-input-not-a-number")),
+    }
 }
 
 #[cfg(test)]
@@ -308,11 +366,11 @@ mod tests {
                 keep: true
             })
         ));
-        assert!(component.is_invalid);
+        assert!(component.error.is_some());
         assert_eq!(*entered.borrow(), None);
 
         component.process_event(key_event(KeyCode::Backspace));
-        assert!(!component.is_invalid);
+        assert!(component.error.is_none());
     }
 
     #[test]
@@ -343,6 +401,132 @@ mod tests {
 
         render_snapshot(
             "number_input_popup_too_large_value",
+            50,
+            12,
+            component.create_widget(),
+        );
+    }
+
+    fn text_component(
+        kind: NumberTextKind,
+        initial_text: &str,
+        entered: Rc<RefCell<Option<Option<String>>>>,
+    ) -> NumberInputPopupComponent<'static> {
+        NumberInputPopupComponent::for_text(
+            "Build number".to_string(),
+            kind,
+            initial_text.to_string(),
+            Box::new(move |text| {
+                *entered.borrow_mut() = Some(text);
+            }),
+        )
+    }
+
+    #[test]
+    fn text_input_notifies_the_number_as_typed() {
+        let cases = [
+            (NumberTextKind::Integer, "-12", "-12"),
+            (NumberTextKind::Integer, "1.5", "15"),
+            // f64では9007199254740992に丸まる。
+            (
+                NumberTextKind::Integer,
+                "9007199254740993",
+                "9007199254740993",
+            ),
+            (NumberTextKind::Decimal, "-1.50", "-1.50"),
+            (NumberTextKind::Decimal, "2.", "2.0"),
+        ];
+        for (kind, typed, expected) in cases {
+            let entered = Rc::new(RefCell::new(None));
+            let mut component = text_component(kind, "", entered.clone());
+            type_text(&mut component, typed);
+
+            component.process_event(key_event(KeyCode::Enter));
+
+            assert_eq!(
+                *entered.borrow(),
+                Some(Some(expected.to_string())),
+                "{kind:?}: {typed}"
+            );
+        }
+    }
+
+    #[test]
+    fn text_input_keeps_the_notation_of_the_initial_text() {
+        for (kind, text, expected) in [
+            (NumberTextKind::Integer, "+007", "+007"),
+            (NumberTextKind::Decimal, "1.10", "1.10"),
+        ] {
+            let entered = Rc::new(RefCell::new(None));
+            let mut component = text_component(kind, text, entered.clone());
+
+            component.process_event(key_event(KeyCode::Enter));
+
+            assert_eq!(*entered.borrow(), Some(Some(expected.to_string())));
+        }
+    }
+
+    #[test]
+    fn enter_on_empty_text_input_notifies_none() {
+        let entered = Rc::new(RefCell::new(None));
+        let mut component = text_component(NumberTextKind::Integer, "7", entered.clone());
+        component.process_event(key_event(KeyCode::Backspace));
+
+        component.process_event(key_event(KeyCode::Enter));
+
+        assert_eq!(*entered.borrow(), Some(None));
+    }
+
+    #[test]
+    fn sign_is_accepted_only_once_at_the_beginning() {
+        let entered = Rc::new(RefCell::new(None));
+        let mut component = text_component(NumberTextKind::Integer, "5", entered);
+
+        type_text(&mut component, "-");
+        component.process_event(key_event(KeyCode::Home));
+        type_text(&mut component, "-");
+        component.process_event(key_event(KeyCode::Home));
+        type_text(&mut component, "-");
+
+        assert_eq!(component.textarea.lines()[0], "-5");
+    }
+
+    #[test]
+    fn enter_on_a_sign_and_a_decimal_point_keeps_the_popup_open_without_notifying() {
+        let entered = Rc::new(RefCell::new(None));
+        let mut component = text_component(NumberTextKind::Decimal, "", entered.clone());
+        type_text(&mut component, "-.");
+
+        let result = component.process_event(key_event(KeyCode::Enter));
+
+        assert!(matches!(
+            result,
+            Some(PopupResponse {
+                request: ComponentRequest::Handled,
+                keep: true
+            })
+        ));
+        assert_eq!(*entered.borrow(), None);
+    }
+
+    #[test]
+    fn enter_on_only_a_sign_keeps_the_popup_open_without_notifying() {
+        let entered = Rc::new(RefCell::new(None));
+        let mut component = text_component(NumberTextKind::Integer, "", entered.clone());
+        type_text(&mut component, "-");
+
+        let result = component.process_event(key_event(KeyCode::Enter));
+
+        assert!(matches!(
+            result,
+            Some(PopupResponse {
+                request: ComponentRequest::Handled,
+                keep: true
+            })
+        ));
+        assert_eq!(*entered.borrow(), None);
+        render_snapshot(
+            "number_input_popup_not_a_number",
             50,
             12,
             component.create_widget(),

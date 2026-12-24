@@ -15,15 +15,15 @@ const POPUP_HEIGHT: u16 = 7;
 pub struct NumberInputPopupWidget<'a> {
     title: &'a str,
     textarea: &'a TextArea<'a>,
-    is_invalid: bool,
+    error: Option<&'a str>,
 }
 
 impl<'a> NumberInputPopupWidget<'a> {
-    pub fn new(title: &'a str, textarea: &'a TextArea<'a>, is_invalid: bool) -> Self {
+    pub fn new(title: &'a str, textarea: &'a TextArea<'a>, error: Option<&'a str>) -> Self {
         Self {
             title,
             textarea,
-            is_invalid,
+            error,
         }
     }
 
@@ -80,12 +80,9 @@ impl Widget for NumberInputPopupWidget<'_> {
         ))
         .render(rows[1], buf);
 
-        if self.is_invalid {
-            Paragraph::new(Line::styled(
-                tr!("number-input-too-large"),
-                Style::default().fg(Color::Red),
-            ))
-            .render(rows[2], buf);
+        if let Some(error) = self.error {
+            Paragraph::new(Line::styled(error, Style::default().fg(Color::Red)))
+                .render(rows[2], buf);
         }
     }
 }

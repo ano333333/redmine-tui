@@ -1313,12 +1313,8 @@ impl IssueDetailComponent {
                         return Some(ComponentRequest::Handled);
                     }
                     Some(FieldGridEventProcessResult::EditRequested(index)) => {
-                        return custom_field_popup_request(
-                            index,
-                            self.id,
-                            dispatcher.borrow().store(),
-                        )
-                        .map(ComponentRequest::Popup);
+                        return custom_field_popup_request(index, self.id, &dispatcher)
+                            .map(ComponentRequest::Popup);
                     }
                     Some(FieldGridEventProcessResult::Handled) => {
                         return Some(ComponentRequest::Handled);

@@ -11,6 +11,7 @@
 pub mod app;
 pub mod attachment_input_popup;
 pub mod component_request;
+mod custom_field_value;
 pub mod date_picker_popup;
 pub mod issue;
 #[allow(dead_code)]
@@ -29,7 +30,7 @@ pub mod toast_list;
 pub use app::AppComponent;
 pub use component_request::{
     ComponentRequest, DraftSelection, EditorIntent, EditorTarget, IssueSelection,
-    JournalDeleteTarget, NavigationRequest, PopupRequest, PopupResponse, SelectionTarget,
-    ToastRequest,
+    JournalDeleteTarget, NavigationRequest, NumberTextKind, PopupRequest, PopupResponse,
+    SelectionTarget, ToastRequest,
 };
 pub use request_sink::RequestSink;

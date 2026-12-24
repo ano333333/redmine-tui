@@ -1,3 +1,4 @@
+use crate::components::custom_field_value::write_custom_field_value;
 use crate::components::{DraftSelection, IssueSelection, SelectionTarget};
 use crate::i18n::tr;
 use crate::stores::{Dispatcher, IssueAction};
@@ -94,14 +95,12 @@ pub(super) fn apply_custom_field_selection(
     candidates: &[String],
     selected: Option<u32>,
 ) {
-    dispatcher.dispatch(IssueAction::UpdateCustomField {
+    write_custom_field_value(
+        dispatcher,
         id,
         custom_field_id,
-        values: selected
-            .map(|index| candidates[index as usize].clone())
-            .into_iter()
-            .collect(),
-    });
+        selected.map(|index| candidates[index as usize].clone()),
+    );
 }
 
 #[cfg(test)]

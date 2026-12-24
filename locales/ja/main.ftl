@@ -120,6 +120,7 @@ select-box-none-choice = 選択なし(None)
 
 number-input-hint = Enter: 確定 / Esc: 取消 / 空欄: 未設定
 number-input-too-large = 数値が大きすぎます
+number-input-not-a-number = 数値を入力してください
 
 ## Date picker popup
 
