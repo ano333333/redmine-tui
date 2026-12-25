@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="ja">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>ADR 25 — 依存の規則をarchitecture!宣言で書き、buildで検査する</title>
+    <link rel="stylesheet" href="../assets/doc.css" />
+  </head>
+  <body>
+    <main>
+<h1>25. 依存の規則をarchitecture!宣言で書き、buildで検査する</h1>
+<h2 id="status">Status</h2>
+<p><span class="status status--proposed">Proposed</span></p>
+<h2 id="context">Context</h2>
+<p>層の依存方向とWidget・FocusStateの責務は、<code>cargo xtask check-architecture</code>が検査していた。2,300行余りのsynによる検査器で、規則と例外は<code>xtask/src/check_architecture.rs</code>の定数とmatchにあった。</p>
+<ul>
+<li>名前を解決しない。<code>use</code>の別名、group、glob、<code>super</code>を自前で展開し、<code>#[cfg(test)]</code>などのテスト用の属性も自前で読み分けていた。</li>
+<li>規則を変えるには検査器のコードを読む必要があり、コードの近くからは規則が見えない。</li>
+<li>規則にできない細かな制限は、<code>component_request.rs</code>の「<code>app</code>や子Componentのmoduleに依存しない」のように、コメントに書くしかなかった。</li>
+<li>CIの単体テストのjobだけで実行し、手元では明示して実行しないと違反に気づかない。</li>
+</ul>
+<p>依存の制限を宣言で書き、rust-analyzerのHIRで解決して検査する<a href="https://github.com/ano333333/guard-build">guard-build</a>を作った。</p>
+<h2 id="decision">Decision</h2>
+<h3 id="規則をarchitecture宣言で書く">規則を<code>architecture!</code>宣言で書く</h3>
+<p>依存の規則は<code>import_guard::architecture!</code>宣言で書く。宣言は子孫のmoduleに継承され、近い宣言が優先される。</p>
+<ul>
+<li>層の規則は、その層の<code>mod.rs</code>（<code>i18n</code>は<code>i18n.rs</code>）の冒頭に書く。層の依存方向は、使われる側の層が<code>incoming</code>の<code>allow_only</code>で利用元を並べて書く。新しいmoduleは、利用元に足されるまでどの層も使えない。<code>entry</code>・<code>runner</code>・<code>logging</code>も同じく利用元を書く。共通層が使えない外部のpathは<code>outgoing</code>の<code>deny</code>で書く。clientsは<code>clients/mod.rs</code>で、trait以外の分類（<code>inherent</code>・<code>fn</code>・<code>struct</code>・<code>const</code>など）を並べた<code>incoming(...)</code>の<code>deny</code>で、共通層がtrait以外の定義を使うことを禁じる。traitの引数・戻り値の型は、それを定義したmodule（<code>redmine::base</code>と<code>local_file::base</code>）が<code>incoming(struct, enum)</code>の<code>allow</code>で共通層に見せる。実装のmoduleを足しても、禁止を書き足さずに済む。</li>
+<li>WidgetとFocusStateの規則は<code>src/widgets/mod.rs</code>と、<code>components/mod.rs</code>の<code>for(**::widget)</code>・<code>for(**::focus_state)</code>に書き、ファイル名で自動で対象になる。</li>
+<li>1つのmoduleだけの制限や例外は、そのmoduleの冒頭に書く。<code>stores/terminal_image.rs</code>は画像crateの例外を<code>allow</code>で持ち、<code>component_request.rs</code>・<code>runner</code>・<code>ToastWidget</code>はコメントにあった制限を<code>deny</code>で持つ。<code>runner</code>は<code>direct(crate::platform::host)</code>の<code>allow</code>で、hostの直下のtraitとイベントの型だけを使う。</li>
+</ul>
+<h3 id="buildのたびにbuildrsで検査する">buildのたびに<code>build.rs</code>で検査する</h3>
+<p><code>build.rs</code>が<code>import_guard_build::check_strict</code>を呼ぶ。cfgはbuildのfeatureとtargetに従うので、native版の依存はnative版のbuildで、Web版の依存はWeb版のbuildで検査する。<code>cfg(test)</code>と<code>#[test]</code>のコードは対象外になる。どの依存にも一致しない<code>allow</code>の対象と、存在しない<code>crate::</code>のpathを書いた規則もbuildを失敗させるので、使われなくなった例外や打ち間違えた規則は残らない。<code>::std::{fs, net}</code>のようにまとめて書いた対象も、1つずつ判定する。規則の理由は<code>reason</code>に書き、違反の診断に表示させる。</p>
+<p>検査は<code>src/</code>を変えるたびに走るため、<code>[profile.dev.build-override]</code>でbuild scriptの依存を最適化する。</p>
+<h3 id="対象外">対象外</h3>
+<p>次の検査はやめる。</p>
+<ul>
+<li>WidgetとFocusStateのファイルで、receiverを問わず<code>dispatch</code>という名前のメソッドを呼ぶこと。宣言は名前ではなく定義元で判定する。代わりにWidgetでは<code>Store</code>・<code>Dispatcher</code>・<code>Action</code>を、FocusStateでは<code>stores</code>全体を名前で参照できなくする。</li>
+<li><code>Path::exists</code>などfilesystemを読むメソッドの呼び出し。guard-buildは外部crateを読み込まず、外部の型のメソッド呼び出しを解決できないので、関連関数の形で呼んだ場合だけを禁じる規則は置かない。</li>
+<li>ratatuiの<code>init</code>・<code>restore</code>・<code>run</code>・<code>DefaultTerminal</code>の参照。どれもratatuiの<code>crossterm</code> featureが有効なときだけ定義され、共通層で使えばWeb版のbuildが失敗する。</li>
+<li>FocusStateがstruct literalや<code>Default::default</code>でWidgetを作ること。FocusStateからは、components配下の<code>widget</code>モジュールと<code>src/widgets/</code>の型の、関連関数とメソッドを<code>outgoing(inherent)</code>で禁止する。</li>
+</ul>
+<h2 id="rationale">Rationale</h2>
+<ul>
+<li>名前をHIRで解決するので、別名や再exportを自前で展開しなくても、定義元で判定できる。<code>DefaultRedmineClient</code>のような再exportした名前も、定義したmoduleへの依存として捕まえる。</li>
+<li>規則がコードの中にあり、層の<code>mod.rs</code>を読めばその層が依存してよい範囲が分かる。コメントにしか書けなかった制限も宣言にでき、違反すればbuildが失敗する。</li>
+<li>cfgごとに検査するので、synで全featureのコードを1度に読んでいた検査と違い、featureで定義が入れ替わるmoduleでも解決の結果が正しい。</li>
+<li>build時に検査するので、手元で<code>cargo build</code>や<code>cargo test</code>を実行するだけで違反に気づける。</li>
+</ul>
+<h2 id="consequences">Consequences</h2>
+<ul>
+<li><code>cargo xtask check-architecture</code>とCIのstepはなくなる。どのjobでもbuildが検査を兼ねる。</li>
+<li>build scriptの依存にrust-analyzerのcrate群が加わる。<code>Cargo.lock</code>が約1,100行増え、手元で測ったcold buildは23.9秒から1分30秒に延びた。<code>src/</code>を変えた後のbuildでは、検査に0.5秒かかる。</li>
+<li>rust-analyzerのcrateが固定する版に合わせて、<code>unicode-ident</code>などの依存の版が上がる。今後もrust-analyzerのcrateとほかの依存が同じcrateの版で衝突しうる。</li>
+<li>guard-buildは外部crateを読み込まず、外部のpathを書かれた文字列と、同じファイルの<code>use</code>と<code>extern crate</code>で照合する。globで取り込んだ外部の名前は、globの接頭辞を付けた候補で照合するので、誤検出や見落としがありうる。マクロの引数はトークンから、serdeの属性は決まったkeyの文字列から読む。</li>
+<li>共通層が使えない外部のpathは6つの層の<code>mod.rs</code>に同じ一覧で並ぶ。1つを変えたら残りもそろえる必要がある。</li>
+<li>cfgで片方のbuildにしかないmoduleは、規則の対象に直接書けない。もう片方のbuildで存在しないpathとして失敗する。</li>
+</ul>
+<h2 id="alternatives-considered">Alternatives Considered</h2>
+<ul>
+<li><strong>xtaskの検査器を残し、コメントにある制限を足す</strong>: 制限を足すたびに検査器のコードが増え、規則がコードの近くに見えないままになる。</li>
+<li>**層全体の規則を<code>src/main.rs</code>の1つの宣言にまとめる**: <code>for</code>で層を選べば、共通層が使えない外部のpathを1回書くだけで済み、層の構造を1か所で一覧できる。一方で、規則が対象のmoduleから離れ、層のコードを読んでもその層の制限が見えない。共通層の<code>deny</code>を6つの層に重複して書くことを受け入れ、規則は対象のmoduleに置く。</li>
+<li><strong>crateを層ごとに分ける</strong>: Cargoの依存関係で層の向きを強制できる。一方で、Widget・FocusStateのようなmodule単位の規則と、共通層が外部crateの一部のpathだけを使えない規則は表せない。crateの分割はbuildの構成も大きく変える。</li>
+</ul>
+    </main>
+  </body>
+</html>

@@ -1,3 +1,7 @@
+import_guard::architecture! {
+    incoming(struct, enum) { allow(crate::{components, widgets, usecases}); }
+}
+
 use serde::Serialize;
 
 use std::num::NonZeroUsize;
@@ -8,10 +12,9 @@ use crate::entities::{
 };
 use chrono::{DateTime, Local};
 
-use crate::vos::issue_property_diff::fold_property_diffs;
 use crate::vos::{
-    AttachmentId, CategoryId, IssueId, IssuePropertyDiff, IssueStatusId, JournalId, PriorityId,
-    ProjectId, TargetVersionId, TrackerId, UploadToken, UserId,
+    AttachmentId, CategoryId, IssueId, IssueStatusId, JournalId, PriorityId, ProjectId,
+    TargetVersionId, TrackerId, UploadToken, UserId,
 };
 
 pub(crate) const PROJECT_ISSUES_PAGE_LIMIT: usize = 50;
@@ -231,178 +234,4 @@ pub struct IssueUpdate {
     pub category_id: Option<Option<CategoryId>>,
     /// 変更するカスタムフィールドだけを持つ。値が空のフィールドは、値を解除することを表す。
     pub custom_fields: Vec<IssueCustomValue>,
-}
-
-impl IssueUpdate {
-    /// 属性ごとに集約したdiffの`after`を送信する更新要求を作る。
-    ///
-    /// 元の値に戻して差分がなくなった属性と、更新するIssueの`custom_values`にないカスタムフィールドは
-    /// 送信しない。
-    ///
-    /// # Panics
-    ///
-    /// `custom_values`で単一の値のフィールドに、2つ以上の値を入れるdiffがある場合にpanicする。
-    pub fn from_diffs(diffs: &[IssuePropertyDiff], custom_values: &[IssueCustomValue]) -> Self {
-        let mut update = Self::default();
-        for diff in fold_property_diffs(diffs) {
-            match diff {
-                IssuePropertyDiff::Description(diff) => update.description = Some(diff.after),
-                IssuePropertyDiff::ProjectId(diff) => update.project_id = Some(diff.after),
-                IssuePropertyDiff::TrackerId(diff) => update.tracker_id = Some(diff.after),
-                IssuePropertyDiff::StatusId(diff) => update.status_id = Some(diff.after),
-                IssuePropertyDiff::PriorityId(diff) => update.priority_id = Some(diff.after),
-                IssuePropertyDiff::AssignedToId(diff) => update.assigned_to_id = Some(diff.after),
-                IssuePropertyDiff::TargetVersionId(diff) => {
-                    update.target_version_id = Some(diff.after)
-                }
-                IssuePropertyDiff::StartDate(diff) => update.start_date = Some(diff.after),
-                IssuePropertyDiff::DueDate(diff) => update.due_date = Some(diff.after),
-                IssuePropertyDiff::DoneRatio(diff) => update.done_ratio = Some(diff.after),
-                IssuePropertyDiff::EstimatedHours(diff) => {
-                    update.estimated_hours = Some(diff.after)
-                }
-                IssuePropertyDiff::CategoryId(diff) => update.category_id = Some(diff.after),
-                IssuePropertyDiff::CustomField(diff) => {
-                    if let Some(value) = custom_values.iter().find(|value| value.id == diff.id) {
-                        update.custom_fields.push(
-                            value
-                                .with_values(diff.after)
-                                .expect("単一の値のカスタムフィールドに複数の値は送れません"),
-                        );
-                    }
-                }
-            }
-        }
-        update
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::IssueUpdate;
-    use crate::entities::IssueCustomValue;
-    use crate::vos::issue_property_diff::{
-        IssueAssignedToIdDiff, IssueCustomFieldDiff, IssueDescriptionDiff, IssueStatusIdDiff,
-    };
-    use crate::vos::{CustomFieldId, IssuePropertyDiff, IssueStatusId, UserId};
-
-    fn description_diff(before: &str, after: &str) -> IssuePropertyDiff {
-        IssuePropertyDiff::Description(IssueDescriptionDiff {
-            before: before.to_string(),
-            after: after.to_string(),
-        })
-    }
-
-    #[test]
-    fn sends_only_edited_properties_with_their_last_after() {
-        let diffs = vec![
-            description_diff("fetched", "first"),
-            description_diff("first", "second"),
-            IssuePropertyDiff::StatusId(IssueStatusIdDiff {
-                before: IssueStatusId::new(1),
-                after: IssueStatusId::new(2),
-            }),
-        ];
-
-        let update = IssueUpdate::from_diffs(&diffs, &[]);
-
-        assert_eq!(
-            update,
-            IssueUpdate {
-                description: Some("second".to_string()),
-                status_id: Some(IssueStatusId::new(2)),
-                ..IssueUpdate::default()
-            }
-        );
-    }
-
-    #[test]
-    fn distinguishes_clearing_a_value_from_not_sending_it() {
-        let diffs = vec![IssuePropertyDiff::AssignedToId(IssueAssignedToIdDiff {
-            before: Some(UserId::new(7)),
-            after: None,
-        })];
-
-        let update = IssueUpdate::from_diffs(&diffs, &[]);
-
-        assert_eq!(update.assigned_to_id, Some(None));
-        assert_eq!(update.category_id, None);
-    }
-
-    #[test]
-    fn does_not_send_a_property_edited_back_to_its_original_value() {
-        let diffs = vec![
-            description_diff("fetched", "edited"),
-            description_diff("edited", "fetched"),
-        ];
-
-        assert_eq!(IssueUpdate::from_diffs(&diffs, &[]), IssueUpdate::default());
-    }
-
-    fn custom_field_diff(id: u32, before: &[&str], after: &[&str]) -> IssuePropertyDiff {
-        IssuePropertyDiff::CustomField(IssueCustomFieldDiff {
-            id: CustomFieldId::new(id),
-            before: before.iter().map(ToString::to_string).collect(),
-            after: after.iter().map(ToString::to_string).collect(),
-        })
-    }
-
-    fn single(id: u32, value: Option<&str>) -> IssueCustomValue {
-        IssueCustomValue::single(CustomFieldId::new(id), value.map(String::from))
-    }
-
-    fn multiple(id: u32, values: &[&str]) -> IssueCustomValue {
-        IssueCustomValue::multiple(
-            CustomFieldId::new(id),
-            values.iter().map(ToString::to_string),
-        )
-    }
-
-    #[test]
-    fn sends_only_changed_custom_fields_in_the_form_the_issue_has() {
-        let custom_values = [
-            single(1, Some("Low")),
-            multiple(2, &["ui"]),
-            single(3, Some("unchanged")),
-        ];
-        let diffs = vec![
-            custom_field_diff(1, &["Low"], &["High"]),
-            custom_field_diff(2, &["ui"], &["api"]),
-        ];
-
-        assert_eq!(
-            IssueUpdate::from_diffs(&diffs, &custom_values),
-            IssueUpdate {
-                custom_fields: vec![single(1, Some("High")), multiple(2, &["api"])],
-                ..IssueUpdate::default()
-            }
-        );
-    }
-
-    #[test]
-    fn sends_cleared_custom_fields_with_no_values() {
-        let custom_values = [single(1, Some("Low")), multiple(2, &["ui", "api"])];
-        let diffs = vec![
-            custom_field_diff(1, &["Low"], &[]),
-            custom_field_diff(2, &["ui", "api"], &[]),
-        ];
-
-        assert_eq!(
-            IssueUpdate::from_diffs(&diffs, &custom_values),
-            IssueUpdate {
-                custom_fields: vec![single(1, None), multiple(2, &[])],
-                ..IssueUpdate::default()
-            }
-        );
-    }
-
-    #[test]
-    fn does_not_send_custom_fields_the_issue_does_not_have() {
-        let diffs = vec![custom_field_diff(9, &[], &["value"])];
-
-        assert_eq!(
-            IssueUpdate::from_diffs(&diffs, &[single(1, Some("Low"))]),
-            IssueUpdate::default()
-        );
-    }
 }
