@@ -56,7 +56,7 @@ impl CustomFieldsComponent {
             .iter()
             .map(|custom_value| CustomFieldEntry {
                 name: custom_field_name(store, custom_value.id),
-                value: format_custom_value(store, custom_value.id, &custom_value.value),
+                value: format_custom_value(store, custom_value.id, custom_value.values()),
             })
             .collect();
         CustomFieldsWidget::new(fields, self.focus_state.focused_index())
@@ -67,7 +67,7 @@ impl CustomFieldsComponent {
 mod tests {
     use super::*;
     use crate::entities::{
-        CustomField, CustomFieldFormat, CustomFieldPossibleValue, CustomValue, IssueCustomValue,
+        CustomField, CustomFieldFormat, CustomFieldPossibleValue, IssueCustomValue,
     };
     use crate::platform::input::{KeyCode, KeyEvent, KeyModifiers};
     use crate::stores::Action;
@@ -91,6 +91,7 @@ mod tests {
             name: name.to_string(),
             format,
             multiple: false,
+            is_required: false,
             possible_values: possible_values
                 .iter()
                 .map(|(value, label)| CustomFieldPossibleValue {
@@ -101,15 +102,8 @@ mod tests {
         }
     }
 
-    fn value(id: u32, value: CustomValue) -> IssueCustomValue {
-        IssueCustomValue {
-            id: CustomFieldId::new(id),
-            value,
-        }
-    }
-
-    fn single(raw: &str) -> CustomValue {
-        CustomValue::Single(raw.to_string())
+    fn single(id: u32, raw: &str) -> IssueCustomValue {
+        IssueCustomValue::single(CustomFieldId::new(id), Some(raw.to_string()))
     }
 
     fn store_with_custom_values(custom_values: Vec<IssueCustomValue>) -> Store {
@@ -142,15 +136,12 @@ mod tests {
 
     fn store_with_six_fields() -> Store {
         store_with_custom_values(vec![
-            value(
-                1,
-                CustomValue::Multiple(vec!["1001".to_string(), "1002".to_string()]),
-            ),
-            value(2, single("1")),
-            value(3, single("1")),
-            value(4, single("2")),
-            value(5, single("first line\nsecond line")),
-            value(99, single("raw")),
+            IssueCustomValue::multiple(CustomFieldId::new(1), ["1001", "1002"].map(String::from)),
+            single(2, "1"),
+            single(3, "1"),
+            single(4, "2"),
+            single(5, "first line\nsecond line"),
+            single(99, "raw"),
         ])
     }
 

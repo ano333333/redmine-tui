@@ -3,7 +3,7 @@ use super::integration_support::{
     test_error, unauthorized_client,
 };
 use crate::clients::redmine::RedmineClient;
-use crate::entities::{CustomValue, IssueCustomValue};
+use crate::entities::IssueCustomValue;
 use crate::test_support::{SAMPLE_MARKDOWN, local_date, local_datetime};
 use crate::vos::{
     CustomFieldId, EntityIdValue, IssueId, JournalDetail, JournalDetailAttr,
@@ -217,7 +217,7 @@ async fn assert_get_issue_returns_seeded_custom_values(
     Ok(())
 }
 
-/// seedのIssue 3（Supportトラッカー）は`Severity`と`Approved`だけに値を持ち、
+/// seedのIssue 3（Supportトラッカー）は`Severity`、`Approved`、`Platform`だけに値を持ち、
 /// Bugトラッカーだけで有効な`Build`(ID 10)を含まない。
 async fn assert_get_issue_returns_empty_custom_values_for_unset_fields(
     base_url: &str,
@@ -239,6 +239,7 @@ async fn assert_get_issue_returns_empty_custom_values_for_unset_fields(
             single(7, ""),
             single(8, ""),
             single(9, ""),
+            single(12, "linux"),
         ]
     );
     Ok(())
@@ -288,17 +289,14 @@ fn custom_field_change(id: u32, old: Option<&str>, new: Option<&str>) -> Journal
 }
 
 fn single(id: u32, value: &str) -> IssueCustomValue {
-    IssueCustomValue {
-        id: CustomFieldId::new(id),
-        value: CustomValue::Single(value.to_string()),
-    }
+    IssueCustomValue::single(CustomFieldId::new(id), Some(value.to_string()))
 }
 
 fn multiple(id: u32, values: &[&str]) -> IssueCustomValue {
-    IssueCustomValue {
-        id: CustomFieldId::new(id),
-        value: CustomValue::Multiple(values.iter().map(|value| value.to_string()).collect()),
-    }
+    IssueCustomValue::multiple(
+        CustomFieldId::new(id),
+        values.iter().map(|value| value.to_string()),
+    )
 }
 
 async fn assert_get_issue_401(base_url: &str) -> Result<(), Box<dyn std::error::Error>> {

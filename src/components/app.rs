@@ -131,15 +131,23 @@ impl<'a> AppComponent<'a> {
             }) => {
                 self.main_component = Some(IssueComponent::new_draft(project_id, parent_issue_id));
             }
-            ComponentRequest::Toast(ToastRequest::ComputedPropertyNotEditable {
-                issue_id,
-                property,
-            }) => {
-                self.toast_list
-                    .push_computed_property_not_editable(issue_id, &property);
-            }
-            ComponentRequest::Toast(ToastRequest::NewIssueSubjectRequired) => {
+            ComponentRequest::Toast(toast) => self.push_toast(toast),
+        }
+    }
+
+    fn push_toast(&mut self, toast: ToastRequest) {
+        match toast {
+            ToastRequest::ComputedPropertyNotEditable { issue_id, property } => self
+                .toast_list
+                .push_computed_property_not_editable(issue_id, &property),
+            ToastRequest::NewIssueSubjectRequired => {
                 self.toast_list.push_new_issue_subject_required();
+            }
+            ToastRequest::CustomFieldRequired { field } => {
+                self.toast_list.push_custom_field_required(&field);
+            }
+            ToastRequest::CustomFieldNotEditable { field } => {
+                self.toast_list.push_custom_field_not_editable(&field);
             }
         }
     }
@@ -307,7 +315,7 @@ impl<'a> AppComponent<'a> {
 mod tests {
     use super::editor::can_start_editing;
     use super::*;
-    use crate::vos::JournalId;
+    use crate::vos::{CustomFieldId, JournalId};
     use std::num::NonZeroUsize;
 
     use crate::components::attachment_input_popup::AttachmentDestination;
@@ -340,13 +348,22 @@ mod tests {
     }
 
     #[test]
-    fn can_start_editing_issue_body_unless_issue_is_uploading() {
+    fn can_start_editing_issue_body_and_custom_field_unless_issue_is_uploading() {
         let id = IssueId::new(3);
-        let context = EditorTarget::IssueBody { id };
+        let contexts = [
+            EditorTarget::IssueBody { id },
+            EditorTarget::CustomField {
+                issue_id: id,
+                id: CustomFieldId::new(10),
+                is_single_line: true,
+            },
+        ];
         let mut store = Store::new();
         crate::test_support::load_issue(&mut store, crate::test_support::sample_parent_issue());
 
-        assert!(can_start_editing(&context, false, &store));
+        for context in &contexts {
+            assert!(can_start_editing(context, false, &store), "{context:?}");
+        }
 
         store.consume_action(
             IssueAction::UpdateDescription {
@@ -357,7 +374,9 @@ mod tests {
         );
         store.consume_action(IssueAction::StartUpload { id }.into());
 
-        assert!(!can_start_editing(&context, false, &store));
+        for context in &contexts {
+            assert!(!can_start_editing(context, false, &store), "{context:?}");
+        }
     }
 
     #[test]
@@ -1172,6 +1191,131 @@ mod tests {
     }
 
     #[test]
+    fn confirming_a_custom_field_selection_writes_the_focused_candidate() {
+        use crate::components::{PopupRequest, SelectionTarget};
+        use crate::entities::IssueCustomValue;
+
+        const SEVERITY: CustomFieldId = CustomFieldId::new(10);
+        let mut sink = RequestSink::default();
+        let dispatcher = Rc::new(RefCell::new(Dispatcher::new()));
+        let mut issue = crate::test_support::sample_parent_issue();
+        issue.custom_values = vec![IssueCustomValue::single(SEVERITY, None)];
+        crate::test_support::dispatch_loaded_issue(&mut dispatcher.borrow_mut(), issue);
+        let mut app = AppComponent::new(
+            dispatcher.clone(),
+            Some(3.into()),
+            CursorRendering::Terminal,
+            &mut sink,
+        );
+        app.push_popup(PopupRequest::SelectBox {
+            items: vec![(0, "Low".into()), (1, "High".into())],
+            focused_index: Some(1),
+            include_none: true,
+            target: SelectionTarget::CustomField {
+                issue_id: 3.into(),
+                id: SEVERITY,
+                name: "Severity".into(),
+                candidates: vec!["Low".into(), "High".into()],
+            },
+        });
+
+        app.handle_key_event(key_event(KeyCode::Enter), dispatcher.clone(), &mut sink);
+
+        assert!(app.popup_components.is_empty());
+        dispatcher.borrow_mut().consume_action();
+        assert_eq!(
+            dispatcher.borrow().store().get_issue(3).0.custom_values(),
+            [IssueCustomValue::single(SEVERITY, Some("High".to_string()))]
+        );
+    }
+
+    #[test]
+    fn editor_result_is_written_to_the_custom_field() {
+        use crate::entities::IssueCustomValue;
+
+        const MEMO: CustomFieldId = CustomFieldId::new(10);
+        let cases = [
+            (
+                true,
+                "  ログイン\n画面の  不具合\n",
+                Some("ログイン 画面の 不具合"),
+            ),
+            (false, "1行目\n  2行目\n\n", Some("1行目\n  2行目")),
+            (true, "\n", None),
+            (false, "\n", None),
+        ];
+        for (is_single_line, edited_text, expected) in cases {
+            let mut sink = RequestSink::default();
+            let dispatcher = Rc::new(RefCell::new(Dispatcher::new()));
+            let mut issue = crate::test_support::sample_parent_issue();
+            issue.custom_values = vec![IssueCustomValue::single(MEMO, Some("before".to_string()))];
+            crate::test_support::dispatch_loaded_issue(&mut dispatcher.borrow_mut(), issue);
+            let mut app = AppComponent::new(
+                dispatcher.clone(),
+                Some(3.into()),
+                CursorRendering::Terminal,
+                &mut sink,
+            );
+            app.pending_editor_context = Some(EditorTarget::CustomField {
+                issue_id: 3.into(),
+                id: MEMO,
+                is_single_line,
+            });
+
+            app.handle_editor_completion(Ok(edited_text.to_string()));
+
+            dispatcher.borrow_mut().consume_action();
+            assert_eq!(
+                dispatcher.borrow().store().get_issue(3).0.custom_values(),
+                [IssueCustomValue::single(MEMO, expected.map(String::from))],
+                "{edited_text:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn emptying_a_required_custom_field_in_the_editor_keeps_the_value_and_tells_it() {
+        use crate::entities::{CustomField, CustomFieldFormat, IssueCustomValue};
+
+        const MEMO: CustomFieldId = CustomFieldId::new(10);
+        let mut sink = RequestSink::default();
+        let dispatcher = Rc::new(RefCell::new(Dispatcher::new()));
+        dispatcher.borrow_mut().dispatch(Action::SyncCustomFields {
+            custom_fields: vec![CustomField {
+                id: MEMO,
+                name: "Memo".to_string(),
+                format: CustomFieldFormat::Text,
+                multiple: false,
+                is_required: true,
+                possible_values: vec![],
+            }],
+        });
+        dispatcher.borrow_mut().consume_action();
+        let mut issue = crate::test_support::sample_parent_issue();
+        issue.custom_values = vec![IssueCustomValue::single(MEMO, Some("before".to_string()))];
+        crate::test_support::dispatch_loaded_issue(&mut dispatcher.borrow_mut(), issue);
+        let mut app = AppComponent::new(
+            dispatcher.clone(),
+            Some(3.into()),
+            CursorRendering::Terminal,
+            &mut sink,
+        );
+        app.pending_editor_context = Some(EditorTarget::CustomField {
+            issue_id: 3.into(),
+            id: MEMO,
+            is_single_line: false,
+        });
+
+        app.handle_editor_completion(Ok(String::new()));
+
+        assert_eq!(dispatcher.borrow().pending_action_count(), 0);
+        assert_eq!(
+            app.toast_list.create_widget().messages,
+            ["Memo is required and cannot be empty"]
+        );
+    }
+
+    #[test]
     fn select_box_popup_sets_the_draft_tracker() {
         let mut sink = RequestSink::default();
         let dispatcher = loaded_dispatcher();
@@ -1476,7 +1620,7 @@ mod tests {
         app.popup_components
             .push_back(PopupComponent::DatePicker(DatePickerPopupComponent::new(
                 None,
-                Box::new(|_| {}),
+                Box::new(|_| Ok(())),
             )));
         for code in [KeyCode::Char('j'), KeyCode::Enter] {
             app.handle_key_event(key_event(code), dispatcher.clone(), &mut sink);
@@ -1617,7 +1761,7 @@ mod tests {
         app.popup_components
             .push_back(PopupComponent::DatePicker(DatePickerPopupComponent::new(
                 None,
-                Box::new(|_| {}),
+                Box::new(|_| Ok(())),
             )));
     }
 

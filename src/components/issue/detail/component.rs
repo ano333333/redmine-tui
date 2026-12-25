@@ -21,7 +21,7 @@ use super::body::FocusEvent as BodyFocusEvent;
 use super::children_list::ChildrenListComponent;
 use super::children_list::EventProcessResult as ChildrenListEventProcessResult;
 use super::children_list::FocusEvent as ChildrenListFocusEvent;
-use super::custom_fields::CustomFieldsComponent;
+use super::custom_fields::{CustomFieldsComponent, edit_request as custom_field_edit_request};
 use super::field_grid::focus_state::EventProcessResult as FieldGridEventProcessResult;
 use super::field_grid::focus_state::FocusEvent as FieldGridFocusEvent;
 use super::header::EventProcessResult as HeaderEventProcessResult;
@@ -580,15 +580,12 @@ mod tests {
     }
 
     fn issue_with_custom_fields(field_count: u32) -> crate::entities::IssueAggregate {
-        use crate::entities::{CustomValue, IssueCustomValue};
+        use crate::entities::IssueCustomValue;
         use crate::vos::CustomFieldId;
 
         let mut issue = crate::test_support::sample_parent_issue();
         issue.custom_values = (1..=field_count)
-            .map(|id| IssueCustomValue {
-                id: CustomFieldId::new(id),
-                value: CustomValue::Single(format!("value{id}")),
-            })
+            .map(|id| IssueCustomValue::single(CustomFieldId::new(id), Some(format!("value{id}"))))
             .collect();
         issue
     }
@@ -743,6 +740,111 @@ mod tests {
                 .skip(usize::from(cursor.x))
                 .collect();
             assert_eq!(from_cursor.trim_end(), value, "{screen}");
+        }
+    }
+
+    #[test]
+    fn e_on_a_custom_field_requests_editing_the_focused_field() {
+        use crate::components::SelectionTarget;
+        use crate::entities::{CustomField, CustomFieldFormat, CustomFieldPossibleValue};
+        use crate::vos::CustomFieldId;
+
+        const SIZE: (u16, u16) = (80, 60);
+        let dispatcher = dispatcher_with_custom_fields(3);
+        dispatcher.borrow_mut().dispatch(Action::SyncCustomFields {
+            custom_fields: vec![CustomField {
+                id: CustomFieldId::new(2),
+                name: "Severity".to_string(),
+                format: CustomFieldFormat::List,
+                multiple: false,
+                is_required: false,
+                possible_values: vec![CustomFieldPossibleValue {
+                    value: "value2".to_string(),
+                    label: "value2".to_string(),
+                }],
+            }],
+        });
+        dispatcher.borrow_mut().consume_action();
+        let mut component = IssueDetailComponent::new(3);
+        component.update(dispatcher.clone(), dispatcher.borrow().store(), SIZE);
+        cursors_after_keys(&mut component, &dispatcher, KEYS_TO_PROPERTY_BOTTOM, SIZE);
+
+        // 1件目は定義がなく、編集できない。
+        cursors_after_keys(&mut component, &dispatcher, "j", SIZE);
+        let undefined = component.process_event(key_event(KeyCode::Char('e')), dispatcher.clone());
+        let Some(ComponentRequest::Toast(toast)) = undefined else {
+            panic!("expected a toast, got {undefined:?}");
+        };
+        assert_eq!(
+            toast,
+            ToastRequest::CustomFieldNotEditable {
+                field: "#1".to_string()
+            }
+        );
+
+        cursors_after_keys(&mut component, &dispatcher, "j", SIZE);
+        let result = component.process_event(key_event(KeyCode::Char('e')), dispatcher.clone());
+        let Some(ComponentRequest::Popup(PopupRequest::SelectBox { target, .. })) = result else {
+            panic!("expected a select box popup, got {result:?}");
+        };
+        assert_eq!(
+            target,
+            SelectionTarget::CustomField {
+                issue_id: IssueId::new(3),
+                id: CustomFieldId::new(2),
+                name: "Severity".to_string(),
+                candidates: vec!["value2".to_string()],
+            }
+        );
+    }
+
+    #[test]
+    fn e_on_a_custom_field_during_issue_upload_returns_handled() {
+        use crate::entities::{CustomField, CustomFieldFormat};
+        use crate::vos::CustomFieldId;
+
+        const SIZE: (u16, u16) = (80, 60);
+        for format in [
+            CustomFieldFormat::List,
+            CustomFieldFormat::Date,
+            CustomFieldFormat::Int,
+            CustomFieldFormat::String,
+        ] {
+            let dispatcher = dispatcher_with_custom_fields(1);
+            {
+                let mut d = dispatcher.borrow_mut();
+                d.dispatch(Action::SyncCustomFields {
+                    custom_fields: vec![CustomField {
+                        id: CustomFieldId::new(1),
+                        name: "Field".to_string(),
+                        format: format.clone(),
+                        multiple: false,
+                        is_required: false,
+                        possible_values: vec![],
+                    }],
+                });
+                d.consume_action();
+                d.dispatch(IssueAction::UpdateDescription {
+                    id: IssueId::new(3),
+                    body: "edited body".to_string(),
+                });
+                d.consume_action();
+                d.dispatch(IssueAction::StartUpload {
+                    id: IssueId::new(3),
+                });
+                d.consume_action();
+            }
+            let mut component = IssueDetailComponent::new(3);
+            component.update(dispatcher.clone(), dispatcher.borrow().store(), SIZE);
+            cursors_after_keys(&mut component, &dispatcher, KEYS_TO_PROPERTY_BOTTOM, SIZE);
+            cursors_after_keys(&mut component, &dispatcher, "j", SIZE);
+
+            let result = component.process_event(key_event(KeyCode::Char('e')), dispatcher);
+
+            assert!(
+                matches!(result, Some(ComponentRequest::Handled)),
+                "{format:?}: {result:?}"
+            );
         }
     }
 
@@ -1267,6 +1369,16 @@ impl IssueDetailComponent {
                             .focus_event(FieldGridFocusEvent::Unfocused);
                         self.focus_body_from_above();
                         return Some(ComponentRequest::Handled);
+                    }
+                    Some(FieldGridEventProcessResult::EditRequested(index)) => {
+                        // 保存中のIssueに値を積むと、Storeが不正な遷移としてpanicする。
+                        if matches!(
+                            dispatcher.borrow().store().try_get_issue_state(self.id),
+                            Some(IssueState::Uploading)
+                        ) {
+                            return Some(ComponentRequest::Handled);
+                        }
+                        return custom_field_edit_request(index, self.id, &dispatcher);
                     }
                     Some(FieldGridEventProcessResult::Handled) => {
                         return Some(ComponentRequest::Handled);

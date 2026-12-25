@@ -1,10 +1,10 @@
-//! Issueレスポンスに埋め込まれたカスタムフィールドの値をドメイン型へ変換する。
+//! Issueのカスタムフィールドの値を、RedmineのJSONとドメイン型の間で変換する。
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 use crate::clients::redmine::RedmineClientError;
-use crate::entities::{CustomValue, IssueCustomValue};
-use crate::vos::CustomFieldId;
+use crate::entities::IssueCustomValue;
+use crate::vos::{CustomFieldId, EntityIdValue};
 
 #[derive(Deserialize)]
 pub(super) struct RedmineIssueCustomField {
@@ -16,7 +16,7 @@ pub(super) struct RedmineIssueCustomField {
     pub(super) multiple: bool,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 #[serde(untagged)]
 pub(super) enum RedmineCustomValue {
     Single(String),
@@ -27,11 +27,16 @@ pub(super) enum RedmineCustomValue {
 pub(super) fn convert_custom_value(
     field: RedmineIssueCustomField,
 ) -> Result<IssueCustomValue, RedmineClientError> {
-    let value = match (field.multiple, field.value) {
-        (false, None) => CustomValue::Single(String::new()),
-        (false, Some(RedmineCustomValue::Single(value))) => CustomValue::Single(value),
-        (true, None) => CustomValue::Multiple(vec![]),
-        (true, Some(RedmineCustomValue::Multiple(values))) => CustomValue::Multiple(values),
+    let id = CustomFieldId::new(field.id);
+    Ok(match (field.multiple, field.value) {
+        (false, None) => IssueCustomValue::single(id, None),
+        (false, Some(RedmineCustomValue::Single(value))) => {
+            IssueCustomValue::single(id, Some(value))
+        }
+        (true, None) => IssueCustomValue::multiple(id, []),
+        (true, Some(RedmineCustomValue::Multiple(values))) => {
+            IssueCustomValue::multiple(id, values)
+        }
         (multiple, Some(_)) => {
             return Err(RedmineClientError::Client {
                 reason: format!(
@@ -40,9 +45,26 @@ pub(super) fn convert_custom_value(
                 ),
             });
         }
-    };
-    Ok(IssueCustomValue {
-        id: CustomFieldId::new(field.id),
-        value,
     })
+}
+
+#[derive(Serialize)]
+pub(super) struct UpdateCustomField {
+    id: u32,
+    value: RedmineCustomValue,
+}
+
+impl From<&IssueCustomValue> for UpdateCustomField {
+    fn from(custom_value: &IssueCustomValue) -> Self {
+        let values = custom_value.values();
+        Self {
+            id: custom_value.id.get(),
+            // Redmineは、単一の値のフィールドに配列を送ると、要素が1つでも422で拒否する。
+            value: if custom_value.is_multiple() {
+                RedmineCustomValue::Multiple(values.to_vec())
+            } else {
+                RedmineCustomValue::Single(values.first().cloned().unwrap_or_default())
+            },
+        }
+    }
 }

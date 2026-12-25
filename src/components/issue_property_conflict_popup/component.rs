@@ -1,12 +1,15 @@
+use std::collections::BTreeSet;
+
 use ratatui::layout::{Position, Rect, Size};
 
+use crate::components::issue::custom_field_display::{custom_field_name, format_custom_value};
 use crate::components::{ComponentRequest, PopupResponse};
 use crate::entities::IssueAggregate;
 use crate::i18n::tr;
 use crate::platform::input::InputEvent;
 use crate::stores::Store;
 use crate::usecases::UsecaseRequest;
-use crate::vos::{EntityIdValue, IssueId, IssuePropertyDiff};
+use crate::vos::{CustomFieldId, EntityIdValue, IssueId, IssuePropertyDiff};
 use crate::widgets::{VerticalScrollWidget, VerticalScrollWidgetState};
 
 use super::focus_state::{EventProcessResult as RawEventProcessResult, FocusState, FocusTarget};
@@ -153,7 +156,7 @@ fn row_from_diff(
     let value = diff_value_text(store, server_issue, diff);
     if matches!(diff, IssuePropertyDiff::Description(_)) {
         IssuePropertyConflictRow::new_markdown(
-            property_name(diff),
+            property_name(store, diff),
             value.before,
             value.after,
             value.server,
@@ -161,7 +164,7 @@ fn row_from_diff(
         )
     } else {
         IssuePropertyConflictRow::new(
-            property_name(diff),
+            property_name(store, diff),
             value.before,
             value.after,
             value.server,
@@ -243,6 +246,11 @@ fn diff_value_text(
         IssuePropertyDiff::Description(diff) => {
             diff_text(&diff.before, &diff.after, &server_issue.issue.description)
         }
+        IssuePropertyDiff::CustomField(diff) => diff_text(
+            &custom_field_text(store, diff.id, &diff.before),
+            &custom_field_text(store, diff.id, &diff.after),
+            &custom_field_text(store, diff.id, &server_issue.custom_field_values(diff.id)),
+        ),
     }
 }
 
@@ -321,21 +329,27 @@ fn option_text<T: ToString>(value: &Option<T>) -> String {
         .unwrap_or_else(|| tr!("value-none"))
 }
 
-fn property_name(diff: &IssuePropertyDiff) -> String {
-    tr!(match diff {
-        IssuePropertyDiff::ProjectId(_) => "property-project",
-        IssuePropertyDiff::TrackerId(_) => "property-tracker",
-        IssuePropertyDiff::StatusId(_) => "property-status",
-        IssuePropertyDiff::PriorityId(_) => "property-priority",
-        IssuePropertyDiff::AssignedToId(_) => "property-assignee",
-        IssuePropertyDiff::TargetVersionId(_) => "property-target-version",
-        IssuePropertyDiff::StartDate(_) => "property-start-date",
-        IssuePropertyDiff::DueDate(_) => "property-due-date",
-        IssuePropertyDiff::DoneRatio(_) => "property-done-ratio",
-        IssuePropertyDiff::EstimatedHours(_) => "property-estimated-hours",
-        IssuePropertyDiff::CategoryId(_) => "property-category",
-        IssuePropertyDiff::Description(_) => "property-description",
-    })
+fn custom_field_text(store: &Store, id: CustomFieldId, values: &BTreeSet<String>) -> String {
+    let values: Vec<String> = values.iter().cloned().collect();
+    format_custom_value(store, id, &values).unwrap_or_else(|| tr!("value-none"))
+}
+
+fn property_name(store: &Store, diff: &IssuePropertyDiff) -> String {
+    match diff {
+        IssuePropertyDiff::ProjectId(_) => tr!("property-project"),
+        IssuePropertyDiff::TrackerId(_) => tr!("property-tracker"),
+        IssuePropertyDiff::StatusId(_) => tr!("property-status"),
+        IssuePropertyDiff::PriorityId(_) => tr!("property-priority"),
+        IssuePropertyDiff::AssignedToId(_) => tr!("property-assignee"),
+        IssuePropertyDiff::TargetVersionId(_) => tr!("property-target-version"),
+        IssuePropertyDiff::StartDate(_) => tr!("property-start-date"),
+        IssuePropertyDiff::DueDate(_) => tr!("property-due-date"),
+        IssuePropertyDiff::DoneRatio(_) => tr!("property-done-ratio"),
+        IssuePropertyDiff::EstimatedHours(_) => tr!("property-estimated-hours"),
+        IssuePropertyDiff::CategoryId(_) => tr!("property-category"),
+        IssuePropertyDiff::Description(_) => tr!("property-description"),
+        IssuePropertyDiff::CustomField(diff) => custom_field_name(store, diff.id),
+    }
 }
 
 #[cfg(test)]
@@ -347,7 +361,7 @@ mod tests {
     use ratatui::layout::{Position, Rect};
     use ratatui::widgets::Widget;
 
-    use crate::entities::{IssueStatus, User};
+    use crate::entities::{CustomField, CustomFieldFormat, IssueCustomValue, IssueStatus, User};
     use crate::stores::Action;
 
     use crate::test_support::render_snapshot;
@@ -355,8 +369,9 @@ mod tests {
 
     use crate::vos::IssuePropertyDiff;
     use crate::vos::issue_property_diff::{
-        IssueAssignedToIdDiff, IssueCategoryIdDiff, IssueDescriptionDiff, IssuePriorityIdDiff,
-        IssueProjectIdDiff, IssueStatusIdDiff, IssueTargetVersionIdDiff, IssueTrackerIdDiff,
+        IssueAssignedToIdDiff, IssueCategoryIdDiff, IssueCustomFieldDiff, IssueDescriptionDiff,
+        IssuePriorityIdDiff, IssueProjectIdDiff, IssueStatusIdDiff, IssueTargetVersionIdDiff,
+        IssueTrackerIdDiff,
     };
 
     /// 枠の内側に、競合2行の表とボタンがスクロールせずに収まる大きさ。
@@ -567,6 +582,85 @@ mod tests {
             assert_eq!(text.concat(), expected);
             component.process_event(key_event(KeyCode::Char('j')));
         }
+    }
+
+    /// フィールド名と、編集前・編集後・サーバーの順に並べた表示。
+    fn custom_field_texts(server_value: IssueCustomValue, diff: IssuePropertyDiff) -> [String; 4] {
+        let mut store = Store::new();
+        store.consume_action(Action::SyncCustomFields {
+            custom_fields: [
+                (1, "Deadline", CustomFieldFormat::Date, false),
+                (2, "Reviewers", CustomFieldFormat::User, true),
+            ]
+            .map(|(id, name, format, multiple)| CustomField {
+                id: CustomFieldId::new(id),
+                name: name.to_string(),
+                format,
+                multiple,
+                is_required: false,
+                possible_values: vec![],
+            })
+            .into(),
+        });
+        store.consume_action(Action::SyncUsers {
+            users: [(5, "Alice"), (6, "Bob")]
+                .map(|(id, name)| User {
+                    id: id.into(),
+                    name: name.to_string(),
+                })
+                .into(),
+        });
+        let mut server_issue = sample_issue_aggregate(1, "subject", 1.into(), None, None, None, 0);
+        server_issue.custom_values = vec![server_value];
+        let value = diff_value_text(&store, &server_issue, &diff);
+        [
+            property_name(&store, &diff),
+            value.before,
+            value.after,
+            value.server,
+        ]
+    }
+
+    fn custom_field_diff(id: u32, before: &[&str], after: &[&str]) -> IssuePropertyDiff {
+        let values = |values: &[&str]| values.iter().map(|value| value.to_string()).collect();
+        IssuePropertyDiff::CustomField(IssueCustomFieldDiff {
+            id: CustomFieldId::new(id),
+            before: values(before),
+            after: values(after),
+        })
+    }
+
+    #[test]
+    fn custom_field_is_shown_by_name_with_formatted_values() {
+        assert_eq!(
+            custom_field_texts(
+                IssueCustomValue::single(CustomFieldId::new(1), Some("2026-01-22".to_string())),
+                custom_field_diff(1, &["2026-01-20"], &["2026-01-21"]),
+            ),
+            ["Deadline", "2026/01/20", "2026/01/21", "2026/01/22"]
+        );
+    }
+
+    #[test]
+    fn custom_field_joins_multiple_values_and_shows_none_for_no_values() {
+        assert_eq!(
+            custom_field_texts(
+                IssueCustomValue::multiple(CustomFieldId::new(2), ["6".to_string()]),
+                custom_field_diff(2, &[], &["5", "6"]),
+            ),
+            ["Reviewers", "(none)", "Alice, Bob", "Bob"]
+        );
+    }
+
+    #[test]
+    fn custom_field_without_a_definition_is_shown_by_id_with_raw_values() {
+        assert_eq!(
+            custom_field_texts(
+                IssueCustomValue::single(CustomFieldId::new(9), None),
+                custom_field_diff(9, &["2026-01-20"], &["2026-01-21"]),
+            ),
+            ["#9", "2026-01-20", "2026-01-21", "(none)"]
+        );
     }
 
     #[test]

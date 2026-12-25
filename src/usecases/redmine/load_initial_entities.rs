@@ -278,6 +278,7 @@ mod tests {
                 name: "custom field".to_string(),
                 format: CustomFieldFormat::String,
                 multiple: false,
+                is_required: false,
                 possible_values: vec![],
             }])
         }

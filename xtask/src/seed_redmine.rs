@@ -584,7 +584,7 @@ impl SeedData {
                         sql_string(&yaml_string_list(&field.possible_values))
                     };
                     format!(
-                        "({}, '{}', {}, {}, {}, '', 0, 1, 1, {}, 0, 1, 1, {})",
+                        "({}, '{}', {}, {}, {}, '', {}, 1, 1, {}, 0, 1, 1, {})",
                         field.id,
                         match field.customized_type {
                             CustomizedType::Issue => "IssueCustomField",
@@ -593,6 +593,7 @@ impl SeedData {
                         sql_string(&field.name),
                         sql_string(&field.field_format),
                         possible_values,
+                        bool_int(field.is_required),
                         index + 1,
                         bool_int(field.multiple)
                     )
@@ -1117,8 +1118,21 @@ mod tests {
         assert!(!sql.contains("(11, 1)"));
     }
 
-    #[test]
-    fn custom_fields_without_trackers_insert_no_tracker_rows() {
+    fn sample_custom_field(id: u32, name: &str) -> fixture_data::CustomFieldRecord {
+        fixture_data::CustomFieldRecord {
+            id,
+            customized_type: CustomizedType::User,
+            name: name.to_string(),
+            field_format: "string".to_string(),
+            multiple: false,
+            is_required: false,
+            possible_values: vec![],
+            enumerations: vec![],
+            tracker_ids: None,
+        }
+    }
+
+    fn custom_fields_sql(custom_fields: Vec<fixture_data::CustomFieldRecord>) -> String {
         let seed = SeedData {
             contents: BTreeMap::new(),
             fixtures: Fixtures {
@@ -1130,27 +1144,41 @@ mod tests {
                 versions: vec![],
                 categories: vec![],
                 activities: vec![],
-                custom_fields: vec![fixture_data::CustomFieldRecord {
-                    id: 11,
-                    customized_type: CustomizedType::User,
-                    name: "Department".to_string(),
-                    field_format: "string".to_string(),
-                    multiple: false,
-                    possible_values: vec![],
-                    enumerations: vec![],
-                    tracker_ids: None,
-                }],
+                custom_fields,
                 issues: vec![],
                 journals: vec![],
                 attachments: vec![],
             },
         };
         let mut sql = String::new();
-
         seed.push_custom_fields_sql(&mut sql);
+        sql
+    }
+
+    #[test]
+    fn custom_fields_without_trackers_insert_no_tracker_rows() {
+        let sql = custom_fields_sql(vec![sample_custom_field(11, "Department")]);
 
         assert!(sql.contains("INSERT INTO custom_fields "));
         assert!(!sql.contains("INSERT INTO custom_fields_trackers"));
+    }
+
+    #[test]
+    fn custom_fields_sql_writes_is_required() {
+        let sql = custom_fields_sql(vec![
+            fixture_data::CustomFieldRecord {
+                is_required: true,
+                ..sample_custom_field(1, "Required")
+            },
+            sample_custom_field(2, "Optional"),
+        ]);
+
+        assert!(sql.contains(
+            "(1, 'UserCustomField', 'Required', 'string', NULL, '', 1, 1, 1, 1, 0, 1, 1, 0)"
+        ));
+        assert!(sql.contains(
+            "(2, 'UserCustomField', 'Optional', 'string', NULL, '', 0, 1, 1, 2, 0, 1, 1, 0)"
+        ));
     }
 
     #[test]

@@ -236,6 +236,15 @@ pub fn redmine_get_json(path: &str) -> serde_json::Value {
         })
 }
 
+/// `/issues/:id.json`の応答から、カスタムフィールドの値を取り出す。
+pub fn custom_field_value(issue: &serde_json::Value, custom_field_id: u64) -> serde_json::Value {
+    issue["issue"]["custom_fields"]
+        .as_array()
+        .and_then(|fields| fields.iter().find(|field| field["id"] == custom_field_id))
+        .map(|field| field["value"].clone())
+        .unwrap_or_else(|| panic!("custom field {custom_field_id} is missing\n{issue:#}"))
+}
+
 /// uploadは非同期に完了するため、Redmine APIの取得結果が条件を満たすまで待つ。
 pub fn wait_for_redmine(
     path: &str,

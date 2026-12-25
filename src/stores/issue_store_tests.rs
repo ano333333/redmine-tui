@@ -1,17 +1,18 @@
 use super::{
     Action, IssueAction, IssueFetchState, IssueState, JournalAction, JournalFetchedAction, Store,
 };
-use crate::entities::IssueAggregate;
+use crate::entities::{IssueAggregate, IssueCustomValue};
 use crate::test_support::{local_datetime, sample_issue_aggregate};
 use crate::vos::IssuePropertyDiff;
 use crate::vos::id::EntityIdValue;
 use crate::vos::issue_property_diff::{
-    IssueCategoryIdDiff, IssueDescriptionDiff, IssueDueDateDiff, IssueEstimatedHoursDiff,
-    IssuePriorityIdDiff, IssueProjectIdDiff, IssueStartDateDiff, IssueStatusIdDiff,
-    IssueTargetVersionIdDiff, IssueTrackerIdDiff,
+    IssueCategoryIdDiff, IssueCustomFieldDiff, IssueDescriptionDiff, IssueDueDateDiff,
+    IssueEstimatedHoursDiff, IssuePriorityIdDiff, IssueProjectIdDiff, IssueStartDateDiff,
+    IssueStatusIdDiff, IssueTargetVersionIdDiff, IssueTrackerIdDiff,
 };
 use crate::vos::{
-    CategoryId, IssueId, IssueStatusId, PriorityId, ProjectId, TargetVersionId, TrackerId,
+    CategoryId, CustomFieldId, IssueId, IssueStatusId, PriorityId, ProjectId, TargetVersionId,
+    TrackerId,
 };
 
 const ISSUE_START_DATE: &str = "2025-12-09T00:00:00+09:00";
@@ -311,6 +312,88 @@ fn update_issue_due_date_updates_issue_and_records_diff() {
             after
         }))
     );
+}
+
+const SEVERITY: CustomFieldId = CustomFieldId::new(3);
+const LABELS: CustomFieldId = CustomFieldId::new(4);
+
+/// 単一の値の`SEVERITY`に"Low"、複数の値の`LABELS`に"ui"と"api"を持つIssue 1を登録したStore。
+fn store_with_custom_values() -> Store {
+    let mut issue = synced_issue(1.into());
+    issue.custom_values = vec![
+        IssueCustomValue::single(SEVERITY, Some("Low".to_string())),
+        IssueCustomValue::multiple(LABELS, ["ui", "api"].map(String::from)),
+    ];
+    let mut store = Store::new();
+    crate::test_support::load_issue(&mut store, issue);
+    store
+}
+
+fn update_custom_field(store: &mut Store, custom_field_id: CustomFieldId, values: &[&str]) {
+    store.consume_action(
+        IssueAction::UpdateCustomField {
+            id: 1.into(),
+            custom_field_id,
+            values: values.iter().map(ToString::to_string).collect(),
+        }
+        .into(),
+    );
+}
+
+fn custom_field_diff(id: CustomFieldId, before: &[&str], after: &[&str]) -> IssuePropertyDiff {
+    IssuePropertyDiff::CustomField(IssueCustomFieldDiff {
+        id,
+        before: before.iter().map(ToString::to_string).collect(),
+        after: after.iter().map(ToString::to_string).collect(),
+    })
+}
+
+#[test]
+fn update_issue_custom_field_updates_issue_and_records_diffs_from_the_viewed_values() {
+    let mut store = store_with_custom_values();
+
+    update_custom_field(&mut store, SEVERITY, &["High"]);
+    update_custom_field(&mut store, LABELS, &["docs"]);
+    update_custom_field(&mut store, LABELS, &["docs", "ui"]);
+
+    let (issue, state) = store.get_issue(1);
+    assert_eq!(
+        issue.custom_values(),
+        vec![
+            IssueCustomValue::single(SEVERITY, Some("High".to_string())),
+            IssueCustomValue::multiple(LABELS, ["docs", "ui"].map(String::from)),
+        ]
+    );
+    assert_eq!(state, IssueState::Edited);
+    assert_eq!(
+        store.get_issue_property_diffs(IssueId::new(1)),
+        &[
+            custom_field_diff(SEVERITY, &["Low"], &["High"]),
+            custom_field_diff(LABELS, &["ui", "api"], &["docs"]),
+            custom_field_diff(LABELS, &["docs"], &["docs", "ui"]),
+        ]
+    );
+}
+
+#[test]
+fn update_issue_custom_field_treats_an_empty_string_as_clearing() {
+    let mut store = store_with_custom_values();
+
+    update_custom_field(&mut store, SEVERITY, &[""]);
+
+    assert_eq!(
+        store.get_issue_property_diffs(IssueId::new(1)),
+        &[custom_field_diff(SEVERITY, &["Low"], &[])]
+    );
+}
+
+#[test]
+fn update_issue_custom_field_with_the_same_values_stays_synced() {
+    let mut store = store_with_custom_values();
+
+    update_custom_field(&mut store, LABELS, &["api", "ui"]);
+
+    assert_eq!(store.get_issue(1).1, IssueState::Synced);
 }
 
 #[test]
@@ -789,6 +872,11 @@ missing_issue_update_panics! {
     missing_issue_update_due_date_panics: IssueAction::UpdateDueDate {
         id: 99.into(),
         due_date: None,
+    },
+    missing_issue_update_custom_field_panics: IssueAction::UpdateCustomField {
+        id: 99.into(),
+        custom_field_id: 1.into(),
+        values: Default::default(),
     },
 }
 

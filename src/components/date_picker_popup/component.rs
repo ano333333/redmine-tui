@@ -1,7 +1,7 @@
 use chrono::{DateTime, Datelike, Days, Local, Months, NaiveDate, TimeZone};
 use ratatui_textarea::TextArea;
 
-use crate::components::{ComponentRequest, PopupResponse};
+use crate::components::{ComponentRequest, PopupObserver, PopupResponse};
 use crate::platform::input::{InputEvent, KeyCode, KeyEvent};
 
 use super::focus_state::{CalendarFocus, DateField, EventProcessResult, FocusField, FocusState};
@@ -14,13 +14,13 @@ pub struct DatePickerPopupComponent<'a> {
     focused_date: DateTime<Local>,
     focus_state: FocusState,
     is_invalid: bool,
-    observer: Box<dyn FnMut(Option<DateTime<Local>>) + 'a>,
+    observer: PopupObserver<'a, DateTime<Local>>,
 }
 
 impl<'a> DatePickerPopupComponent<'a> {
     pub fn new(
         selected_date: Option<DateTime<Local>>,
-        observer: Box<dyn FnMut(Option<DateTime<Local>>) + 'a>,
+        observer: PopupObserver<'a, DateTime<Local>>,
     ) -> Self {
         let input_date = start_of_local_day(selected_date.unwrap_or_else(Local::now));
 
@@ -69,21 +69,16 @@ impl<'a> DatePickerPopupComponent<'a> {
                     self.is_invalid = true;
                     return PopupResponse::keep(ComponentRequest::Handled);
                 };
-                (self.observer)(Some(date));
-                PopupResponse::close(ComponentRequest::Handled)
+                PopupResponse::confirmed((self.observer)(Some(date)))
             }
             EventProcessResult::CalendarDayEntered | EventProcessResult::CalendarDayLeft => {
                 self.follow_input_date();
                 PopupResponse::keep(ComponentRequest::Handled)
             }
             EventProcessResult::ConfirmCalendarDate => {
-                (self.observer)(Some(self.focused_date));
-                PopupResponse::close(ComponentRequest::Handled)
+                PopupResponse::confirmed((self.observer)(Some(self.focused_date)))
             }
-            EventProcessResult::ConfirmClear => {
-                (self.observer)(None);
-                PopupResponse::close(ComponentRequest::Handled)
-            }
+            EventProcessResult::ConfirmClear => PopupResponse::confirmed((self.observer)(None)),
             EventProcessResult::MoveFocusedDate(days) => {
                 self.move_focused_date(days);
                 PopupResponse::keep(ComponentRequest::Handled)
@@ -200,14 +195,18 @@ fn start_of_local_day(date: DateTime<Local>) -> DateTime<Local> {
 
 fn local_date(year: i32, month: u32, day: u32) -> Option<DateTime<Local>> {
     let date = NaiveDate::from_ymd_opt(year, month, day)?;
-    Local
-        .from_local_datetime(&date.and_hms_opt(0, 0, 0)?)
-        .single()
+    // 夏時間の切り替えで午前0時が2回ある日は早い方を、午前0時が存在しない日は午前1時を使う。
+    [0, 1].into_iter().find_map(|hour| {
+        Local
+            .from_local_datetime(&date.and_hms_opt(hour, 0, 0)?)
+            .earliest()
+    })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::components::ToastRequest;
     use crate::platform::input::{InputEvent, KeyCode, KeyEvent, KeyModifiers};
     use crate::test_support::{find_text, local_datetime};
     use std::cell::RefCell;
@@ -228,6 +227,7 @@ mod tests {
             Some(local_datetime("2026-02-16T00:00:00+09:00")),
             Box::new(move |date| {
                 *selected.borrow_mut() = Some(date);
+                Ok(())
             }),
         )
     }
@@ -300,6 +300,7 @@ mod tests {
             None,
             Box::new(move |date| {
                 *selected.borrow_mut() = Some(date);
+                Ok(())
             }),
         );
         let after_today = start_of_local_day(Local::now());
@@ -370,7 +371,7 @@ mod tests {
         // 2026-04-01 は水曜日
         let mut component = DatePickerPopupComponent::new(
             Some(local_datetime("2026-02-02T00:00:00+09:00")),
-            Box::new(|_| {}),
+            Box::new(|_| Ok(())),
         );
 
         press(
@@ -536,7 +537,7 @@ mod tests {
     fn leaving_calendar_day_without_confirming_shows_the_input_month_again() {
         let mut component = DatePickerPopupComponent::new(
             Some(local_datetime("2026-04-30T00:00:00+09:00")),
-            Box::new(|_| {}),
+            Box::new(|_| Ok(())),
         );
         enter_calendar_day(&mut component);
         // 2026-04-30 の翌日に移って5月を表示させてから抜ける
@@ -598,7 +599,7 @@ mod tests {
     fn enter_on_invalid_date_inputs_shows_error_in_place_of_hint() {
         let mut component = DatePickerPopupComponent::new(
             Some(local_datetime("2026-02-16T00:00:00+09:00")),
-            Box::new(|_| {}),
+            Box::new(|_| Ok(())),
         );
         type_day(&mut component, "30");
 
@@ -613,7 +614,7 @@ mod tests {
     fn editing_input_after_invalid_enter_clears_error() {
         let mut component = DatePickerPopupComponent::new(
             Some(local_datetime("2026-02-16T00:00:00+09:00")),
-            Box::new(|_| {}),
+            Box::new(|_| Ok(())),
         );
         type_day(&mut component, "30");
         component.process_event(key_event(KeyCode::Enter));
@@ -629,7 +630,7 @@ mod tests {
     fn moving_focus_after_invalid_enter_clears_error() {
         let mut component = DatePickerPopupComponent::new(
             Some(local_datetime("2026-02-16T00:00:00+09:00")),
-            Box::new(|_| {}),
+            Box::new(|_| Ok(())),
         );
         type_day(&mut component, "30");
         component.process_event(key_event(KeyCode::Enter));
@@ -716,7 +717,7 @@ mod tests {
 
     #[test]
     fn q_on_year_field_is_input_and_handled() {
-        let mut component = DatePickerPopupComponent::new(None, Box::new(|_| {}));
+        let mut component = DatePickerPopupComponent::new(None, Box::new(|_| Ok(())));
         // 4桁の年は5文字目を受け付けないので、1文字消して空きを作る。
         press(&mut component, &[KeyCode::Backspace]);
 
@@ -734,7 +735,7 @@ mod tests {
 
     #[test]
     fn q_on_cancel_button_returns_canceled() {
-        let mut component = DatePickerPopupComponent::new(None, Box::new(|_| {}));
+        let mut component = DatePickerPopupComponent::new(None, Box::new(|_| Ok(())));
         focus_cancel(&mut component);
 
         let result = component.process_event(key_event(KeyCode::Char('q')));
@@ -750,7 +751,7 @@ mod tests {
 
     #[test]
     fn focus_move_returns_handled() {
-        let mut component = DatePickerPopupComponent::new(None, Box::new(|_| {}));
+        let mut component = DatePickerPopupComponent::new(None, Box::new(|_| Ok(())));
 
         let result = component.process_event(key_event(KeyCode::Tab));
 
@@ -782,6 +783,33 @@ mod tests {
         assert_eq!(
             buffer[(popup_area.x + 1, calendar_y)].fg,
             crate::widgets::theme::TIMELINE_FG
+        );
+    }
+
+    #[test]
+    fn rejected_clear_closes_the_popup_and_returns_the_toast() {
+        let mut component = DatePickerPopupComponent::new(
+            Some(local_datetime("2026-02-16T00:00:00+09:00")),
+            Box::new(|_| {
+                Err(ToastRequest::CustomFieldRequired {
+                    field: "Deadline".to_string(),
+                })
+            }),
+        );
+        focus_clear(&mut component);
+
+        let Some(PopupResponse {
+            request: ComponentRequest::Toast(toast),
+            keep: false,
+        }) = component.process_event(key_event(KeyCode::Enter))
+        else {
+            panic!("expected a toast closing the popup");
+        };
+        assert_eq!(
+            toast,
+            ToastRequest::CustomFieldRequired {
+                field: "Deadline".to_string()
+            }
         );
     }
 }

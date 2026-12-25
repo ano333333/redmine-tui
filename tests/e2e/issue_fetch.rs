@@ -3,7 +3,7 @@ use serde_json::json;
 
 use crate::support::{
     Activate, DetailHeader, IssueRow, Journal, Move, PropertyField, Retry, Text, UiOperations,
-    redmine_api, redmine_get_json, reseed_redmine, spawn_app,
+    custom_field_value, redmine_api, redmine_get_json, reseed_redmine, spawn_app,
 };
 
 fn journal_details(issue: &serde_json::Value, journal_id: u64) -> serde_json::Value {
@@ -43,14 +43,6 @@ fn issue_fetch_failure_shows_the_reason_and_r_retries() {
     ui.expect(DetailHeader::issue(2)).to_contain_text("issue2");
     ui.expect(PropertyField("Tracker")).to_have_value("Feature");
     ui.expect(Text("returned 404")).to_be_hidden();
-}
-
-fn custom_field_value(issue: &serde_json::Value, custom_field_id: u64) -> serde_json::Value {
-    issue["issue"]["custom_fields"]
-        .as_array()
-        .and_then(|fields| fields.iter().find(|field| field["id"] == custom_field_id))
-        .map(|field| field["value"].clone())
-        .unwrap_or_else(|| panic!("custom field {custom_field_id} is missing\n{issue:#}"))
 }
 
 // Scenario: Issueを開くと、カスタムフィールドの名前と値を表示する

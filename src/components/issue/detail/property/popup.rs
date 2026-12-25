@@ -3,12 +3,14 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
+use chrono::{DateTime, Local};
+
 use crate::components::property_options::{
     build_assigned_to_options, build_category_options, build_done_ratio_options,
     build_issue_status_options, build_priority_options, build_project_options,
     build_target_version_options, build_tracker_options,
 };
-use crate::components::{IssueSelection, PopupRequest, SelectionTarget};
+use crate::components::{IssueSelection, PopupObserver, PopupRequest, SelectionTarget};
 use crate::i18n::tr;
 use crate::stores::Dispatcher;
 use crate::usecases::issue_popup_options::{
@@ -88,11 +90,11 @@ pub fn popup_request(
         }
         PropertyRow::StartDate => PopupRequest::DatePicker {
             selected_date: current_start_date(store, issue_id),
-            observer: start_date_popup_observer(dispatcher.clone(), issue_id),
+            observer: always_accept(start_date_popup_observer(dispatcher.clone(), issue_id)),
         },
         PropertyRow::DueDate => PopupRequest::DatePicker {
             selected_date: current_due_date(store, issue_id),
-            observer: due_date_popup_observer(dispatcher.clone(), issue_id),
+            observer: always_accept(due_date_popup_observer(dispatcher.clone(), issue_id)),
         },
         PropertyRow::EstimatedHours => PopupRequest::NumberInput {
             title: tr!("property-estimated-hours"),
@@ -103,4 +105,13 @@ pub fn popup_request(
         PropertyRow::Author | PropertyRow::CreatedOn | PropertyRow::UpdatedOn => return None,
     };
     Some(request)
+}
+
+fn always_accept(
+    mut observer: Box<dyn FnMut(Option<DateTime<Local>>)>,
+) -> PopupObserver<'static, DateTime<Local>> {
+    Box::new(move |date| {
+        observer(date);
+        Ok(())
+    })
 }

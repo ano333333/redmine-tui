@@ -9,7 +9,7 @@ use std::fmt;
 use chrono::{DateTime, Local};
 
 use crate::usecases::{DraftAttachment, IssueCreationId, UsecaseRequest};
-use crate::vos::{IssueId, JournalId, ProjectId};
+use crate::vos::{CustomFieldId, IssueId, JournalId, ProjectId};
 
 #[derive(Debug)]
 pub enum ComponentRequest {
@@ -44,6 +44,14 @@ impl PopupResponse {
             keep: false,
         }
     }
+
+    /// 値を確定して閉じる。書き戻し先が値を受け付けなければ、その理由を通知する。
+    pub fn confirmed(result: Result<(), ToastRequest>) -> Self {
+        Self::close(match result {
+            Ok(()) => ComponentRequest::Handled,
+            Err(toast) => ComponentRequest::Toast(toast),
+        })
+    }
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -62,6 +70,12 @@ pub enum EditorIntent {
 pub enum EditorTarget {
     IssueBody {
         id: IssueId,
+    },
+    CustomField {
+        issue_id: IssueId,
+        id: CustomFieldId,
+        /// 編集した本文を1行にまとめる。
+        is_single_line: bool,
     },
     RemoteJournal {
         issue_id: IssueId,
@@ -105,9 +119,20 @@ pub enum DraftSelection {
     Category,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SelectionTarget {
-    Issue { id: IssueId, field: IssueSelection },
+    Issue {
+        id: IssueId,
+        field: IssueSelection,
+    },
+    CustomField {
+        issue_id: IssueId,
+        id: CustomFieldId,
+        /// popupの枠に出すフィールド名。
+        name: String,
+        /// 選択肢ごとの保存する値。選択肢のIDは、この並びでの位置にする。
+        candidates: Vec<String>,
+    },
     Draft(DraftSelection),
     Activity,
 }
@@ -125,6 +150,15 @@ pub enum JournalDeleteTarget {
     Local { issue_id: IssueId },
 }
 
+/// popupで確定した値を受け取る。空にした場合は`None`を受け取り、値を受け付けなければその理由を返す。
+pub type PopupObserver<'a, T> = Box<dyn FnMut(Option<T>) -> Result<(), ToastRequest> + 'a>;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NumberTextKind {
+    Integer,
+    Decimal,
+}
+
 /// 開くpopupの種類と、その初期値・確定値の書き戻し先。
 pub enum PopupRequest {
     SelectBox {
@@ -136,12 +170,19 @@ pub enum PopupRequest {
     },
     DatePicker {
         selected_date: Option<DateTime<Local>>,
-        observer: Box<dyn FnMut(Option<DateTime<Local>>)>,
+        observer: PopupObserver<'static, DateTime<Local>>,
     },
     NumberInput {
         title: String,
         value: Option<f64>,
         observer: Box<dyn FnMut(Option<f64>)>,
+    },
+    /// 負の数も受け付け、数を入力した文字列のまま渡す。
+    NumberTextInput {
+        title: String,
+        kind: NumberTextKind,
+        initial_text: String,
+        observer: PopupObserver<'static, String>,
     },
     SpentTimeInput,
     /// 入力したファイルを取得済みのIssueへすぐに添付する。
@@ -179,6 +220,17 @@ impl fmt::Debug for PopupRequest {
                 .field("title", title)
                 .field("value", value)
                 .finish_non_exhaustive(),
+            Self::NumberTextInput {
+                title,
+                kind,
+                initial_text,
+                ..
+            } => f
+                .debug_struct("NumberTextInput")
+                .field("title", title)
+                .field("kind", kind)
+                .field("initial_text", initial_text)
+                .finish_non_exhaustive(),
             Self::SpentTimeInput => f.write_str("SpentTimeInput"),
             Self::AttachmentInput { issue_id } => f
                 .debug_struct("AttachmentInput")
@@ -208,6 +260,16 @@ pub enum NavigationRequest {
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum ToastRequest {
-    ComputedPropertyNotEditable { issue_id: IssueId, property: String },
+    ComputedPropertyNotEditable {
+        issue_id: IssueId,
+        property: String,
+    },
     NewIssueSubjectRequired,
+    /// 必須のフィールドを空にしようとした。
+    CustomFieldRequired {
+        field: String,
+    },
+    CustomFieldNotEditable {
+        field: String,
+    },
 }

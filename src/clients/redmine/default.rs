@@ -799,6 +799,7 @@ struct RedmineCustomField {
     customized_type: String,
     field_format: String,
     multiple: bool,
+    is_required: bool,
     #[serde(default)]
     possible_values: Vec<RedmineCustomFieldPossibleValue>,
 }
@@ -816,6 +817,7 @@ impl From<RedmineCustomField> for CustomField {
             name: value.name,
             format: value.field_format.as_str().into(),
             multiple: value.multiple,
+            is_required: value.is_required,
             possible_values: value
                 .possible_values
                 .into_iter()
@@ -1068,6 +1070,9 @@ struct UpdateIssue {
         serialize_with = "serialize_clearable"
     )]
     category_id: Option<Option<u32>>,
+    // 空の配列でも送ると、Redmineは変更していない必須のフィールドまで検査して422を返す。
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    custom_fields: Vec<custom_value_conversion::UpdateCustomField>,
 }
 
 impl From<&IssueUpdate> for UpdateIssue {
@@ -1088,6 +1093,7 @@ impl From<&IssueUpdate> for UpdateIssue {
             done_ratio: update.done_ratio,
             estimated_hours: update.estimated_hours,
             category_id: update.category_id.map(|id| id.map(|id| id.get())),
+            custom_fields: update.custom_fields.iter().map(Into::into).collect(),
         }
     }
 }

@@ -52,3 +52,9 @@ custom_fields:
     name: Department
     field_format: string
     customized_type: user
+  # 必須のフィールドが空だとIssueを作成できないため、既定のtracker（Bug）では有効にしない。
+  - id: 12
+    name: Platform
+    field_format: string
+    is_required: true
+    tracker_ids: [3]

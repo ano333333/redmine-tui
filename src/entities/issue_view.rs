@@ -9,8 +9,8 @@ use crate::vos::{
 /// サーバーから取得した基準値に、未保存の編集を反映して見せる表示用の参照。
 ///
 /// 各属性は、その属性の最後のdiffの`after`、diffがなければ基準値を返す。保存時に送る値を
-/// 求める`IssueAggregate::with_property_diffs`と同じ規則であり、値を複製せずにStoreの寿命で
-/// 参照を返すために別に実装している。
+/// 求める`IssueAggregate::with_property_diffs`と同じ規則であり、Issue全体を複製せずに
+/// 属性ごとの値を返すために別に実装している。
 #[derive(Clone, Copy, Debug)]
 pub struct IssueView<'a> {
     base: &'a IssueAggregate,
@@ -114,19 +114,36 @@ impl<'a> IssueView<'a> {
         &self.base.attachments
     }
 
-    pub fn custom_values(&self) -> &'a [IssueCustomValue] {
-        &self.base.custom_values
+    /// 並びは基準値のまま変えない。編集したフィールドの値は文字列の順に並ぶ。
+    /// 単一の値のフィールドに複数の値を入れるdiffは反映しない。
+    pub fn custom_values(&self) -> Vec<IssueCustomValue> {
+        self.base
+            .custom_values
+            .iter()
+            .map(|value| {
+                self.diffs
+                    .iter()
+                    .rev()
+                    .find_map(|diff| match diff {
+                        IssuePropertyDiff::CustomField(diff) if diff.id == value.id => Some(diff),
+                        _ => None,
+                    })
+                    .and_then(|diff| value.with_values(diff.after.iter().cloned()))
+                    .unwrap_or_else(|| value.clone())
+            })
+            .collect()
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::IssueView;
+    use crate::entities::IssueCustomValue;
     use crate::test_support::sample_issue_aggregate;
     use crate::vos::issue_property_diff::{
-        IssueAssignedToIdDiff, IssueDescriptionDiff, IssueStatusIdDiff,
+        IssueAssignedToIdDiff, IssueCustomFieldDiff, IssueDescriptionDiff, IssueStatusIdDiff,
     };
-    use crate::vos::{IssuePropertyDiff, IssueStatusId, UserId};
+    use crate::vos::{CustomFieldId, IssuePropertyDiff, IssueStatusId, UserId};
 
     fn description_diff(before: &str, after: &str) -> IssuePropertyDiff {
         IssuePropertyDiff::Description(IssueDescriptionDiff {
@@ -170,5 +187,77 @@ mod tests {
         assert_eq!(view.status_id(), IssueStatusId::new(1));
         assert_eq!(view.assigned_to_id(), Some(UserId::new(7)));
         assert_eq!(view.done_ratio(), 30);
+    }
+
+    fn custom_field_diff(id: u32, before: &[&str], after: &[&str]) -> IssuePropertyDiff {
+        IssuePropertyDiff::CustomField(IssueCustomFieldDiff {
+            id: CustomFieldId::new(id),
+            before: before.iter().map(ToString::to_string).collect(),
+            after: after.iter().map(ToString::to_string).collect(),
+        })
+    }
+
+    #[test]
+    fn custom_values_keep_the_base_value_of_a_single_field_edited_to_two_values() {
+        let mut base = sample_issue_aggregate(1, "subject", 1.into(), None, None, None, 0);
+        base.custom_values = vec![IssueCustomValue::single(
+            CustomFieldId::new(1),
+            Some("ui".to_string()),
+        )];
+        let diffs = vec![custom_field_diff(1, &["ui"], &["ui", "api"])];
+
+        let view = IssueView::new(&base, &diffs);
+
+        assert_eq!(
+            view.custom_values(),
+            vec![IssueCustomValue::single(
+                CustomFieldId::new(1),
+                Some("ui".to_string())
+            )]
+        );
+    }
+
+    #[test]
+    fn custom_values_reflect_the_last_after_of_each_edited_field_in_the_fetched_order() {
+        let mut base = sample_issue_aggregate(1, "subject", 1.into(), None, None, None, 0);
+        base.custom_values = vec![
+            IssueCustomValue::multiple(CustomFieldId::new(3), ["ui".to_string()]),
+            IssueCustomValue::single(CustomFieldId::new(1), Some("Low".to_string())),
+            IssueCustomValue::multiple(CustomFieldId::new(2), ["ui", "api"].map(String::from)),
+        ];
+        let diffs = vec![
+            custom_field_diff(1, &["Low"], &["High"]),
+            custom_field_diff(3, &["ui"], &["ui", "db", "api"]),
+            custom_field_diff(1, &["High"], &["Urgent"]),
+        ];
+
+        let view = IssueView::new(&base, &diffs);
+
+        assert_eq!(
+            view.custom_values(),
+            vec![
+                IssueCustomValue::multiple(
+                    CustomFieldId::new(3),
+                    ["api", "db", "ui"].map(String::from)
+                ),
+                IssueCustomValue::single(CustomFieldId::new(1), Some("Urgent".to_string())),
+                IssueCustomValue::multiple(CustomFieldId::new(2), ["ui", "api"].map(String::from)),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_cleared_custom_field_stays_with_no_value() {
+        let mut base = sample_issue_aggregate(1, "subject", 1.into(), None, None, None, 0);
+        base.custom_values = vec![IssueCustomValue::single(
+            CustomFieldId::new(1),
+            Some("Low".to_string()),
+        )];
+        let diffs = vec![custom_field_diff(1, &["Low"], &[])];
+
+        assert_eq!(
+            IssueView::new(&base, &diffs).custom_values(),
+            vec![IssueCustomValue::single(CustomFieldId::new(1), None)]
+        );
     }
 }

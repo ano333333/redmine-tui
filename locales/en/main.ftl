@@ -120,6 +120,7 @@ select-box-none-choice = No selection (None)
 
 number-input-hint = Enter: OK / Esc: cancel / empty: unset
 number-input-too-large = The number is too large
+number-input-not-a-number = Enter a number
 
 ## Date picker popup
 
@@ -208,3 +209,5 @@ toast-editor-failed = Failed to edit with the editor: { $error }
 toast-image-display-unavailable = Images are not shown because the terminal size in pixels is unavailable: { $reason }
 toast-new-issue-subject-required = Enter a subject before creating the issue
 toast-computed-property-not-editable = Issue #{ $issue_id }: { $property } is calculated from its subtasks and cannot be edited
+toast-custom-field-required = { $field } is required and cannot be empty
+toast-custom-field-not-editable = Editing { $field } is not supported

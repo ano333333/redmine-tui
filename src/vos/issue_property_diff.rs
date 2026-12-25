@@ -1,7 +1,10 @@
+use std::collections::BTreeSet;
+
 use chrono::{DateTime, Local};
 
 use crate::vos::{
-    CategoryId, IssueStatusId, PriorityId, ProjectId, TargetVersionId, TrackerId, UserId,
+    CategoryId, CustomFieldId, IssueStatusId, PriorityId, ProjectId, TargetVersionId, TrackerId,
+    UserId,
 };
 
 #[derive(Clone, Debug, PartialEq)]
@@ -76,6 +79,14 @@ pub struct IssueDescriptionDiff {
     pub after: String,
 }
 
+/// Redmineは複数の値を並べ直して保存するため、順序を区別しない集合で比べる。
+#[derive(Clone, Debug, PartialEq)]
+pub struct IssueCustomFieldDiff {
+    pub id: CustomFieldId,
+    pub before: BTreeSet<String>,
+    pub after: BTreeSet<String>,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum IssuePropertyDiff {
     ProjectId(IssueProjectIdDiff),
@@ -90,6 +101,7 @@ pub enum IssuePropertyDiff {
     EstimatedHours(IssueEstimatedHoursDiff),
     CategoryId(IssueCategoryIdDiff),
     Description(IssueDescriptionDiff),
+    CustomField(IssueCustomFieldDiff),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -106,6 +118,7 @@ enum IssueProperty {
     EstimatedHours,
     CategoryId,
     Description,
+    CustomField(CustomFieldId),
 }
 
 /// 同じ property の diff を最初の `before` から最後の `after` へ畳み込み、差し引きで変更が
@@ -141,6 +154,7 @@ fn property_of(diff: &IssuePropertyDiff) -> IssueProperty {
         IssuePropertyDiff::EstimatedHours(_) => IssueProperty::EstimatedHours,
         IssuePropertyDiff::CategoryId(_) => IssueProperty::CategoryId,
         IssuePropertyDiff::Description(_) => IssueProperty::Description,
+        IssuePropertyDiff::CustomField(diff) => IssueProperty::CustomField(diff.id),
     }
 }
 
@@ -166,6 +180,7 @@ macro_rules! match_same_diff {
             (IssuePropertyDiff::EstimatedHours($a), IssuePropertyDiff::EstimatedHours($b)) => $body,
             (IssuePropertyDiff::CategoryId($a), IssuePropertyDiff::CategoryId($b)) => $body,
             (IssuePropertyDiff::Description($a), IssuePropertyDiff::Description($b)) => $body,
+            (IssuePropertyDiff::CustomField($a), IssuePropertyDiff::CustomField($b)) => $body,
             _ => unreachable!("property identity must match diff variants"),
         }
     };
@@ -186,10 +201,10 @@ fn is_net_zero(diff: &IssuePropertyDiff) -> bool {
 #[cfg(test)]
 mod tests {
     use super::{
-        IssueDescriptionDiff, IssuePropertyDiff, IssueStatusIdDiff, fold_property_diffs,
-        same_issue_property,
+        IssueCustomFieldDiff, IssueDescriptionDiff, IssuePropertyDiff, IssueStatusIdDiff,
+        fold_property_diffs, same_issue_property,
     };
-    use crate::vos::IssueStatusId;
+    use crate::vos::{CustomFieldId, IssueStatusId};
 
     fn description_diff(before: &str, after: &str) -> IssuePropertyDiff {
         IssuePropertyDiff::Description(IssueDescriptionDiff {
@@ -202,6 +217,14 @@ mod tests {
         IssuePropertyDiff::StatusId(IssueStatusIdDiff {
             before: IssueStatusId::new(before),
             after: IssueStatusId::new(after),
+        })
+    }
+
+    fn custom_field_diff(id: u32, before: &[&str], after: &[&str]) -> IssuePropertyDiff {
+        IssuePropertyDiff::CustomField(IssueCustomFieldDiff {
+            id: CustomFieldId::new(id),
+            before: before.iter().map(ToString::to_string).collect(),
+            after: after.iter().map(ToString::to_string).collect(),
         })
     }
 
@@ -235,7 +258,7 @@ mod tests {
     }
 
     #[test]
-    fn same_issue_property_compares_only_the_property_kind() {
+    fn same_issue_property_ignores_the_values() {
         assert!(same_issue_property(
             &description_diff("a", "b"),
             &description_diff("c", "d")
@@ -243,6 +266,49 @@ mod tests {
         assert!(!same_issue_property(
             &description_diff("a", "b"),
             &status_diff(1, 2)
+        ));
+    }
+
+    #[test]
+    fn folding_merges_custom_field_diffs_per_field() {
+        let diffs = vec![
+            custom_field_diff(1, &["ui"], &["ui", "api"]),
+            custom_field_diff(2, &["Low"], &["High"]),
+            custom_field_diff(1, &["ui", "api"], &["db"]),
+        ];
+
+        assert_eq!(
+            fold_property_diffs(&diffs),
+            vec![
+                custom_field_diff(1, &["ui"], &["db"]),
+                custom_field_diff(2, &["Low"], &["High"]),
+            ]
+        );
+    }
+
+    #[test]
+    fn folding_discards_only_the_custom_field_edited_back_to_its_original_values() {
+        let diffs = vec![
+            custom_field_diff(1, &["ui", "api"], &["ui"]),
+            custom_field_diff(2, &["Low"], &["High"]),
+            custom_field_diff(1, &["ui"], &["api", "ui"]),
+        ];
+
+        assert_eq!(
+            fold_property_diffs(&diffs),
+            vec![custom_field_diff(2, &["Low"], &["High"])]
+        );
+    }
+
+    #[test]
+    fn same_issue_property_distinguishes_custom_fields_by_id() {
+        assert!(same_issue_property(
+            &custom_field_diff(1, &["a"], &["b"]),
+            &custom_field_diff(1, &["c"], &["d"])
+        ));
+        assert!(!same_issue_property(
+            &custom_field_diff(1, &["a"], &["b"]),
+            &custom_field_diff(2, &["a"], &["b"])
         ));
     }
 }

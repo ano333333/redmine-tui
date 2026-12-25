@@ -173,6 +173,14 @@ impl ToastListComponent {
         ));
     }
 
+    pub fn push_custom_field_required(&mut self, field: &str) {
+        self.push(tr!("toast-custom-field-required", field = field));
+    }
+
+    pub fn push_custom_field_not_editable(&mut self, field: &str) {
+        self.push(tr!("toast-custom-field-not-editable", field = field));
+    }
+
     fn push(&mut self, message: String) {
         self.toasts.push(Toast {
             message,
@@ -516,5 +524,21 @@ mod tests {
         toast_list.push_computed_property_not_editable(IssueId::new(3), "Priority");
 
         render_toast_snapshot("toast_list_computed_property_not_editable", &toast_list);
+    }
+
+    #[test]
+    fn snapshot_custom_field_required() {
+        let mut toast_list = ToastListComponent::default();
+        toast_list.push_custom_field_required("Severity");
+
+        render_toast_snapshot("toast_list_custom_field_required", &toast_list);
+    }
+
+    #[test]
+    fn snapshot_custom_field_not_editable() {
+        let mut toast_list = ToastListComponent::default();
+        toast_list.push_custom_field_not_editable("Severity");
+
+        render_toast_snapshot("toast_list_custom_field_not_editable", &toast_list);
     }
 }

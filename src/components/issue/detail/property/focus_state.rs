@@ -4,7 +4,7 @@ use super::super::field_grid::focus_state::{
     EventProcessResult as FieldGridEventProcessResult, FieldGridFocusState, FocusEvent,
 };
 use super::row::PropertyRow;
-use crate::platform::input::{InputEvent, KeyCode};
+use crate::platform::input::InputEvent;
 
 /// 子Issueがあると子から計算され、編集できなくなる属性。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -26,16 +26,6 @@ pub enum EventProcessResult {
     Handled,
 }
 
-impl From<FieldGridEventProcessResult> for EventProcessResult {
-    fn from(result: FieldGridEventProcessResult) -> Self {
-        match result {
-            FieldGridEventProcessResult::CursorLeavedFromAbove => Self::CursorLeavedFromAbove,
-            FieldGridEventProcessResult::CursorLeavedFromBelow => Self::CursorLeavedFromBelow,
-            FieldGridEventProcessResult::Handled => Self::Handled,
-        }
-    }
-}
-
 pub struct FocusState {
     rows: &'static [PropertyRow],
     grid: FieldGridFocusState,
@@ -54,12 +44,18 @@ impl FocusState {
     }
 
     pub fn process_event(&mut self, event: InputEvent) -> Option<EventProcessResult> {
-        let InputEvent::Key(key) = event;
-        if key.code == KeyCode::Char('e') {
-            let row = self.rows[self.focused_index()?];
-            return Some(EventProcessResult::EditRequested(row));
-        }
-        self.grid.process_event(event).map(Into::into)
+        Some(match self.grid.process_event(event)? {
+            FieldGridEventProcessResult::CursorLeavedFromAbove => {
+                EventProcessResult::CursorLeavedFromAbove
+            }
+            FieldGridEventProcessResult::CursorLeavedFromBelow => {
+                EventProcessResult::CursorLeavedFromBelow
+            }
+            FieldGridEventProcessResult::EditRequested(index) => {
+                EventProcessResult::EditRequested(self.rows[index])
+            }
+            FieldGridEventProcessResult::Handled => EventProcessResult::Handled,
+        })
     }
 
     pub fn focus_event(&mut self, event: FocusEvent) {
@@ -79,7 +75,7 @@ impl FocusState {
 mod tests {
     use super::*;
     use crate::components::issue::detail::property::row::{DETAIL_ROWS, DRAFT_ROWS};
-    use crate::platform::input::{KeyEvent, KeyModifiers};
+    use crate::platform::input::{KeyCode, KeyEvent, KeyModifiers};
 
     fn press(state: &mut FocusState, key: char) -> Option<EventProcessResult> {
         state.process_event(InputEvent::Key(KeyEvent::new(

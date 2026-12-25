@@ -5,9 +5,9 @@ use std::sync::{Arc, Mutex};
 use crate::clients::redmine::base::{FetchedIssue, PROJECT_ISSUES_PAGE_LIMIT, RedmineHttpError};
 use crate::clients::redmine::{IssueUpdate, NewIssue, RedmineClient, RedmineClientError};
 use crate::entities::{
-    Attachment, Category, CustomField, CustomValue, Issue, IssueAggregate, IssueChild,
-    IssueCustomValue, IssueStatus, Journal, Priority, Project, ProjectIssuesPage, TargetVersion,
-    TimeEntityActivity, Tracker, User,
+    Attachment, Category, CustomField, Issue, IssueAggregate, IssueChild, IssueCustomValue,
+    IssueStatus, Journal, Priority, Project, ProjectIssuesPage, TargetVersion, TimeEntityActivity,
+    Tracker, User,
 };
 use crate::vos::{
     AttachmentId, CustomFieldId, EntityIdValue, IssueId, JournalDetail, JournalDetailAttachment,
@@ -49,6 +49,7 @@ impl DemoRedmineClient {
             done_ratio,
             estimated_hours,
             category_id,
+            custom_fields,
         } = update;
         if let Some(subject) = subject {
             issue.issue.subject = subject;
@@ -88,6 +89,16 @@ impl DemoRedmineClient {
         }
         if let Some(category_id) = category_id {
             issue.category_id = category_id;
+        }
+        for updated in custom_fields {
+            match issue
+                .custom_values
+                .iter_mut()
+                .find(|value| value.id == updated.id)
+            {
+                Some(value) => *value = updated,
+                None => issue.custom_values.push(updated),
+            }
         }
     }
 
@@ -208,13 +219,12 @@ impl DemoRedmineClient {
                     .iter()
                     .find(|value| value.id == field.id)
                     .cloned()
-                    .unwrap_or_else(|| IssueCustomValue {
-                        id: field.id,
-                        value: if field.multiple {
-                            CustomValue::Multiple(Vec::new())
+                    .unwrap_or_else(|| {
+                        if field.multiple {
+                            IssueCustomValue::multiple(field.id, [])
                         } else {
-                            CustomValue::Single(String::new())
-                        },
+                            IssueCustomValue::single(field.id, None)
+                        }
                     })
             })
             .collect()
@@ -624,7 +634,7 @@ mod tests {
     use crate::clients::redmine::demo::fixture::DemoFixtureState;
     use crate::clients::redmine::{IssueUpdate, NewIssue};
     use crate::clients::redmine::{RedmineClient, RedmineClientError};
-    use crate::entities::{CustomValue, IssueCustomValue};
+    use crate::entities::IssueCustomValue;
     use crate::libs::yaml;
     use crate::stores::{
         Action, Dispatcher, IssueAction, IssueState, JournalAction, JournalFetchedAction,
@@ -969,17 +979,14 @@ custom_fields:
 "#;
 
     fn single(id: u32, value: &str) -> IssueCustomValue {
-        IssueCustomValue {
-            id: CustomFieldId::new(id),
-            value: CustomValue::Single(value.to_string()),
-        }
+        IssueCustomValue::single(CustomFieldId::new(id), Some(value.to_string()))
     }
 
     fn multiple(id: u32, values: &[&str]) -> IssueCustomValue {
-        IssueCustomValue {
-            id: CustomFieldId::new(id),
-            value: CustomValue::Multiple(values.iter().map(|value| value.to_string()).collect()),
-        }
+        IssueCustomValue::multiple(
+            CustomFieldId::new(id),
+            values.iter().map(|value| value.to_string()),
+        )
     }
 
     fn available_custom_values_for_tracker_1(values: &[IssueCustomValue]) -> Vec<IssueCustomValue> {
@@ -1031,6 +1038,46 @@ custom_fields:
         assert_eq!(
             created.aggregate.custom_values,
             vec![single(1, ""), single(3, "")]
+        );
+    }
+
+    #[test]
+    fn updated_custom_fields_replace_only_the_sent_fields() {
+        let client = sample_client();
+        {
+            let mut state = client.state.lock().unwrap();
+            (state.custom_fields, state.custom_field_trackers) = yaml::issue_custom_fields(
+                fixture_data::parse_custom_fields(CUSTOM_FIELDS_YAML).unwrap(),
+            );
+            let issue = state.issues.get_mut(&IssueId::new(1)).unwrap();
+            issue.tracker_id = TrackerId::new(1);
+            issue.custom_values = vec![single(1, "High")];
+        }
+        let runtime = Builder::new_current_thread().build().unwrap();
+        let update = |custom_fields| {
+            runtime
+                .block_on(client.update_issue(
+                    IssueId::new(1),
+                    &IssueUpdate {
+                        custom_fields,
+                        ..IssueUpdate::default()
+                    },
+                ))
+                .unwrap();
+            runtime
+                .block_on(client.get_issue(IssueId::new(1)))
+                .unwrap()
+                .aggregate
+                .custom_values
+        };
+
+        assert_eq!(
+            update(vec![multiple(2, &["api", "ui"])]),
+            vec![single(1, "High"), multiple(2, &["api", "ui"])]
+        );
+        assert_eq!(
+            update(vec![single(1, "")]),
+            vec![single(1, ""), multiple(2, &["api", "ui"])]
         );
     }
 
