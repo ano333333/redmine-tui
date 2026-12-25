@@ -1,3 +1,7 @@
+import_guard::architecture! {
+    incoming(struct, enum) { allow(crate::{components, widgets, usecases}); }
+}
+
 use serde::Serialize;
 
 use std::num::NonZeroUsize;

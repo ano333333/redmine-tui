@@ -1,5 +1,9 @@
 //! 共通層に見せる、ローカルファイルを扱うtraitとその引数・戻り値の型。
 
+import_guard::architecture! {
+    incoming(struct, enum) { allow(crate::{components, widgets, usecases}); }
+}
+
 use std::fmt;
 use std::path::{Path, PathBuf};
 
