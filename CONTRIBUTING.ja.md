@@ -187,3 +187,5 @@ nix develop -c trunk serve --port 8081
 ## CI
 
 `.github/workflows/ci.yml` は unit/build チェック、Redmine client 統合テスト、E2E テスト、Web build を別々の job で実行します。unit job には format、workspace build と test、fixture チェックが含まれます。
+
+PR では `architecture-diff` job が `cargo import-guard diff` で `architecture!` 宣言を base と比べ、制約が緩んでいれば失敗します。緩めた宣言は job の summary と注釈に出ます。required check ではないので、意図した緩和なら失敗したままマージできます。

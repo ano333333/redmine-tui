@@ -187,3 +187,5 @@ Read [docs/architecture.md](docs/architecture.md) and relevant ADRs before makin
 ## CI
 
 `.github/workflows/ci.yml` runs unit/build checks, Redmine client integration tests, E2E tests, and the Web build in separate jobs. The unit job includes formatting, workspace build and tests, and fixture checks.
+
+On pull requests, the `architecture-diff` job compares the `architecture!` declarations with the base by running `cargo import-guard diff`, and fails if a constraint was loosened. The job summary and annotations show the loosened declarations. It is not a required check, so an intended loosening can be merged with the job failing.
