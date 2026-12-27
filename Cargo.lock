@@ -1872,12 +1872,12 @@ checksum = "6e44b0a4eaa4c82f441d50a963f2d5f05a787240aeee097597033e72accfd22f"
 [[package]]
 name = "import-guard"
 version = "0.1.0"
-source = "git+https://github.com/ano333333/guard-build?rev=4af0faf#4af0faf9511048362286891807b9795c2f4e4d7d"
+source = "git+https://github.com/ano333333/guard-build?rev=6b377d4#6b377d4c0222c88246fda22e6dd2e03560025551"
 
 [[package]]
 name = "import-guard-build"
 version = "0.1.0"
-source = "git+https://github.com/ano333333/guard-build?rev=4af0faf#4af0faf9511048362286891807b9795c2f4e4d7d"
+source = "git+https://github.com/ano333333/guard-build?rev=6b377d4#6b377d4c0222c88246fda22e6dd2e03560025551"
 dependencies = [
  "petgraph",
  "proc-macro2",

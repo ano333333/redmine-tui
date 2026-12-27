@@ -76,7 +76,7 @@ unic-langid = { version = "0.9.6", features = ["macros"] }
 unicode-width = "0.2.2"
 uuid = { version = "1", features = ["v4"] }
 fixture-data = { path = "crates/fixture-data" }
-import-guard = { git = "https://github.com/ano333333/guard-build", rev = "4af0faf" }
+import-guard = { git = "https://github.com/ano333333/guard-build", rev = "6b377d4" }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 ratzilla = { version = "0.3.0", default-features = false, optional = true }
@@ -87,7 +87,7 @@ wasm-bindgen = { version = "0.2.106", optional = true }
 wasm-bindgen-futures = { version = "0.4.56", optional = true }
 
 [build-dependencies]
-import-guard-build = { git = "https://github.com/ano333333/guard-build", rev = "4af0faf" }
+import-guard-build = { git = "https://github.com/ano333333/guard-build", rev = "6b377d4" }
 
 [dev-dependencies]
 insta = "1.43.2"
