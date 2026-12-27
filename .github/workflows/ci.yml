@@ -74,3 +74,45 @@ jobs:
       - run: nix develop -c cargo build --no-default-features --features web-demo --target wasm32-unknown-unknown
       # 色制御の環境変数が設定されていると Trunk の起動に失敗することがあるため外す。
       - run: env -u NO_COLOR -u TRUNK_NO_COLOR nix develop -c trunk build
+
+  # `architecture!` の制約が緩んだことをレビューで気づけるように失敗で示す。意図した緩和もあるため、required check にはしない。
+  architecture-diff:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          # base との merge base を求めるために履歴が要る。
+          fetch-depth: 0
+      - uses: DeterminateSystems/nix-installer-action@v23
+      # build.rs と同じ版で判定するため、rev は Cargo.toml から取る。
+      - id: guard-build
+        run: |
+          rev=$(sed -n 's/^import-guard-build = .*rev = "\([0-9a-f]*\)".*/\1/p' Cargo.toml)
+          test -n "$rev"
+          echo "rev=$rev" >> "$GITHUB_OUTPUT"
+      - id: cache
+        uses: actions/cache@v6
+        with:
+          path: ~/import-guard
+          key: import-guard-${{ runner.os }}-${{ steps.guard-build.outputs.rev }}-${{ hashFiles('flake.lock') }}
+      - if: steps.cache.outputs.cache-hit != 'true'
+        env:
+          REV: ${{ steps.guard-build.outputs.rev }}
+        run: nix develop -c cargo install --git https://github.com/ano333333/guard-build --rev "$REV" --locked --root "$HOME/import-guard" cargo-import-guard
+      # 有効な宣言は cfg で変わるため、native 版と Web 版の両方を比べる。
+      - shell: nix develop -c bash -e {0}
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          status=0
+          for options in "" "--no-default-features --features web-demo --target wasm32-unknown-unknown"; do
+            diff=("$HOME/import-guard/bin/cargo-import-guard" import-guard diff --base "origin/$BASE_REF")
+            # shellcheck disable=SC2206
+            diff+=($options)
+            "${diff[@]}" --format markdown -o summary.md
+            cat summary.md >> "$GITHUB_STEP_SUMMARY"
+            "${diff[@]}" --format github --fail-on-loosened || status=$?
+          done
+          exit "$status"
