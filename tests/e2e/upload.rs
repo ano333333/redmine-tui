@@ -1,5 +1,5 @@
 use crate::support::{
-    Activate, AddCommentButton, Body, DetailHeader, Edit, FakeEditor, IssueRow, Journal, Move,
+    Activate, AddCommentButton, Body, BodyLine, Edit, FakeEditor, IssueRow, Journal, Move,
     PropertyField, SelectOption, Toast, Ui, UiOperations, Upload, redmine_api, reseed_redmine,
     spawn_app, wait_for_redmine,
 };
@@ -189,14 +189,6 @@ fn saving_a_journal_deleted_on_the_server_evacuates_it_without_posting() {
     edit_journal_3_deleted_on_the_server(&mut ui, &editor);
 
     // When そのJournalでuploadする
-    // notesが短くなり見出しが画面の上に隠れるため、1つ上のJournalへ移ってから、見出しの見えた編集済みのJournal 3へ戻る。
-    ui.step(Move::Up);
-    ui.focus(
-        Journal::by(JOURNAL_USER, "2026/02/16")
-            .with_status("(edited)")
-            .notes(),
-        Move::Down,
-    );
     ui.perform(Upload);
 
     // Then 編集したnotesが退避の項目として表示され、RedmineにはseedのJournal 1と2だけが残る
@@ -221,9 +213,8 @@ fn issue_upload_continues_and_keeps_an_edited_journal_changed_on_the_server() {
     ui.focus(Body, Move::Up);
     ui.perform(Edit);
     ui.finish_editing(&editor);
-    // 本文の最終行から編集すると、短くなった本文が画面の上に隠れるため、見出しの未保存の印で確かめる。
-    ui.expect(DetailHeader::issue(3))
-        .to_contain_text("*Unsaved");
+    // 本文の最終行から編集して短くなった本文が、画面に残る。
+    ui.expect(BodyLine("local text")).to_be_visible();
     assert_eq!(
         redmine_api(
             reqwest::Method::PUT,
