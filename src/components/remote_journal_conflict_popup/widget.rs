@@ -252,6 +252,10 @@ fn render_choice(text: &str, area: Rect, buf: &mut Buffer, color: Color, selecte
         .style(style)
         .wrap(Wrap { trim: false })
         .render(area, buf);
+    if selected {
+        // 見出しやコードは独自の背景色を持つので、選んだ側は描いたあとに選択色へ戻す。
+        buf.set_style(area, Style::default().bg(FOCUS_BG));
+    }
 }
 
 fn render_buttons(
@@ -338,6 +342,28 @@ mod tests {
         );
         render_snapshot(
             "remote_journal_conflict_widget_side_by_side_choices",
+            120,
+            24,
+            widget,
+        );
+    }
+
+    /// 120桁で左右の領域は59桁ずつになる。見出しとインラインコードの行を59桁ちょうどにして、領域を文字で埋める。
+    const FULL_WIDTH_HEADING_AND_CODE: &str = concat!(
+        "# HHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHH\n",
+        "\n",
+        "`CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC`",
+    );
+
+    #[test]
+    fn snapshot_selected_side_keeps_selection_background_under_full_width_heading_and_code() {
+        let widget = RemoteJournalConflictWidget::new(
+            FULL_WIDTH_HEADING_AND_CODE,
+            FULL_WIDTH_HEADING_AND_CODE,
+            RemoteJournalConflictChoice::Local,
+        );
+        render_snapshot(
+            "remote_journal_conflict_widget_full_width_heading_and_code",
             120,
             24,
             widget,
