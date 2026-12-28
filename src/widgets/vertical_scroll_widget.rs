@@ -31,6 +31,20 @@ impl VerticalScrollWidgetState {
         }
     }
 
+    /// 内容が変わってカーソルが`previous_cursor_y`から`cursor_y`へ上がり、表示範囲の上に出るとき、
+    /// カーソルの行を表示範囲の最下行に合わせる。`update`の前に呼ぶ。
+    ///
+    /// `update`だけではカーソルの行が表示範囲の先頭になり、短くなった内容がその上に隠れたままになるためである。
+    ///
+    /// # Arguments
+    ///
+    /// * `height` - VerticalScrollWidgetの表示行数
+    pub fn follow_content_shift(&mut self, previous_cursor_y: u16, cursor_y: u16, height: u16) {
+        if cursor_y < previous_cursor_y && cursor_y < self.offset_y {
+            self.offset_y = cursor_y.saturating_add(1).saturating_sub(height);
+        }
+    }
+
     /// 全てのWidgetの仮想バッファから見たカーソル位置を、
     /// クライアント座標に変換する。
     ///
@@ -241,6 +255,62 @@ mod tests {
         assert_eq!(
             state.calc_cursor_area_position(Position { x: 0, y: 4 }, Rect::new(10, 20, 30, 3)),
             Position { x: 10, y: 21 }
+        );
+    }
+
+    /// 表示4行でy=9までスクロールした状態。y=6〜9が見えている。
+    fn state_scrolled_to_row_9() -> VerticalScrollWidgetState {
+        let mut state = VerticalScrollWidgetState::new();
+        state.update(Position { x: 0, y: 9 }, 4);
+        state
+    }
+
+    #[test]
+    fn follow_content_shift_puts_cursor_moved_above_visible_area_on_the_last_row() {
+        let mut state = state_scrolled_to_row_9();
+
+        state.follow_content_shift(9, 4, 4);
+
+        assert_eq!(
+            state.calc_cursor_area_position(Position { x: 0, y: 4 }, Rect::new(10, 20, 30, 4)),
+            Position { x: 10, y: 23 }
+        );
+    }
+
+    #[test]
+    fn follow_content_shift_stops_at_the_top_when_rows_above_cursor_do_not_fill_the_area() {
+        let mut state = state_scrolled_to_row_9();
+
+        state.follow_content_shift(9, 1, 4);
+
+        assert_eq!(
+            state.calc_cursor_area_position(Position { x: 0, y: 1 }, Rect::new(10, 20, 30, 4)),
+            Position { x: 10, y: 21 }
+        );
+    }
+
+    #[test]
+    fn follow_content_shift_keeps_offset_when_cursor_is_still_visible() {
+        let mut state = state_scrolled_to_row_9();
+
+        state.follow_content_shift(9, 7, 4);
+
+        assert_eq!(
+            state.calc_cursor_area_position(Position { x: 0, y: 7 }, Rect::new(10, 20, 30, 4)),
+            Position { x: 10, y: 21 }
+        );
+    }
+
+    #[test]
+    fn follow_content_shift_keeps_offset_when_cursor_did_not_move_up() {
+        let mut state = state_scrolled_to_row_9();
+
+        state.follow_content_shift(4, 4, 4);
+        state.update(Position { x: 0, y: 4 }, 4);
+
+        assert_eq!(
+            state.calc_cursor_area_position(Position { x: 0, y: 4 }, Rect::new(10, 20, 30, 4)),
+            Position { x: 10, y: 20 }
         );
     }
 

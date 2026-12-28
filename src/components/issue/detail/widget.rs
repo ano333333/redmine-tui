@@ -72,6 +72,26 @@ impl IssueDetailWidgetState {
             .update(content_cursor_position, content_height);
     }
 
+    /// `VerticalScrollWidgetState::follow_content_shift`を、Headerを含む仮想バッファのy座標で呼ぶ。
+    /// `update`の前に呼ぶ。
+    pub fn follow_content_shift(
+        &mut self,
+        previous_cursor_y: u16,
+        cursor_y: u16,
+        height: u16,
+        header_height: u16,
+    ) {
+        let pinned_height = Self::pinned_header_height(header_height, height);
+        if cursor_y < pinned_height {
+            return;
+        }
+        self.vertical_scroll_state.follow_content_shift(
+            previous_cursor_y.saturating_sub(pinned_height),
+            cursor_y - pinned_height,
+            height - pinned_height,
+        );
+    }
+
     /// **HeaderWidgetを含む**全てのWidgetの仮想バッファから見たカーソル位置を、
     /// クライアント座標に変換する。
     ///
@@ -634,6 +654,24 @@ mod tests {
             WIDTH,
             height,
             fixture.widget(&state),
+        );
+    }
+
+    #[test]
+    fn follow_content_shift_measures_the_cursor_below_the_pinned_header() {
+        let mut state = IssueDetailWidgetState::new();
+        // Header 4行を固定した残りの6行に、y=25〜30が入る。
+        state.update(Position { x: 2, y: 30 }, 10, 4);
+
+        // y=23は見えている範囲の上に出るが、Headerの4行を引かずに比べると範囲内に見える。
+        state.follow_content_shift(30, 23, 10, 4);
+
+        assert_cursor_position_after_update(
+            &mut state,
+            Position { x: 2, y: 23 },
+            10,
+            4,
+            Position { x: 2, y: 9 },
         );
     }
 
