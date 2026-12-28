@@ -4,7 +4,7 @@ use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::Line;
 use ratatui::widgets::{Block, BorderType, Borders, Clear, Paragraph, Widget, Wrap};
 
-use crate::components::popup_markdown::popup_markdown;
+use crate::components::popup_markdown::{popup_markdown, popup_text};
 use crate::i18n::tr;
 use crate::widgets::VerticalScrollWidget;
 use crate::widgets::theme::{ACCENT, FOCUS_BG};
@@ -248,7 +248,7 @@ fn render_choice(text: &str, area: Rect, buf: &mut Buffer, color: Color, selecte
             area.width,
         );
     }
-    Paragraph::new(tui_markdown::from_str(&popup_markdown(text)))
+    Paragraph::new(popup_text(&popup_markdown(text), selected))
         .style(style)
         .wrap(Wrap { trim: false })
         .render(area, buf);
@@ -338,6 +338,28 @@ mod tests {
         );
         render_snapshot(
             "remote_journal_conflict_widget_side_by_side_choices",
+            120,
+            24,
+            widget,
+        );
+    }
+
+    /// 120桁で左右の領域は59桁ずつになる。見出しとインラインコードの行を59桁ちょうどにして、領域を文字で埋める。
+    const FULL_WIDTH_HEADING_AND_CODE: &str = concat!(
+        "# HHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHH\n",
+        "\n",
+        "`CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC`",
+    );
+
+    #[test]
+    fn snapshot_selected_side_keeps_selection_background_under_full_width_heading_and_code() {
+        let widget = RemoteJournalConflictWidget::new(
+            FULL_WIDTH_HEADING_AND_CODE,
+            FULL_WIDTH_HEADING_AND_CODE,
+            RemoteJournalConflictChoice::Local,
+        );
+        render_snapshot(
+            "remote_journal_conflict_widget_full_width_heading_and_code",
             120,
             24,
             widget,

@@ -4,7 +4,7 @@ use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::Line;
 use ratatui::widgets::{Block, Borders, Clear, Paragraph, Widget, Wrap};
 
-use crate::components::popup_markdown::popup_markdown;
+use crate::components::popup_markdown::{popup_markdown, popup_text};
 use crate::i18n::tr;
 use crate::widgets::VerticalScrollWidget;
 use crate::widgets::theme::{ACCENT, FOCUS_BG};
@@ -377,7 +377,7 @@ fn render_cell(
                 .render(area, buf);
         }
         IssuePropertyConflictValueFormat::Markdown => {
-            Paragraph::new(tui_markdown::from_str(&popup_markdown(text)))
+            Paragraph::new(popup_text(&popup_markdown(text), focused))
                 .style(style)
                 .wrap(Wrap { trim: false })
                 .render(area, buf);
@@ -601,6 +601,31 @@ mod tests {
         render_snapshot(
             "issue_property_conflict_widget_description_markdown_row",
             120,
+            28,
+            IssuePropertyConflictWidget::new(&rows),
+        );
+    }
+
+    /// 123桁で編集後の列は30桁になる。見出しとインラインコードの行を30桁ちょうどにして、選んだ列を文字で埋める。
+    const FULL_WIDTH_HEADING_AND_CODE: &str = concat!(
+        "# HHHHHHHHHHHHHHHHHHHHHHHHHHHH\n",
+        "\n",
+        "`CCCCCCCCCCCCCCCCCCCCCCCCCCCCCC`",
+    );
+
+    #[test]
+    fn snapshot_selected_cell_keeps_selection_background_under_full_width_heading_and_code() {
+        let rows = vec![IssuePropertyConflictRow::new_markdown(
+            "説明",
+            FULL_WIDTH_HEADING_AND_CODE,
+            FULL_WIDTH_HEADING_AND_CODE,
+            FULL_WIDTH_HEADING_AND_CODE,
+            IssuePropertyConflictFocus::After,
+        )];
+
+        render_snapshot(
+            "issue_property_conflict_widget_full_width_heading_and_code",
+            123,
             28,
             IssuePropertyConflictWidget::new(&rows),
         );

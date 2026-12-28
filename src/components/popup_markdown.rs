@@ -1,5 +1,9 @@
 //! ポップアップで描くMarkdownを、画像も文字のまま、折りたたみは開いて、Redmine式の改行に書き換える。
 
+use ratatui::style::Style;
+use ratatui::text::Text;
+use tui_markdown::{DefaultStyleSheet, Options, StyleSheet};
+
 use crate::i18n::tr;
 use crate::libs::redmine_markdown::{self, Label, RedmineBlock};
 
@@ -15,6 +19,36 @@ pub fn popup_markdown(markdown: &str) -> String {
         .collect::<Vec<_>>()
         // 空白だけの文章は`parse`が返さないので、ブロックの間の空行を補う。
         .join("\n")
+}
+
+/// `popup_markdown`が返したMarkdownを、描く文字にする。
+/// `selected`なら背景色を付けず、先に塗った選択色を残す。
+pub fn popup_text(markdown: &str, selected: bool) -> Text<'_> {
+    if selected {
+        tui_markdown::from_str_with_options(markdown, &Options::new(NoBackgroundStyleSheet))
+    } else {
+        tui_markdown::from_str(markdown)
+    }
+}
+
+/// 既定のstyleのうち、背景色を持つ見出しとコードから背景色だけを除く。
+#[derive(Clone)]
+struct NoBackgroundStyleSheet;
+
+impl StyleSheet for NoBackgroundStyleSheet {
+    fn heading(&self, level: u8) -> Style {
+        Style {
+            bg: None,
+            ..DefaultStyleSheet.heading(level)
+        }
+    }
+
+    fn code(&self) -> Style {
+        Style {
+            bg: None,
+            ..DefaultStyleSheet.code()
+        }
+    }
 }
 
 /// 折りたたみを、見出しの行と中身のブロックに置き換える。
