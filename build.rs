@@ -1,10 +1,11 @@
-//! `datas/`を走査して、Webデモへ埋め込むfixtureの一覧を生成する。
+//! `src/`の`architecture!`宣言をguard-buildで検査し、`datas/`を走査してWebデモへ埋め込むfixtureの一覧を生成する。
 
 use std::{env, fmt::Write, fs, path::Path};
 
 const NUMBERED_DIRS: [&str; 3] = ["issues", "journals", "attachments"];
 
 fn main() {
+    import_guard_build::check_strict("src/main.rs");
     let datas = Path::new(&env::var("CARGO_MANIFEST_DIR").unwrap()).join("datas");
     // demo moduleは`cfg(test)`でもcompileされ、build scriptからはそれを判別できないため、
     // web-demo featureの有無にかかわらず生成する。

@@ -1,5 +1,26 @@
 //! terminalへの画像表示に使う値を、native版だけが依存する`ratatui-image`から切り離す。
 
+// architecture.mdが、wasm32でbuildできない画像crateをこのファイルの型からだけ使うと定めている。
+// 型と、filesystemや端末に触れずにdecode・encodeする関連関数だけを並べる。
+#[cfg(feature = "native")]
+import_guard::architecture! {
+    outgoing {
+        allow(
+            exact(::image::{
+                DynamicImage,
+                ImageReader::new,
+                Limits::default,
+                imageops::FilterType::{self, Triangle},
+            }),
+            exact(::ratatui_image::{
+                Resize::{self, Fit},
+                picker::Picker,
+                sliced::{SignedPosition, SlicedImage::{self, new}, SlicedProtocol::{self, new_with_resize}},
+            }),
+        );
+    }
+}
+
 #[cfg(feature = "native")]
 use std::sync::Arc;
 

@@ -15,7 +15,6 @@
 - `cargo test`: 通常のテストを実行する
 - `cargo insta test`: snapshot テストを実行する
 - `bash tests/redmine_seeder_files_test.sh`: Redmine seeder fixture の整合性を確認する
-- `cargo xtask check-architecture`: `src/` の層の依存方向と Widget・FocusState の責務を構文から検査する
 - `cargo xtask check-locales`: 日本語のメッセージカタログが英語と同じメッセージと変数を同じ順序で持ち、IDが重複していないかを確認する。あわせて `src/` の `tr!` と `segments` に渡したメッセージIDと引数名が英語のカタログと一致するかを確認する
 - `cargo xtask check-docs`: `docs/` の同名の Markdown と HTML がそろい、見出しが対応し、ローカルリンクの参照先があり、HTML が `docs/assets/doc.css` を読み込んでページごとの `<style>` を持たないか、Markdown に生の HTML がないかを確認する
 - `cargo xtask test-redmine-client`: Docker 上の Redmine に接続する Redmine client テストを実行する
@@ -34,6 +33,7 @@
 - UI 表示の変更では、影響する snapshot を確認してください。snapshot の更新は意図した差分だと判断できる場合に限って行ってください。
 - `datas/`、`xtask/src/seed_redmine.rs`、`docker/redmine/fresh_test_data.sql`、`tests/redmine_seeder_files_test.sh` はローカル Redmine テストデータの整合性に関わります。fixture 追加・変更時はあわせて確認してください。
 - ドキュメントやコメントを書く・直すときは、置き場所と書き方を [.agents/skills/documentation-layers/SKILL.md](.agents/skills/documentation-layers/SKILL.md) に従って決めてください。
+- モジュールが依存してよい範囲はコメントに書かず、`import_guard::architecture!` 宣言で書いてください。層の規則はその層の `mod.rs` の冒頭に、それより下のモジュールだけの制限や例外はそのモジュールの冒頭に置いてください。モジュール間の依存は、使われる側の `incoming { allow_only(...) }` で利用元を並べる書き方を優先してください。
 - ディレクトリ固有の規則は、そのディレクトリの `AGENTS.md` にあります。
 
 ## Testing
