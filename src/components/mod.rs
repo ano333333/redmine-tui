@@ -63,7 +63,6 @@ pub mod issue_select_popup;
 pub mod journal_delete_popup;
 mod markdown_view;
 pub mod number_input_popup;
-mod popup_markdown;
 mod property_options;
 pub mod remote_journal_conflict_popup;
 pub mod request_sink;

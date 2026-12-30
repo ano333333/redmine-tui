@@ -4,7 +4,7 @@ use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::Line;
 use ratatui::widgets::{Block, BorderType, Borders, Clear, Paragraph, Widget, Wrap};
 
-use crate::components::popup_markdown::popup_markdown;
+use crate::components::markdown_view::{MarkdownImages, MarkdownView};
 use crate::i18n::tr;
 use crate::widgets::VerticalScrollWidget;
 use crate::widgets::theme::{ACCENT, FOCUS_BG};
@@ -74,23 +74,62 @@ impl Widget for RemoteJournalConflictPopupWidget<'_> {
     }
 }
 
-/// ローカルとサーバーの本文を左右で比較するWidget。
-pub struct RemoteJournalConflictWidget {
-    local: String,
-    server: String,
+/// ローカルとサーバーの本文を、選んだ側の配色で描いたもの。
+pub struct RemoteJournalConflictWidgetState {
+    local: MarkdownView,
+    server: MarkdownView,
+}
+
+impl RemoteJournalConflictWidgetState {
+    pub fn new() -> Self {
+        Self {
+            local: MarkdownView::expanded(false),
+            server: MarkdownView::expanded(false),
+        }
+    }
+
+    /// `RemoteJournalConflictWidget`を描く幅`width`に合わせて、本文を描き直す。
+    pub fn update(
+        &mut self,
+        width: u16,
+        local: &str,
+        server: &str,
+        selected_choice: RemoteJournalConflictChoice,
+    ) {
+        let [local_area, server_area] = choice_areas(Rect::new(0, 0, width, 1));
+        self.local.set_style(choice_style(
+            Color::LightGreen,
+            selected_choice == RemoteJournalConflictChoice::Local,
+        ));
+        self.local
+            .update(local_area.width, local, &MarkdownImages::none());
+        self.server.set_style(choice_style(
+            Color::LightBlue,
+            selected_choice == RemoteJournalConflictChoice::Server,
+        ));
+        self.server
+            .update(server_area.width, server, &MarkdownImages::none());
+    }
+
+    fn choice_line_count(&self) -> u16 {
+        self.local.line_count().max(self.server.line_count())
+    }
+}
+
+/// ローカルとサーバーの本文を左右で比較するWidget。`state`は描く幅で`update`しておく。
+pub struct RemoteJournalConflictWidget<'a> {
+    state: &'a RemoteJournalConflictWidgetState,
     selected_choice: RemoteJournalConflictChoice,
     focused_button: Option<RemoteJournalConflictButton>,
 }
 
-impl RemoteJournalConflictWidget {
+impl<'a> RemoteJournalConflictWidget<'a> {
     pub fn new(
-        local: impl Into<String>,
-        server: impl Into<String>,
+        state: &'a RemoteJournalConflictWidgetState,
         selected_choice: RemoteJournalConflictChoice,
     ) -> Self {
         Self {
-            local: local.into(),
-            server: server.into(),
+            state,
             selected_choice,
             focused_button: None,
         }
@@ -108,14 +147,11 @@ impl RemoteJournalConflictWidget {
         if width == 0 {
             return 0;
         }
-        let [local, server] = choice_areas(Rect::new(0, 0, width, 1));
-        let choices = markdown_line_count(&self.local, local.width)
-            .max(markdown_line_count(&self.server, server.width));
         message_paragraph()
             .line_count(width)
             .saturating_add(1)
             .saturating_add(1)
-            .saturating_add(choices)
+            .saturating_add(usize::from(self.state.choice_line_count()))
             .saturating_add(1)
             .saturating_add(3)
     }
@@ -150,15 +186,13 @@ impl RemoteJournalConflictWidget {
     }
 }
 
-impl Widget for RemoteJournalConflictWidget {
+impl Widget for RemoteJournalConflictWidget<'_> {
     fn render(self, area: Rect, buf: &mut Buffer) {
         if area.width == 0 || area.height == 0 {
             return;
         }
         let message_lines = message_paragraph().line_count(area.width) as u16;
-        let [local, server] = choice_areas(Rect::new(0, 0, area.width, 1));
-        let choice_lines = markdown_line_count(&self.local, local.width)
-            .max(markdown_line_count(&self.server, server.width)) as u16;
+        let choice_lines = self.state.choice_line_count();
         let rows = Layout::default()
             .direction(Direction::Vertical)
             .constraints([
@@ -187,14 +221,14 @@ impl Widget for RemoteJournalConflictWidget {
         );
         let [local_area, server_area] = choice_areas(rows[3]);
         render_choice(
-            &self.local,
+            &self.state.local,
             local_area,
             buf,
             Color::LightGreen,
             self.selected_choice == RemoteJournalConflictChoice::Local,
         );
         render_choice(
-            &self.server,
+            &self.state.server,
             server_area,
             buf,
             Color::LightBlue,
@@ -226,11 +260,8 @@ fn render_label(text: String, area: Rect, buf: &mut Buffer, color: Color) {
     .render(area, buf);
 }
 
-fn render_choice(text: &str, area: Rect, buf: &mut Buffer, color: Color, selected: bool) {
-    if area.width == 0 || area.height == 0 {
-        return;
-    }
-    let style = if selected {
+fn choice_style(color: Color, selected: bool) -> Style {
+    if selected {
         Style::default()
             .fg(color)
             .bg(FOCUS_BG)
@@ -239,7 +270,14 @@ fn render_choice(text: &str, area: Rect, buf: &mut Buffer, color: Color, selecte
         Style::default().fg(Color::Green)
     } else {
         Style::default().fg(Color::Blue)
-    };
+    }
+}
+
+fn render_choice(view: &MarkdownView, area: Rect, buf: &mut Buffer, color: Color, selected: bool) {
+    if area.width == 0 || area.height == 0 {
+        return;
+    }
+    let style = choice_style(color, selected);
     for y in area.y..area.y.saturating_add(area.height) {
         buf.set_line(
             area.x,
@@ -248,10 +286,7 @@ fn render_choice(text: &str, area: Rect, buf: &mut Buffer, color: Color, selecte
             area.width,
         );
     }
-    Paragraph::new(tui_markdown::from_str(&popup_markdown(text)))
-        .style(style)
-        .wrap(Wrap { trim: false })
-        .render(area, buf);
+    view.copy_to(area, buf);
     if selected {
         // 見出しやコードは独自の背景色を持つので、選んだ側は描いたあとに選択色へ戻す。
         buf.set_style(area, Style::default().bg(FOCUS_BG));
@@ -302,16 +337,6 @@ fn render_button(text: String, area: Rect, buf: &mut Buffer, focused: bool) {
         .render(area, buf);
 }
 
-fn markdown_line_count(text: &str, width: u16) -> usize {
-    if width == 0 {
-        0
-    } else {
-        Paragraph::new(tui_markdown::from_str(&popup_markdown(text)))
-            .wrap(Wrap { trim: false })
-            .line_count(width)
-    }
-}
-
 fn button_x(button: RemoteJournalConflictButton, width: u16) -> u16 {
     let cols = Layout::default()
         .direction(Direction::Horizontal)
@@ -333,13 +358,26 @@ mod tests {
     use super::*;
     use crate::test_support::{find_text, render_snapshot};
 
+    fn state(
+        width: u16,
+        local: &str,
+        server: &str,
+        selected_choice: RemoteJournalConflictChoice,
+    ) -> RemoteJournalConflictWidgetState {
+        let mut state = RemoteJournalConflictWidgetState::new();
+        state.update(width, local, server, selected_choice);
+        state
+    }
+
     #[test]
     fn snapshot_remote_journal_conflict_widget_renders_side_by_side_choices() {
-        let widget = RemoteJournalConflictWidget::new(
+        let state = state(
+            120,
             "# Local\n\n- edited item",
             "# Server\n\n- remote item",
             RemoteJournalConflictChoice::Local,
         );
+        let widget = RemoteJournalConflictWidget::new(&state, RemoteJournalConflictChoice::Local);
         render_snapshot(
             "remote_journal_conflict_widget_side_by_side_choices",
             120,
@@ -357,11 +395,13 @@ mod tests {
 
     #[test]
     fn snapshot_selected_side_keeps_selection_background_under_full_width_heading_and_code() {
-        let widget = RemoteJournalConflictWidget::new(
+        let state = state(
+            120,
             FULL_WIDTH_HEADING_AND_CODE,
             FULL_WIDTH_HEADING_AND_CODE,
             RemoteJournalConflictChoice::Local,
         );
+        let widget = RemoteJournalConflictWidget::new(&state, RemoteJournalConflictChoice::Local);
         render_snapshot(
             "remote_journal_conflict_widget_full_width_heading_and_code",
             120,
@@ -372,27 +412,35 @@ mod tests {
 
     #[test]
     fn line_count_uses_taller_side_of_comparison() {
-        let one_line = RemoteJournalConflictWidget::new(
+        let one_line_state = state(
+            80,
             "local notes",
             "server notes",
             RemoteJournalConflictChoice::Local,
         );
-        let multi_line = RemoteJournalConflictWidget::new(
+        let one_line =
+            RemoteJournalConflictWidget::new(&one_line_state, RemoteJournalConflictChoice::Local);
+        let multi_line_state = state(
+            80,
             "local notes\n\nline two\nline three",
             "server notes",
             RemoteJournalConflictChoice::Local,
         );
+        let multi_line =
+            RemoteJournalConflictWidget::new(&multi_line_state, RemoteJournalConflictChoice::Local);
         assert_eq!(one_line.line_count(80), 8);
         assert!(multi_line.line_count(80) > one_line.line_count(80));
     }
 
     #[test]
     fn render_breaks_line_at_single_newline_in_notes() {
-        let widget = RemoteJournalConflictWidget::new(
+        let state = state(
+            120,
             "first line\nsecond line",
             "server notes",
             RemoteJournalConflictChoice::Local,
         );
+        let widget = RemoteJournalConflictWidget::new(&state, RemoteJournalConflictChoice::Local);
         let area = Rect::new(0, 0, 120, 24);
         let mut buffer = Buffer::empty(area);
 
@@ -404,11 +452,13 @@ mod tests {
 
     #[test]
     fn long_notes_are_rendered_to_their_last_wrapped_line() {
-        let widget = RemoteJournalConflictWidget::new(
+        let state = state(
+            80,
             "local notes",
             "word word word word word word word word word word word word word word TAIL",
             RemoteJournalConflictChoice::Local,
         );
+        let widget = RemoteJournalConflictWidget::new(&state, RemoteJournalConflictChoice::Local);
         let area = Rect::new(0, 0, 80, 28);
         let mut buffer = Buffer::empty(area);
 
@@ -419,11 +469,13 @@ mod tests {
 
     #[test]
     fn message_narrower_than_the_width_is_rendered_to_its_last_wrapped_line() {
-        let widget = RemoteJournalConflictWidget::new(
+        let state = state(
+            30,
             "local notes",
             "server notes",
             RemoteJournalConflictChoice::Local,
         );
+        let widget = RemoteJournalConflictWidget::new(&state, RemoteJournalConflictChoice::Local);
         let area = Rect::new(0, 0, 30, 28);
         let mut buffer = Buffer::empty(area);
 

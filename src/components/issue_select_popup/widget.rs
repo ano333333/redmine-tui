@@ -7,7 +7,7 @@ use ratatui::style::{Modifier, Style};
 use ratatui::text::Line;
 use ratatui::widgets::{Block, Borders, Clear, Paragraph, Widget, Wrap};
 
-use crate::components::popup_markdown::popup_markdown;
+use crate::components::markdown_view::{MarkdownImages, MarkdownView};
 use crate::i18n::tr;
 use crate::vos::{IssueId, ProjectId};
 use crate::widgets::theme::{ACCENT, BADGE_BG, FOCUS_BG, MUTED, SECTION_BAR, TIMELINE_FG};
@@ -78,7 +78,7 @@ pub struct IssueSelectPopupWidget<'a> {
 
 pub struct IssueSelectPopupWidgetState {
     subject_buffer: Buffer,
-    description_buffer: Buffer,
+    description: MarkdownView,
     preview_hash: Option<u64>,
     preview_generation: u64,
     project_scroll_state: VerticalScrollWidgetState,
@@ -89,7 +89,7 @@ impl IssueSelectPopupWidgetState {
     pub fn new() -> Self {
         Self {
             subject_buffer: Buffer::empty(Rect::new(0, 0, 0, 0)),
-            description_buffer: Buffer::empty(Rect::new(0, 0, 0, 0)),
+            description: MarkdownView::expanded(true),
             preview_hash: None,
             preview_generation: 0,
             project_scroll_state: VerticalScrollWidgetState::new(),
@@ -121,7 +121,8 @@ impl IssueSelectPopupWidgetState {
         }
 
         self.subject_buffer = render_plain_text_in_buffer(width, &issue.subject);
-        self.description_buffer = render_markdown_in_buffer(width, description);
+        self.description
+            .update(width, description, &MarkdownImages::none());
         self.preview_hash = Some(hash);
         self.preview_generation = self.preview_generation.saturating_add(1);
     }
@@ -142,17 +143,7 @@ impl IssueSelectPopupWidgetState {
             width: area.width,
             height: area_bottom.saturating_sub(description_y),
         };
-        let description_height = self
-            .description_buffer
-            .area
-            .height
-            .min(description_area.height);
-        copy_buffer(
-            &self.description_buffer,
-            description_area,
-            buf,
-            description_height,
-        );
+        self.description.copy_to(description_area, buf);
     }
 }
 
@@ -441,16 +432,6 @@ fn render_plain_text_in_buffer(width: u16, text: &str) -> Buffer {
     }
 
     let paragraph = Paragraph::new(text.to_string()).wrap(Wrap { trim: true });
-    render_paragraph_in_buffer(paragraph, width)
-}
-
-fn render_markdown_in_buffer(width: u16, text: &str) -> Buffer {
-    if width == 0 {
-        return Buffer::empty(Rect::new(0, 0, 0, 0));
-    }
-
-    let markdown = popup_markdown(text);
-    let paragraph = Paragraph::new(tui_markdown::from_str(&markdown)).wrap(Wrap { trim: true });
     render_paragraph_in_buffer(paragraph, width)
 }
 

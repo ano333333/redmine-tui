@@ -8,6 +8,7 @@ use crate::widgets::{VerticalScrollWidget, VerticalScrollWidgetState};
 use super::focus_state::{EventProcessResult as RawEventProcessResult, FocusState, FocusTarget};
 use super::widget::{
     RemoteJournalConflictChoice, RemoteJournalConflictPopupWidget, RemoteJournalConflictWidget,
+    RemoteJournalConflictWidgetState,
 };
 use crate::platform::input::InputEvent;
 
@@ -19,6 +20,7 @@ pub struct RemoteJournalConflictComponent {
     server_notes: String,
     selected_choice: RemoteJournalConflictChoice,
     focus_state: FocusState,
+    widget_state: RemoteJournalConflictWidgetState,
     vertical_scroll_state: VerticalScrollWidgetState,
 }
 
@@ -40,13 +42,20 @@ impl RemoteJournalConflictComponent {
             server_notes,
             selected_choice: RemoteJournalConflictChoice::Local,
             focus_state: FocusState::new(2, 0),
+            widget_state: RemoteJournalConflictWidgetState::new(),
             vertical_scroll_state: VerticalScrollWidgetState::new(),
         }
     }
 
-    /// 描画領域に合わせて、現在のフォーカスが見えるようスクロール状態を更新する。
+    /// 描画領域に合わせて本文を描き直し、現在のフォーカスが見えるようスクロール状態を更新する。
     pub fn update(&mut self, area: Rect) {
         let content_area = RemoteJournalConflictPopupWidget::content_area(area);
+        self.widget_state.update(
+            content_area.width,
+            &self.diff.after,
+            &self.server_notes,
+            self.selected_choice,
+        );
         let cursor = self.cursor_global_position(content_area.width);
         self.vertical_scroll_state
             .update(cursor, content_area.height);
@@ -89,12 +98,8 @@ impl RemoteJournalConflictComponent {
     /// 現在の採用値、フォーカス、スクロール状態を反映したWidgetを作成する。
     pub fn create_widget(&self, area: Rect) -> RemoteJournalConflictPopupWidget<'_> {
         let content_area = RemoteJournalConflictPopupWidget::content_area(area);
-        let widget = RemoteJournalConflictWidget::new(
-            self.diff.after.clone(),
-            self.server_notes.clone(),
-            self.selected_choice,
-        )
-        .with_focused_button(self.focus_state.focused_button());
+        let widget = RemoteJournalConflictWidget::new(&self.widget_state, self.selected_choice)
+            .with_focused_button(self.focus_state.focused_button());
         let line_count = widget.line_count(content_area.width) as u16;
         let mut scroll_widget = VerticalScrollWidget::new(
             &self.vertical_scroll_state,
@@ -123,11 +128,7 @@ impl RemoteJournalConflictComponent {
     }
 
     fn cursor_global_position(&self, width: u16) -> Position {
-        let widget = RemoteJournalConflictWidget::new(
-            self.diff.after.clone(),
-            self.server_notes.clone(),
-            self.selected_choice,
-        );
+        let widget = RemoteJournalConflictWidget::new(&self.widget_state, self.selected_choice);
         match self.focus_state.target() {
             FocusTarget::Choice(choice_index) => {
                 widget.cursor_position_for_choice(self.choice_at(choice_index), width)
@@ -188,11 +189,14 @@ mod tests {
 
     fn widget_position(target: FocusTarget, _width: u16) -> Position {
         let content_area = RemoteJournalConflictPopupWidget::content_area(AREA);
-        let widget = RemoteJournalConflictWidget::new(
+        let mut state = RemoteJournalConflictWidgetState::new();
+        state.update(
+            content_area.width,
             "local notes",
             "server notes",
             RemoteJournalConflictChoice::Local,
         );
+        let widget = RemoteJournalConflictWidget::new(&state, RemoteJournalConflictChoice::Local);
         let mut position = match target {
             FocusTarget::Choice(0) => widget
                 .cursor_position_for_choice(RemoteJournalConflictChoice::Local, content_area.width),

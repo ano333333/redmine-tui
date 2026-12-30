@@ -15,7 +15,7 @@ use crate::widgets::{VerticalScrollWidget, VerticalScrollWidgetState};
 use super::focus_state::{EventProcessResult as RawEventProcessResult, FocusState, FocusTarget};
 use super::widget::{
     IssuePropertyConflictFocus, IssuePropertyConflictPopupWidget, IssuePropertyConflictRow,
-    IssuePropertyConflictWidget,
+    IssuePropertyConflictWidget, IssuePropertyConflictWidgetState,
 };
 
 pub struct IssuePropertyConflictComponent {
@@ -24,6 +24,7 @@ pub struct IssuePropertyConflictComponent {
     diffs: Vec<IssuePropertyDiff>,
     selected_choices: Vec<IssuePropertyConflictFocus>,
     focus_state: FocusState,
+    widget_state: IssuePropertyConflictWidgetState,
     vertical_scroll_state: VerticalScrollWidgetState,
 }
 
@@ -41,15 +42,18 @@ impl IssuePropertyConflictComponent {
             issue_id,
             server_issue,
             focus_state: FocusState::new(diffs.len()),
+            widget_state: IssuePropertyConflictWidgetState::new(),
             vertical_scroll_state: VerticalScrollWidgetState::new(),
             diffs,
             selected_choices,
         }
     }
 
-    /// 描画領域に合わせてスクロール状態を更新する。
+    /// 描画領域に合わせてMarkdownの値を描き直し、スクロール状態を更新する。
     pub fn update(&mut self, store: &Store, area: Rect) {
         let content_area = IssuePropertyConflictPopupWidget::content_area(area);
+        self.widget_state
+            .update(content_area.width, &self.widget_rows(store));
         let cursor = self.cursor_global_position(store, content_area.width);
         self.vertical_scroll_state
             .update(cursor, content_area.height);
@@ -87,7 +91,7 @@ impl IssuePropertyConflictComponent {
     pub fn create_widget(&self, store: &Store, area: Rect) -> IssuePropertyConflictPopupWidget<'_> {
         let content_area = IssuePropertyConflictPopupWidget::content_area(area);
         let rows = self.widget_rows(store);
-        let widget = IssuePropertyConflictWidget::new(&rows)
+        let widget = IssuePropertyConflictWidget::new(&rows, &self.widget_state)
             .with_focused_button(self.focus_state.focused_button());
         let line_count = widget.line_count(content_area.width) as u16;
         let mut scroll_widget = VerticalScrollWidget::new(
@@ -136,7 +140,7 @@ impl IssuePropertyConflictComponent {
 
     fn cursor_global_position(&self, store: &Store, width: u16) -> Position {
         let rows = self.widget_rows(store);
-        let widget = IssuePropertyConflictWidget::new(&rows)
+        let widget = IssuePropertyConflictWidget::new(&rows, &self.widget_state)
             .with_focused_button(self.focus_state.focused_button());
         match self.focus_state.target() {
             FocusTarget::Cell { row_index, column } => {
