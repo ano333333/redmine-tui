@@ -3,7 +3,6 @@
 //! `IssueComponent`はIssueが取得済みのときだけこの画面を作るため、配下のComponentは
 //! `create_widget`の時点で対象のIssueがStoreにあることを前提に`get_issue`を使う。
 
-pub mod attachment_image;
 pub mod attachments_list;
 pub mod body;
 pub mod children_list;
@@ -13,7 +12,6 @@ pub mod custom_fields;
 pub mod field_grid;
 pub mod header;
 pub mod journals_list;
-pub mod markdown_view;
 pub mod property;
 pub mod widget;
 

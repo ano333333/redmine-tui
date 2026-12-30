@@ -4,7 +4,7 @@ use ratatui::buffer::Buffer;
 use ratatui::layout::{Position, Rect};
 use ratatui::widgets::Widget;
 
-use super::super::markdown_view::{MarkdownImagePlacement, MarkdownImages, MarkdownView};
+use crate::components::markdown_view::{MarkdownImagePlacement, MarkdownImages, MarkdownView};
 
 use crate::widgets::gutter::{GUTTER_WIDTH, Gutter, indented_area};
 use crate::widgets::theme::FOCUS_BG;

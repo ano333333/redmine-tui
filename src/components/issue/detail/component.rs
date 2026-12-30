@@ -30,10 +30,10 @@ use super::header::HeaderComponent;
 use super::journals_list::EventProcessResult as JournalsListEventProcessResult;
 use super::journals_list::FocusEvent as JournalsListFocusEvent;
 use super::journals_list::JournalsListComponent;
-use super::markdown_view::MarkdownImages;
 use super::property::EventProcessResult as PropertyEventProcessResult;
 use super::property::{PropertyComponent, popup_request as property_popup_request};
 use super::{IssueDetailWidget, IssueDetailWidgetState};
+use crate::components::markdown_view::MarkdownImages;
 
 #[cfg(test)]
 mod tests {

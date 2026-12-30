@@ -26,7 +26,6 @@ use crate::components::issue::detail::header::focus_state::{
     FocusState as HeaderFocusState,
 };
 use crate::components::issue::detail::header::widget::{HeaderBadge, HeaderWidget, TitleDecorater};
-use crate::components::issue::detail::markdown_view::MarkdownImages;
 use crate::components::issue::detail::property::PropertyRow;
 use crate::components::issue::detail::property::focus_state::{
     EventProcessResult as PropertyEventProcessResult, FocusState as PropertyFocusState,
@@ -34,6 +33,7 @@ use crate::components::issue::detail::property::focus_state::{
 use crate::components::issue::detail::property::row::DRAFT_ROWS;
 use crate::components::issue::detail::property::widget::{PropertyValue, PropertyWidget};
 use crate::components::issue::detail::widget::SectionHeader;
+use crate::components::markdown_view::MarkdownImages;
 use crate::components::property_options::{
     build_assigned_to_options, build_category_options, build_done_ratio_options,
     build_issue_status_options, build_priority_options, build_target_version_options,

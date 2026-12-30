@@ -12,7 +12,7 @@ use super::journals_list_item::JournalsListItemComponent;
 use super::local_journal_item::EventProcessResult as LocalEventProcessResult;
 use super::local_journal_item::LocalJournalItemComponent;
 use super::widget::JournalsListWidget;
-use crate::components::issue::detail::markdown_view::MarkdownImages;
+use crate::components::markdown_view::MarkdownImages;
 use crate::widgets::gutter::GUTTER_WIDTH;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

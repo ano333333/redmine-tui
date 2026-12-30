@@ -17,7 +17,7 @@ use super::{JournalItemWidget, JournalItemWidgetState};
 use crate::components::issue::detail::custom_field_display::{
     custom_field_name, format_custom_value_item,
 };
-use crate::components::issue::detail::markdown_view::MarkdownImages;
+use crate::components::markdown_view::MarkdownImages;
 
 fn none_display() -> String {
     tr!("value-none")
