@@ -4,14 +4,14 @@ use std::collections::BTreeSet;
 
 use ratatui::buffer::Buffer;
 use ratatui::layout::{Position, Rect};
+use ratatui::style::Style;
 use ratatui::text::{Span, Text};
 use ratatui::widgets::{Paragraph, Widget, Wrap};
 
 use super::attachment_image::{AttachmentImageView, resolve_attachment_image};
-use crate::components::popup_markdown::label_text;
 use crate::entities::Attachment;
 use crate::i18n::tr;
-use crate::libs::redmine_markdown::{self, RedmineBlock};
+use crate::libs::redmine_markdown::{self, Label, RedmineBlock};
 use crate::stores::{ImageDisplay, PreparedImage, Store, TerminalImageEncoder};
 
 /// Markdownの画像の参照先を解決するための、Issueの添付ファイルと読み込んだ画像。
@@ -46,6 +46,16 @@ impl<'a> MarkdownImages<'a> {
     }
 }
 
+/// 折りたたみの描き方。
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Folds {
+    /// 見出しの行で開閉できる。開いた中身は2列下げる。
+    Toggle,
+    /// すべて開き、中身を下げずに描く。開閉はできない。
+    /// 閉じた見出しだけが違う変更も見えるよう、書かれた閉じた見出しが開いた見出しと違えば、その行も置く。
+    Expanded,
+}
+
 /// 画像の位置と、表示する幅に合わせた画像。
 #[derive(Clone, Debug)]
 pub struct MarkdownImagePlacement {
@@ -55,6 +65,11 @@ pub struct MarkdownImagePlacement {
 
 /// Markdownを描いたBufferと、画像を置く位置。画像の行は空けておき、画像は呼び出し側が画面へ直接描く。
 pub struct MarkdownView {
+    folds: Folds,
+    /// 折り返した行の先頭の空白を除くか。
+    trim: bool,
+    /// 文字のない行も含めて、全体に付けるstyle。
+    style: Style,
     buffer: Buffer,
     images: Vec<MarkdownImagePlacement>,
     /// 幅に合わせて縮小した画像。`update`のたびにencodeし直さないよう、元の画像と幅ごとに残す。
@@ -72,6 +87,7 @@ pub struct MarkdownView {
 #[derive(PartialEq)]
 struct RenderedInput {
     width: u16,
+    style: Style,
     markdown: String,
     toggled: BTreeSet<usize>,
     images: Vec<ImageInput>,
@@ -116,7 +132,19 @@ struct FittedImage {
 
 impl MarkdownView {
     pub fn new() -> Self {
+        Self::with_folds(Folds::Toggle, true)
+    }
+
+    /// 折りたたみをすべて開いて描く。
+    pub fn expanded(trim: bool) -> Self {
+        Self::with_folds(Folds::Expanded, trim)
+    }
+
+    fn with_folds(folds: Folds, trim: bool) -> Self {
         Self {
+            folds,
+            trim,
+            style: Style::default(),
             buffer: Buffer::empty(Rect::new(0, 0, 0, 0)),
             images: Vec::new(),
             fitted: Vec::new(),
@@ -125,6 +153,11 @@ impl MarkdownView {
             toggled: BTreeSet::new(),
             summaries: Vec::new(),
         }
+    }
+
+    /// 次の`update`から、全体に`style`を付けて描く。
+    pub fn set_style(&mut self, style: Style) {
+        self.style = style;
     }
 
     pub fn update(&mut self, width: u16, markdown: &str, images: &MarkdownImages) {
@@ -144,9 +177,18 @@ impl MarkdownView {
         }
         let blocks = self.parsed.as_ref().map_or(&[][..], |(_, blocks)| blocks);
         let mut items = Vec::new();
-        layout(blocks, 0, &self.toggled, &mut 0, images, &mut items);
+        layout(
+            blocks,
+            0,
+            self.folds,
+            &self.toggled,
+            &mut 0,
+            images,
+            &mut items,
+        );
         let input = RenderedInput {
             width,
+            style: self.style,
             markdown: markdown.to_string(),
             toggled: self.toggled.clone(),
             images: items
@@ -169,7 +211,7 @@ impl MarkdownView {
             let inner = width.saturating_sub(x);
             let (part, fold) = match kind {
                 ItemKind::Text(text) => (Part::Text(tui_markdown::from_str(text)), None),
-                ItemKind::Summary { label, index } => (Part::Text(Text::from(label)), Some(index)),
+                ItemKind::Summary { label, index } => (Part::Text(Text::from(label)), index),
                 ItemKind::Image { source, view } => {
                     let part = match view {
                         AttachmentImageView::Ready(image) => {
@@ -200,13 +242,14 @@ impl MarkdownView {
         // tui-markdownは段落の間に空行を入れるため、分けたブロックの間にも1行空ける。
         let heights: Vec<u16> = parts
             .iter()
-            .map(|(x, part, _)| part.height(width.saturating_sub(*x)))
+            .map(|(x, part, _)| part.height(width.saturating_sub(*x), self.trim))
             .collect();
         let gaps = u16::try_from(parts.len().saturating_sub(1)).unwrap_or(u16::MAX);
         let height = heights
             .iter()
             .fold(gaps, |sum, height| sum.saturating_add(*height));
         let mut buffer = Buffer::empty(Rect::new(0, 0, width, height));
+        buffer.set_style(buffer.area, self.style);
         let mut placements = Vec::new();
         let mut summaries = Vec::new();
         let mut next_y: u32 = 0;
@@ -218,7 +261,7 @@ impl MarkdownView {
                 summaries.push((y..y.saturating_add(part_height), index));
             }
             match part {
-                Part::Text(text) => paragraph(text).render(
+                Part::Text(text) => paragraph(text, self.trim).render(
                     Rect::new(x, y, width.saturating_sub(x), part_height),
                     &mut buffer,
                 ),
@@ -248,6 +291,22 @@ impl MarkdownView {
     /// 描いたBuffer。画像の行は空いている。
     pub fn buffer(&self) -> &Buffer {
         &self.buffer
+    }
+
+    /// 描いたBufferの左上から、`area`に入る範囲を`buf`へ写す。
+    pub fn copy_to(&self, area: Rect, buf: &mut Buffer) {
+        let width = self.buffer.area.width.min(area.width);
+        let height = self.buffer.area.height.min(area.height);
+        for y in 0..height {
+            for x in 0..width {
+                let Some(source) = self.buffer.cell((x, y)) else {
+                    continue;
+                };
+                if let Some(cell) = buf.cell_mut((area.x + x, area.y + y)) {
+                    *cell = source.clone();
+                }
+            }
+        }
     }
 
     pub fn line_count(&self) -> u16 {
@@ -302,10 +361,10 @@ enum ItemKind<'a> {
         source: &'a str,
         view: AttachmentImageView,
     },
-    /// 折りたたみの見出し。`index`は折りたたみを前順に数えた番号。
+    /// 折りたたみの見出し。`index`は折りたたみを前順に数えた番号で、開閉できない見出しは持たない。
     Summary {
         label: String,
-        index: usize,
+        index: Option<usize>,
     },
 }
 
@@ -313,6 +372,7 @@ enum ItemKind<'a> {
 fn layout<'a>(
     blocks: &'a [RedmineBlock],
     x: u16,
+    folds: Folds,
     toggled: &BTreeSet<usize>,
     next_index: &mut usize,
     images: &MarkdownImages,
@@ -325,6 +385,35 @@ fn layout<'a>(
                 source,
                 view: images.resolve(dest),
             },
+            RedmineBlock::Collapsible {
+                closed,
+                opened,
+                children,
+                ..
+            } if folds == Folds::Expanded => {
+                let label = label_text(opened);
+                // 引数のない`{{collapse}}`の既定の見出しまで2行にしない。
+                if let Label::Text(closed) = closed
+                    && *closed != label
+                {
+                    items.push(Item {
+                        x,
+                        kind: ItemKind::Summary {
+                            label: format!("▶ {closed}"),
+                            index: None,
+                        },
+                    });
+                }
+                items.push(Item {
+                    x,
+                    kind: ItemKind::Summary {
+                        label: format!("▼ {label}"),
+                        index: None,
+                    },
+                });
+                layout(children, x, folds, toggled, next_index, images, items);
+                continue;
+            }
             RedmineBlock::Collapsible {
                 closed,
                 opened,
@@ -341,12 +430,16 @@ fn layout<'a>(
                 };
                 items.push(Item {
                     x,
-                    kind: ItemKind::Summary { label, index },
+                    kind: ItemKind::Summary {
+                        label,
+                        index: Some(index),
+                    },
                 });
                 if open {
                     layout(
                         children,
                         x.saturating_add(2),
+                        folds,
                         toggled,
                         next_index,
                         images,
@@ -378,18 +471,28 @@ enum Part<'a> {
 }
 
 impl Part<'_> {
-    fn height(&self, width: u16) -> u16 {
+    fn height(&self, width: u16, trim: bool) -> u16 {
         match self {
             Part::Text(text) => {
-                u16::try_from(paragraph(text.clone()).line_count(width)).unwrap_or(u16::MAX)
+                u16::try_from(paragraph(text.clone(), trim).line_count(width)).unwrap_or(u16::MAX)
             }
             Part::Image(image) => image.size().height,
         }
     }
 }
 
-fn paragraph(text: Text<'_>) -> Paragraph<'_> {
-    Paragraph::new(text).wrap(Wrap { trim: true })
+fn paragraph(text: Text<'_>, trim: bool) -> Paragraph<'_> {
+    Paragraph::new(text).wrap(Wrap { trim })
+}
+
+/// 見出しの文字。既定の見出しは表示する言語の文字にする。
+fn label_text(label: &Label) -> String {
+    match label {
+        Label::Text(text) => text.clone(),
+        Label::Show => tr!("markdown-collapse-show"),
+        Label::Hide => tr!("markdown-collapse-hide"),
+        Label::Details => tr!("markdown-details"),
+    }
 }
 
 /// tui-markdownの`ImageFallback::AltText`の文字に、画像の状態を付ける。
@@ -626,6 +729,92 @@ mod tests {
         view.update(20, "{{collapse\nhidden\n}}", &MarkdownImages::none());
 
         assert_eq!(lines(&view), vec!["▶ Show"]);
+    }
+
+    #[test]
+    fn expanded_collapse_is_drawn_open_with_its_label_and_unindented_children() {
+        let mut view = MarkdownView::expanded(false);
+
+        view.update(
+            10,
+            "{{collapse(*More*)\nhidden\n}}",
+            &MarkdownImages::none(),
+        );
+
+        assert_eq!(lines(&view), vec!["▼ *More*", "", "hidden"]);
+    }
+
+    #[test]
+    fn expanded_collapse_without_arguments_draws_only_the_opened_label() {
+        let mut view = MarkdownView::expanded(false);
+
+        view.update(10, "{{collapse\nhidden\n}}", &MarkdownImages::none());
+
+        assert_eq!(lines(&view), vec!["▼ Hide", "", "hidden"]);
+    }
+
+    #[test]
+    fn expanded_collapse_with_a_different_closed_label_draws_both_labels() {
+        let mut view = MarkdownView::expanded(false);
+
+        view.update(
+            10,
+            "{{collapse(*Show*, Hide)\nhidden\n}}",
+            &MarkdownImages::none(),
+        );
+
+        assert_eq!(lines(&view), vec!["▶ *Show*", "", "▼ Hide", "", "hidden"]);
+    }
+
+    #[test]
+    fn expanded_collapse_is_not_toggled_at_its_label_row() {
+        let mut view = MarkdownView::expanded(false);
+        view.update(10, "{{collapse\nhidden\n}}", &MarkdownImages::none());
+
+        assert!(!view.toggle_at(0));
+    }
+
+    #[test]
+    fn style_is_applied_to_rows_with_and_without_text() {
+        let mut view = MarkdownView::expanded(false);
+        view.set_style(Style::default().bg(ratatui::style::Color::Blue));
+
+        view.update(4, "a\n\nb", &MarkdownImages::none());
+
+        let buffer = view.buffer();
+        assert_eq!(
+            [buffer[(0, 0)].bg, buffer[(3, 1)].bg, buffer[(3, 2)].bg],
+            [ratatui::style::Color::Blue; 3]
+        );
+    }
+
+    #[test]
+    fn untrimmed_view_keeps_the_indent_of_a_code_line() {
+        let mut view = MarkdownView::expanded(false);
+
+        view.update(6, "```\n  x\n```", &MarkdownImages::none());
+
+        assert_eq!(lines(&view), vec!["```", "  x", "```"]);
+    }
+
+    #[test]
+    fn trimmed_view_removes_the_indent_of_a_code_line() {
+        let mut view = MarkdownView::expanded(true);
+
+        view.update(6, "```\n  x\n```", &MarkdownImages::none());
+
+        assert_eq!(lines(&view), vec!["```", "x", "```"]);
+    }
+
+    #[test]
+    fn copy_to_writes_only_the_rows_and_columns_inside_the_area() {
+        let mut view = MarkdownView::expanded(false);
+        view.update(3, "abc\n\ndef", &MarkdownImages::none());
+        let mut buffer = Buffer::with_lines(["....", "....", "...."]);
+
+        view.copy_to(Rect::new(1, 1, 2, 1), &mut buffer);
+
+        assert_eq!(buffer, Buffer::with_lines(["....", ".ab.", "...."]));
     }
 
     #[test]

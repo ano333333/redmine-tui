@@ -1,7 +1,7 @@
-use super::super::markdown_view::MarkdownImages;
 use super::focus_state;
 use super::focus_state::FocusState;
 use super::widget::{BodyWidget, BodyWidgetState};
+use crate::components::markdown_view::MarkdownImages;
 use ratatui::layout::Position;
 
 use crate::platform::input::InputEvent;

@@ -11,7 +11,7 @@ use crate::widgets::gutter::{Gutter, indented_area};
 use crate::widgets::theme::{ACCENT, FOCUS_BG, MUTED};
 
 use super::journals_list_item::JournalItemWidget;
-use crate::components::issue::detail::markdown_view::MarkdownImagePlacement;
+use crate::components::markdown_view::MarkdownImagePlacement;
 
 /// Journalの後に置く追加行と、縦線を引かない末尾の余白行。
 pub const TRAILING_LINES: u16 = 2;
@@ -253,7 +253,7 @@ mod tests {
     fn image_in_a_journal_after_one_longer_than_u16_rows_is_not_placed() {
         use std::path::PathBuf;
 
-        use crate::components::issue::detail::markdown_view::MarkdownImages;
+        use crate::components::markdown_view::MarkdownImages;
         use crate::stores::{
             AttachmentImageAction, ImageAction, ImageDisplay, ImageKey, SettingsAction, Store,
         };

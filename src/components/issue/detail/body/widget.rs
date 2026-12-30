@@ -4,7 +4,7 @@ use ratatui::buffer::Buffer;
 use ratatui::layout::{Position, Rect};
 use ratatui::widgets::Widget;
 
-use super::super::markdown_view::{MarkdownImagePlacement, MarkdownImages, MarkdownView};
+use crate::components::markdown_view::{MarkdownImagePlacement, MarkdownImages, MarkdownView};
 
 use crate::widgets::gutter::{GUTTER_WIDTH, Gutter, indented_area};
 use crate::widgets::theme::FOCUS_BG;
@@ -24,22 +24,10 @@ impl BodyWidgetState {
     }
 
     pub fn render(&self, area: Rect, buf: &mut Buffer, focused: bool) {
-        let source = self.view.buffer();
-        let width = min(source.area.width, area.width);
-        let height = min(source.area.height, area.height);
-
-        for y in 0..height {
-            for x in 0..width {
-                let Some(src_cell) = source.cell((x, y)).cloned() else {
-                    continue;
-                };
-                let dst_x = area.x + x;
-                let dst_y = area.y + y;
-                if let Some(dst_cell) = buf.cell_mut((dst_x, dst_y)) {
-                    *dst_cell = src_cell;
-                }
-            }
-        }
+        let source = self.view.buffer().area;
+        let width = min(source.width, area.width);
+        let height = min(source.height, area.height);
+        self.view.copy_to(area, buf);
 
         if focused {
             for y in 0..height {

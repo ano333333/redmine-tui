@@ -6,9 +6,7 @@ use ratatui::prelude::{Line, Span, Stylize};
 use ratatui::text::Text;
 use ratatui::widgets::{Paragraph, Widget};
 
-use crate::components::issue::detail::markdown_view::{
-    MarkdownImagePlacement, MarkdownImages, MarkdownView,
-};
+use crate::components::markdown_view::{MarkdownImagePlacement, MarkdownImages, MarkdownView};
 use crate::i18n::{Segment, segments, tr};
 use crate::stores::{LocalJournalState, RemoteJournalState};
 use crate::vos::JournalDetailAttachmentChange;

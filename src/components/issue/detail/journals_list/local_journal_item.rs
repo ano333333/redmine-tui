@@ -8,7 +8,7 @@ use super::journals_list_item::focus_state;
 use super::journals_list_item::focus_state::{FocusEvent, FocusState};
 use super::journals_list_item::widget::local_state_marker;
 use super::journals_list_item::{JournalItemWidget, JournalItemWidgetState, LocalJournalItemView};
-use crate::components::issue::detail::markdown_view::MarkdownImages;
+use crate::components::markdown_view::MarkdownImages;
 
 pub enum EventProcessResult {
     CursorLeavedFromBelow { x: u16 },
