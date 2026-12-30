@@ -213,6 +213,193 @@ mod tests {
         }
     }
 
+    fn list_body(line_count: usize) -> String {
+        (1..=line_count)
+            .map(|i| format!("- item{i:02}"))
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+
+    /// Header -> Property(1カラムの15行) -> 本文40行の最終行
+    const J_PRESSES_TO_LAST_OF_40_BODY_LINES: usize = 55;
+
+    /// 40行の本文の最終行にfocusを置いてから、本文を`line_count`行に書き換えた幅40の詳細画面を返す。
+    fn component_after_shortening_body_from_its_last_line(
+        dispatcher: &Rc<RefCell<Dispatcher>>,
+        height: u16,
+        line_count: usize,
+    ) -> IssueDetailComponent {
+        let mut issue = crate::test_support::sample_parent_issue();
+        issue.issue.description = list_body(40);
+        crate::test_support::dispatch_loaded_issue(&mut dispatcher.borrow_mut(), issue);
+        let mut component = IssueDetailComponent::new(3);
+        component.update(
+            dispatcher.clone(),
+            dispatcher.borrow().store(),
+            (40, height),
+        );
+        for _ in 0..J_PRESSES_TO_LAST_OF_40_BODY_LINES {
+            component.process_event(key_event(KeyCode::Char('j')), dispatcher.clone());
+            component.update(
+                dispatcher.clone(),
+                dispatcher.borrow().store(),
+                (40, height),
+            );
+        }
+        dispatcher
+            .borrow_mut()
+            .dispatch(IssueAction::UpdateDescription {
+                id: IssueId::new(3),
+                body: list_body(line_count),
+            });
+        dispatcher.borrow_mut().consume_action();
+        component.update(
+            dispatcher.clone(),
+            dispatcher.borrow().store(),
+            (40, height),
+        );
+        component
+    }
+
+    /// 画面の`first_row`行目から下の各行。行末の空白は除く。
+    fn screen_rows_from(
+        dispatcher: &Rc<RefCell<Dispatcher>>,
+        component: &IssueDetailComponent,
+        height: u16,
+        first_row: usize,
+    ) -> Vec<String> {
+        render_issue_detail(dispatcher, component, height)
+            .lines()
+            .skip(first_row)
+            .map(|line| line.trim_end().to_string())
+            .collect()
+    }
+
+    fn cursor_on_screen(
+        dispatcher: &Rc<RefCell<Dispatcher>>,
+        component: &IssueDetailComponent,
+        height: u16,
+    ) -> Position {
+        component.calc_cursor_position(dispatcher.borrow().store(), Rect::new(0, 0, 40, height))
+    }
+
+    #[test]
+    fn body_shortened_from_its_last_line_to_fit_the_screen_is_shown_down_to_the_cursor() {
+        let dispatcher = dispatcher();
+
+        let component = component_after_shortening_body_from_its_last_line(&dispatcher, 24, 3);
+
+        assert_eq!(
+            screen_rows_from(&dispatcher, &component, 24, 19),
+            [
+                "▌ Description",
+                "",
+                "│ - item01",
+                "│ - item02",
+                "│ - item03"
+            ]
+        );
+        assert_eq!(
+            cursor_on_screen(&dispatcher, &component, 24),
+            Position::new(2, 23)
+        );
+    }
+
+    #[test]
+    fn body_emptied_from_its_last_line_keeps_its_section_on_the_screen() {
+        let dispatcher = dispatcher();
+
+        let component = component_after_shortening_body_from_its_last_line(&dispatcher, 24, 0);
+
+        assert_eq!(
+            screen_rows_from(&dispatcher, &component, 24, 21),
+            ["▌ Description", "", ""]
+        );
+        assert_eq!(
+            cursor_on_screen(&dispatcher, &component, 24),
+            Position::new(2, 23)
+        );
+    }
+
+    #[test]
+    fn body_shortened_from_its_last_line_is_shown_when_the_header_scrolls_with_it() {
+        let dispatcher = dispatcher();
+
+        // Header 5行は6行の半分を超えるので固定されない。
+        let component = component_after_shortening_body_from_its_last_line(&dispatcher, 6, 2);
+
+        assert_eq!(
+            screen_rows_from(&dispatcher, &component, 6, 0),
+            ["", "", "▌ Description", "", "│ - item01", "│ - item02"]
+        );
+        assert_eq!(
+            cursor_on_screen(&dispatcher, &component, 6),
+            Position::new(2, 5)
+        );
+    }
+
+    #[test]
+    fn body_shortened_with_its_new_last_line_still_on_the_screen_does_not_scroll() {
+        let dispatcher = dispatcher();
+
+        // 編集前は固定したHeader 5行の下にitem22〜item40が見えている。
+        let component = component_after_shortening_body_from_its_last_line(&dispatcher, 24, 30);
+
+        assert_eq!(
+            screen_rows_from(&dispatcher, &component, 24, 5)[..9],
+            [
+                "│ - item22",
+                "│ - item23",
+                "│ - item24",
+                "│ - item25",
+                "│ - item26",
+                "│ - item27",
+                "│ - item28",
+                "│ - item29",
+                "│ - item30"
+            ]
+        );
+        assert_eq!(
+            cursor_on_screen(&dispatcher, &component, 24),
+            Position::new(2, 13)
+        );
+    }
+
+    #[test]
+    fn journal_notes_shortened_from_their_last_line_are_shown_with_the_journal_heading() {
+        let dispatcher =
+            dispatcher_with_ready_image("BODY", vec![journal_with_notes(list_body(40))]);
+        let mut component = IssueDetailComponent::new(3);
+        component.update(dispatcher.clone(), dispatcher.borrow().store(), (40, 24));
+        // 最下行のコメント追加ボタンまで下り、1つ上のnotesの最終行へ戻る。
+        for key in "j".repeat(200).chars().chain(['k']) {
+            component.process_event(key_event(KeyCode::Char(key)), dispatcher.clone());
+            component.update(dispatcher.clone(), dispatcher.borrow().store(), (40, 24));
+        }
+
+        dispatcher
+            .borrow_mut()
+            .dispatch(Action::Journal(JournalAction::EditRemoteNotes {
+                issue_id: IssueId::new(3),
+                journal_id: JournalId::new(1),
+                notes: list_body(3),
+            }));
+        dispatcher.borrow_mut().consume_action();
+        component.update(dispatcher.clone(), dispatcher.borrow().store(), (40, 24));
+
+        assert_eq!(
+            screen_rows_from(&dispatcher, &component, 24, 18),
+            [
+                "● alice updated on (unknown) (edited)",
+                "│",
+                "│",
+                "│ - item01",
+                "│ - item02",
+                "│ - item03"
+            ]
+        );
+    }
+
     #[test]
     fn body_longer_than_u16_rows_stays_visible_while_moving_down() {
         let dispatcher = dispatcher_with_ready_image(&"BODY\n\n".repeat(40_000), vec![]);
@@ -1663,6 +1850,7 @@ impl IssueDetailComponent {
 
     /// Storeの更新を取得しComponentの状態を更新する。renderが後続する。
     pub fn update(&mut self, _: Rc<RefCell<Dispatcher>>, store: &Store, frame_size: (u16, u16)) {
+        let previous_cursor_y = self.calc_cursor_global_position(store).y;
         (self.width, self.height) = frame_size;
         let (issue, _) = store.get_issue(self.id);
         self.header.update(store, self.width);
@@ -1690,11 +1878,15 @@ impl IssueDetailComponent {
             &MarkdownImages::new(store, issue.attachments()),
         );
 
-        self.widget_state.update(
-            self.calc_cursor_global_position(store),
+        let cursor = self.calc_cursor_global_position(store);
+        let header_height = self.header.line_count(store, self.width);
+        self.widget_state.follow_content_shift(
+            previous_cursor_y,
+            cursor.y,
             self.height,
-            self.header.line_count(store, self.width),
+            header_height,
         );
+        self.widget_state.update(cursor, self.height, header_height);
     }
 
     pub fn create_widget<'a>(&'a self, store: &'a Store) -> IssueDetailWidget<'a> {
